@@ -23,6 +23,7 @@ The squad's people, squad tasks and the rest arrive in the parts that follow, ea
 | [settings.md](settings.md) | players | the Online mode row, its `xcx.ini` key and what it changes |
 | [coop.md](coop.md) | co-op authors, reviewers | the four modes, the routing table, the session, the overlap check |
 | [hooks.md](hooks.md) | reviewers, contributors | every patch site, what it replaces and why |
+| [saves.md](saves.md) | everyone | what is written where, and why a save stays safe |
 
 ## What it is not
 
