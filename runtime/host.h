@@ -340,7 +340,8 @@ int sim_online_joined(void);                                // the player is in 
 int sim_online_connected(void);                             // logged in (Connect to Server) or in a squad
 int sim_online_available(void);                             // this build has the sim_online patch set (2.0.0)
 int sim_online_active(void);                                // the set is on this run (Online mode)
-void sim_online_poll(void);                                 // every controller read: leaving, the test keys
+void sim_online_poll(void);                                 // sim_online_on_input: the members, leaving, the test keys
+void sim_online_on_input(Cpu *c);                          // every controller read (ov_input.c npad_states)
 // Who owns each Online option: the Online mode row fills a table of owners; the game's own code, us (the
 // simulation), or an external add-on such as co-op.
 enum { ONLINE_OFF, ONLINE_SIMULATED, ONLINE_COOP, ONLINE_HYBRID };
@@ -401,6 +402,22 @@ int party_slot_listen(void (*fn)(int slot, int reserved));  // told of each entr
 void party_slots_reset(void);                               // back at the title: every entry released
 int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
+const char *sim_text_mount(void);                           // sim_text.c: the RomFS mount its text file came from
+// The squad's BLADEs (sim_roster.c the pool and the squad, sim_build.c what each has played to, sim_looks.c looks)
+int sim_roster_squad(const char **names, int *divs, int *ids, int cap);   // sim_roster.c: the squad now
+void sim_roster_look_key(int id, uint64_t *key, int *sex_hint);   // sim_roster.c: a BLADE's look seed, name hint
+double sim_roster_days(void);                               // sim_roster.c: days since the roster was made (levels grow)
+void sim_build_name_traits(int id, unsigned *lv, int *quote);   // sim_build.c: what a BLADE's name follows
+int sim_build_level(int id);                                // sim_build.c: a BLADE's level
+int sim_build_arrived(int id);                              // sim_build.c: 1 once a BLADE is on Mira (latecomers)
+void sim_build_init(Cpu *c);                                // sim_build.c: read class, gear, arts, comment tables (once)
+void sim_build_put(uint8_t *block, uint64_t key);           // sim_build.c: level, class, gear, arts, profile into a record
+int sim_build_ready(void);                                  // sim_build.c: the tables were read and look right
+int sim_looks_ready(void);                                  // sim_looks.c: the creator's lists were read
+void sim_looks_init(Cpu *c);                                // sim_looks.c: read the creator's lists (once, in the world)
+void sim_look_put(uint8_t *avatar, uint64_t key, int sex_hint);   // sim_looks.c: a BLADE's look into its avatar block
+unsigned sim_table_cell(Cpu *c, unsigned table, const char *col, unsigned id);   // sim_tables.c: a game table cell
+unsigned sim_table_number(uint32_t hash);                   // sim_tables.c: a table's list number by name hash, or ~0u
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value
 int frame_step_realtime(void);                             // the real-time step is on: presents ignore the interval
 int frame_rate_paced(void);                                // XCX: the game runs at the frame limit (frame_rate.c)
