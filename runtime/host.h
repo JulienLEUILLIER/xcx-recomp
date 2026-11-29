@@ -178,6 +178,10 @@ int mem_frozen(uint64_t a);                                // the 2 MiB region o
                                                            // since its freeze
 void mem_thaw(uint64_t a, uint64_t n);                     // makes the frozen regions over [a, a+n) writable again;
                                                            // before a kernel write (file read) into guest memory
+uint32_t mem_unmapped(uint64_t a, uint64_t n, uint32_t *seen);
+                                                           // 1 when pages of [a, a+n) were decommitted (heap shrink,
+                                                           // UnmapPhysicalMemory, stack moves) or made read-only or
+                                                           // no-access since *seen (0: never asked), then *seen = now
 void mem_freeze_stats(uint64_t *frozen, uint64_t *freezes, uint64_t *fault_thaws, uint64_t *other_thaws);
                                                            // regions frozen now; freezes and thaws since the last call
 // Copy-on-write snapshots (memory.c, "copy-on-write blocks"): the async replay reads guest memory as of a submission.
@@ -343,6 +347,13 @@ int rt_knob_n(const char *name, int def);
 #define RT_KNOB_ON(mode) ((mode) == 2 ? rt_ab() : (mode))
 void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTexture: the frame's display time and
                                                            // present interval (60 Hz ticks)
+// ---- day length (day_length.c): XCX_DAY_LENGTH, the game clock's speed
+void rt_day_length_update(void);                           // every present
+int rt_day_length_state(void);                             // 0 not this game build, 2 the clock didn't read as one, 1 on
+double rt_day_length_hours(void);                          // the time of day in hours [0, 24), -1 without the clock
+void rt_dawn_dusk_init(void);                              // after rt_patches_init: its four sets off, page neutral
+void rt_dawn_dusk_update(void);                            // every present: Dawn and dusk, Night darkness (dawn_dusk.c)
+
 // ---- boot (boot.c, main.c)
 typedef struct { const char *exefs, *romfs, *profile; int boot; double seconds; const char *shot, *gpu; } RtConfig;
                                                            // romfs: directory with romfs.bin and index.json;

@@ -27,46 +27,56 @@ static unsigned version;
 static PlatMutex set_lock = PLAT_MUTEX_INIT;   // cfg_set, cfg_reset, cfg_save
 static int save_ok = 1;                         // the last cfg_save_to wrote (or had nothing to write)
 
-// Every name the runtime reads (and the patch sets in generated/), without the prefix. A file key outside this list is
+// Every name the runtime reads (and the patch sets' keys in generated/; not Dawn and dusk's four, whose sets follow its
+// settings alone from dawn_dusk.c rt_dawn_dusk_init on), without the prefix. A file key outside this list is
 // logged as unknown. A new variable goes here too, or its ini key logs a harmless "unknown key" line.
 static const char *const known[] = {
-    "AB", "ANISO", "APP_POOL", "ASSUME_FOCUS", "ASTC", "ASTC_TIME", "ASYNC_PREEMPT", "AUDIO", "AUDIO_OFF", "AUDIO_PREFILL_MS",
+    "AB", "ACQUIRE_WAIT", "ANISO", "AO", "APP_POOL", "ASSUME_FOCUS", "ASTC", "ASTC_TIME", "ASYNC_PREEMPT", "AUDIO", "AUDIO_OFF",
+    "AUDIO_PREFILL_MS",
     "BACKGROUND_WINDOW", "BDAT_MERGE_AUTO", "BIND_A", "BIND_B", "BIND_DOWN", "BIND_L", "BIND_LCLICK", "BIND_LEFT", "BIND_LSTICK_DOWN", "BIND_LSTICK_LEFT",
     "BIND_LSTICK_RIGHT", "BIND_LSTICK_UP", "BIND_MINUS",
     "BIND_PLUS", "BIND_R", "BIND_RCLICK", "BIND_RIGHT", "BIND_RSTICK_DOWN", "BIND_RSTICK_LEFT", "BIND_RSTICK_RIGHT", "BIND_RSTICK_UP",
     "BIND_SKIP", "BIND_STATS", "BIND_UP", "BIND_X", "BIND_Y",
-    "BIND_ZL", "BIND_ZR", "BLOCK_VIEWS_3D", "BRIGHTNESS", "BUG_REPORT_TEST", "CHEATS", "CLOTH_REALTIME", "CORE_DIAG", "CRASH_TEST", "CRIT", "CRIT_OUT", "CROWD_DISTANCE", "CROWD_PATCH", "CUTSCENE_30", "DESC_TEMPLATE", "DEVICE_PROFILE", "DLSS_JITTER", "DLSS_MASK", "DLSS_MASK_PX", "DLSS_MIPBIAS", "DLSS_MV", "DLSS_MVDEBUG", "DLSS_OBJMV", "DLSS_PRESET", "DUMP", "DUMP_BUF", "DUMP_DIR", "DUMP_LOG", "DUMP_ONLY",
+    "BIND_ZL", "BIND_ZR", "BLOCK_VIEWS_3D", "BLOOM", "BOKEH", "BOKEH_CLOUDS", "BOKEH_SKY", "BRIGHTNESS", "BUG_REPORT_TEST", "CHEATS", "CLOTH_REALTIME", "CORE_DIAG", "CRASH_TEST", "CRIT", "CRIT_OUT", "CROWD_DISTANCE", "CROWD_PATCH", "CUTSCENE_30", "DARK_NIGHTS", "DAWN_DUSK", "DAY_LENGTH", "DESC_TEMPLATE", "DEVICE_PROFILE", "DLSS_JITTER", "DLSS_MASK", "DLSS_MASK_PX", "DLSS_MIPBIAS", "DLSS_MV", "DLSS_MVDEBUG", "DLSS_OBJMV", "DLSS_PRESET", "DUMP", "DUMP_BUF", "DUMP_DIR", "DUMP_LOG", "DUMP_ONLY", "DYN_DELTA",
     "EXEFS", "FAST_CORES", "FEEDBACK", "FIX_C0", "FIX_ZERO", "FLIGHT", "FLIGHT_AT", "FLIGHT_DIR", "FLIGHT_FRAMES", "FLIGHT_SPIKE_MS",
     "FLIGHT_THUMBS", "FPS60", "FPS_LIMIT", "FREEZE_IDLE", "FREE_CORES", "FULLSCREEN", "GATHER_BIAS", "GPL", "GPL_DRAW_BUILD", "GPU",
     "GPU_INDEX", "GPU_NAME", "GRASS_DISTANCE", "GRASS_PATCH", "GRASS_POOL", "HDR", "HDR_GAME_NITS", "HDR_HUE", "HDR_PEAK_NITS", "HDR_UI_NITS", "HIGHFPS_FIX", "INPUT", "INPUT_RECORD", "INPUT_SCRIPT", "LANG", "LIB_PREBUILD",
     "LIB_PREBUILD_KEEP", "LIB_PREBUILD_THREADS", "LOCALE", "LOD_GUARD", "MEMORY", "MENU_LANG", "MENU_TEST",
-    "MENU_TEST_DIR", "MENU_TEST_SET", "MINIMAL_LAYOUT", "MIRROR_COW", "MIRROR_COW_BLOCK", "MIRROR_COW_MIB", "MIRROR_GAP", "MOTION", "MOUSE_SENS", "MOVIE_HOST", "MOVIE_PACE",
-    "MVOBJ_ALL", "MVOBJ_BANKS", "MVOBJ_CAMCUR", "MVOBJ_EQUAL", "MVOBJ_EXACT", "MVOBJ_EXEC", "MVOBJ_NOC4", "MVOBJ_ONLY", "MVOBJ_PALCUR", "MVOBJ_PALETTE", "MVOBJ_TIMES", "MVPREV_CHECK", "MVPREV_GROW", "MVPREV_SKIP", "MVPREV_TRUST", "MV_CHECK", "MV_SURVEY", "OBJECT_LOD_MODE", "OBJECT_LOD_RANGE", "ONE_PER_CORE", "OPERATION_MODE", "OUTPUT_RES", "GLYPH_STYLE", "GLYPH_APPEARANCE", "PAD_LAYOUT", "PATCH_OUTPUT", "PATCH_SCENE", "PAUSE_IN_BACKGROUND", "PERF_OVERLAY", "PERF_SLOW_MS", "PICTURE_FIT", "PIPELINE_CACHE", "PIPE_MEMO", "PIPE_PREBUILD", "PIPE_SKIP", "PIPE_SYNC", "PIPE_WAIT", "PRESENT_WAIT",
+    "MENU_TEST_DIR", "MENU_TEST_SET", "MINIMAL_LAYOUT", "MIRROR_COW", "MIRROR_COW_BLOCK", "MIRROR_COW_MIB", "MIRROR_GAP", "MIRROR_SNAPSHOT", "MOTION", "MOUSE_SENS", "MOVIE_HOST", "MOVIE_PACE",
+    "MVOBJ_ALL", "MVOBJ_BANKS", "MVOBJ_CAMCUR", "MVOBJ_EQUAL", "MVOBJ_EXACT", "MVOBJ_EXEC", "MVOBJ_NOC4", "MVOBJ_ONLY", "MVOBJ_PALCUR", "MVOBJ_PALETTE", "MVOBJ_TIMES", "MVPREV_CHECK", "MVPREV_GROW", "MVPREV_SKIP", "MVPREV_TRUST", "MV_CHECK", "MV_SURVEY", "NAN_MINMAX", "OBJECT_LOD_MODE", "OBJECT_LOD_RANGE", "ONE_PER_CORE", "OPERATION_MODE", "OUTPUT_RES", "GLYPH_STYLE", "GLYPH_APPEARANCE", "PAD_LAYOUT", "PATCH_OUTPUT", "PATCH_SCENE", "PAUSE_IN_BACKGROUND", "PERF_OVERLAY", "PERF_SLOW_MS", "PHYS_GRACE_MS", "PICTURE_FIT", "PIPELINE_CACHE", "PIPE_MEMO", "PIPE_PREBUILD", "PIPE_SKIP", "PIPE_SYNC", "PIPE_WAIT", "PRESENT_WAIT",
     "PREWARM_XLATE", "PROBE_MOVIE", "PROBE_MOVIE_SHOT", "PROFILE", "PROFILE_CHAINS", "PROFILE_DIR", "PROFILE_FRAMES",
-    "PROFILE_MAIN", "PROFILE_RENDER", "PUSH_SKIP", "PUSH_STAGE", "RDOC", "RDOC_DIR", "RDOC_DLL", "REALTIME", "REC_END", "REEXEC",
+    "PROFILE_MAIN", "PROFILE_RENDER", "PROFILE_REPLAY", "PUSH_SKIP", "PUSH_STAGE", "RAIN_DROPLETS", "RDOC", "RDOC_DIR", "RDOC_DLL", "REALTIME", "REC_END", "REEXEC",
     "RENDER_SCALE", "REPLAY_ASYNC", "RES_BUFFER",
     "REPLAY_CHECK", "RESOLVE_CHECK", "ROMFS", "ROMFS_INDEX", "ROMFS_MMAP", "ROMFS_MODS", "ROMFS_PATCHES",
     "ROMFS_PROOF_DIR", "ROMFS_VERIFY", "RUMBLE", "RUMBLE_CURVE", "RUMBLE_STRENGTH", "RUMBLE_TRIGGERS", "SHADER_CACHE",
-    "SHADER_MEMO", "SHARED_FONTS", "SHARPNESS", "SHOTS", "SHOTS_DIR", "SHOTS_FULL", "SPEED_PROBE", "SPIN", "SPIN_HANDOFF_US", "SPLIT_DRAWS", "STICK_CENTER_L", "STICK_CENTER_R", "STICK_DEADZONE_L", "STICK_DEADZONE_R", "STICK_DEADZONE_SHAPE", "SUBMIT_WAIT", "SPLIT_US", "SWKBD_ANSWER",
+    "SHADER_MEMO", "SHARED_FONTS", "SHARPNESS", "SHOTS", "SHOTS_DIR", "SHOTS_FULL", "SPEED_PROBE", "SPIN", "SPIN_HANDOFF_US", "SPLIT_DRAWS", "STICK_CENTER_L", "STICK_CENTER_R", "STICK_DEADZONE_L", "STICK_DEADZONE_R", "STICK_DEADZONE_SHAPE", "SUBMIT_WAIT", "SWAPCHAIN_IMAGES", "SPLIT_US", "SWKBD_ANSWER",
     "SWKBD_TEST", "TEST_PREPARE_SHADERS", "TEX_ALIAS", "TEX_MEMO", "TIMER_1MS", "TRACE", "UBO_SNAPSHOT", "UI_FIT", "UPSCALER", "VK_DYN_A2C", "VK_DYN_VERTEX", "VK_NO_FLOAT64",
     "VK_PRESENT", "VK_RECORDER", "VK_SSBO_ALIGN", "VK_SUBGROUP", "VK_SUBGROUP_PIN", "VK_VALIDATION", "VOICE_LANG", "VOLUME", "VRAM_HEADROOM", "VRAM_LIMIT", "VS_OUTS",
     "WINDOW_SIZE", "XLATE", "XLATE_ID", "XLATE_KEEP", "XLATE_PROCS", "ZSTD_CHECK", "ZSTD_NATIVE",
 };
 
-// The xcx.ini section a key cfg_set may write goes to when the file lacks it (xcx.ini.example's sections).
+// The xcx.ini section for a key cfg_set writes that the file lacks (xcx.ini.example's sections, which follow the F1
+// menu's tabs). Files laid out before that (frame rate rows in [frame rate], graphics rows in [display], languages in
+// [language], cheats in [cheats]) need nothing: sections only group, and cfg_save_to puts a missing key after its
+// commented example line wherever the file has it, so such a file grows in its own layout.
 static const struct { const char *key, *section; } sections[] = {
-    {"FPS_LIMIT", "frame rate"}, {"FPS60", "frame rate"}, {"CUTSCENE_30", "frame rate"},
     {"REALTIME", "frame rate"}, {"CLOTH_REALTIME", "frame rate"}, {"HIGHFPS_FIX", "frame rate"},
     {"FULLSCREEN", "display"}, {"WINDOW_SIZE", "display"}, {"PERF_OVERLAY", "display"}, {"VK_PRESENT", "display"},
-    {"GPU_INDEX", "display"}, {"OUTPUT_RES", "display"}, {"RENDER_SCALE", "display"}, {"ANISO", "display"},
-    {"UPSCALER", "display"},
-    {"SHARPNESS", "display"}, {"BRIGHTNESS", "display"}, {"PICTURE_FIT", "display"},
+    {"GPU_INDEX", "display"}, {"OUTPUT_RES", "display"}, {"FPS_LIMIT", "display"}, {"FPS60", "display"},
+    {"CUTSCENE_30", "display"},
+    {"BRIGHTNESS", "display"}, {"PICTURE_FIT", "display"},
     {"HDR", "display"}, {"HDR_PEAK_NITS", "display"}, {"HDR_GAME_NITS", "display"}, {"HDR_UI_NITS", "display"},
     {"HDR_HUE", "display"},
-    {"GRASS_DISTANCE", "display"}, {"CROWD_DISTANCE", "display"}, {"OBJECT_LOD_RANGE", "display"}, {"OBJECT_LOD_MODE", "display"},
     {"DEVICE_PROFILE", "display"},
-    {"MENU_LANG", "language"}, {"LANG", "language"}, {"VOICE_LANG", "language"}, {"OPERATION_MODE", "language"},
-    {"VOLUME", "audio"}, {"PAUSE_IN_BACKGROUND", "audio"}, {"CHEATS", "cheats"}, {"BDAT_MERGE_AUTO", "files"},
+    {"OPERATION_MODE", "graphics"}, {"RENDER_SCALE", "graphics"}, {"UPSCALER", "graphics"}, {"SHARPNESS", "graphics"},
+    {"ANISO", "graphics"},
+    {"GRASS_DISTANCE", "graphics"}, {"CROWD_DISTANCE", "graphics"}, {"OBJECT_LOD_RANGE", "graphics"},
+    {"OBJECT_LOD_MODE", "graphics"}, {"AO", "graphics"}, {"BLOOM", "graphics"}, {"RAIN_DROPLETS", "graphics"},
+    {"BOKEH", "graphics"}, {"BOKEH_SKY", "graphics"}, {"BOKEH_CLOUDS", "graphics"},
+    {"CHEATS", "game"}, {"LANG", "game"}, {"MENU_LANG", "game"},
+    {"DAY_LENGTH", "game"}, {"DAWN_DUSK", "game"}, {"DARK_NIGHTS", "game"},
+    {"BDAT_MERGE_AUTO", "files"},
+    {"VOLUME", "audio"}, {"VOICE_LANG", "audio"}, {"PAUSE_IN_BACKGROUND", "audio"},
     {"MOTION", "input"}, {"RUMBLE_STRENGTH", "input"}, {"RUMBLE_CURVE", "input"}, {"RUMBLE_TRIGGERS", "input"},
     {"GLYPH_STYLE", "input"}, {"GLYPH_APPEARANCE", "input"}, {"PAD_LAYOUT", "input"}, {"MOUSE_SENS", "input"}, {"INPUT_RECORD", "input"},
     {"STICK_DEADZONE_L", "input"}, {"STICK_DEADZONE_R", "input"}, {"STICK_DEADZONE_SHAPE", "input"}, {"STICK_CENTER_L", "input"}, {"STICK_CENTER_R", "input"},
@@ -80,8 +90,9 @@ static const struct { const char *key, *section; } sections[] = {
     {"TIMER_1MS", "performance"}, {"FAST_CORES", "performance"}, {"PIPE_WAIT", "performance"}, {"PIPE_SKIP", "performance"},
     {"LIB_PREBUILD", "performance"}, {"LIB_PREBUILD_THREADS", "performance"}, {"PIPE_PREBUILD", "performance"},
     {"PREWARM_XLATE", "performance"}, {"GPL", "performance"}, {"ASTC", "performance"}, {"MEMORY", "performance"},
-    {"TEX_ALIAS", "performance"}, {"LOD_GUARD", "performance"}, {"FIX_C0", "performance"}, {"FIX_ZERO", "performance"},
-    {"BIND_SKIP", "performance"}, {"SHADER_MEMO", "performance"}, {"PIPE_MEMO", "performance"}, {"TEX_MEMO", "performance"}, {"DESC_TEMPLATE", "performance"},
+    {"TEX_ALIAS", "performance"}, {"ZSTD_NATIVE", "performance"}, {"ZSTD_CHECK", "performance"},
+    {"LOD_GUARD", "performance"}, {"FIX_C0", "performance"}, {"FIX_ZERO", "performance"},
+    {"BIND_SKIP", "performance"}, {"SHADER_MEMO", "performance"}, {"PIPE_MEMO", "performance"}, {"DYN_DELTA", "performance"}, {"TEX_MEMO", "performance"}, {"DESC_TEMPLATE", "performance"},
     {"PUSH_SKIP", "performance"}, {"SPLIT_DRAWS", "performance"}, {"SPLIT_US", "performance"}, {"VK_VALIDATION", "performance"},
     {"VK_DYN_VERTEX", "performance"}, {"VK_DYN_A2C", "performance"}, {"VK_SUBGROUP_PIN", "performance"},
     {"TRACE", "diagnostics"}, {"FLIGHT", "diagnostics"}, {"FLIGHT_SPIKE_MS", "diagnostics"},
@@ -93,7 +104,7 @@ static const struct { const char *key, *section; } sections[] = {
 #define LIVE 1
 #define RESTART 0
 static const CfgMeta metas[] = {
-    // Screen
+    // display and graphics
     {"FULLSCREEN", "0", "0|borderless|1", LIVE}, {"WINDOW_SIZE", "1920x1080", NULL, LIVE},
     {"VK_PRESENT", "mailbox", "mailbox|fifo|immediate", LIVE}, {"GPU_INDEX", "", NULL, RESTART},
     {"PERF_OVERLAY", "off", "off|fps|full", LIVE},
@@ -105,12 +116,17 @@ static const CfgMeta metas[] = {
     {"GRASS_DISTANCE", "1", "1|1.5|2|3", LIVE},
     {"OBJECT_LOD_RANGE", "0", "0|10|20|30|50|75|100|150|200|300|500|750|1000", LIVE},
     {"OBJECT_LOD_MODE", "auto", "auto|fixed", LIVE},
-    {"CROWD_DISTANCE", "1", "1|1.5|2|3|4", LIVE},
+    {"CROWD_DISTANCE", "1", "1|1.5|2|3|4", LIVE}, {"RAIN_DROPLETS", "1", "0|1", LIVE},
+    {"AO", "original", "original|light|medium|strong", LIVE},   // vk_ao.c: ambient occlusion
+    {"BLOOM", "original", "off|soft|original|strong|intense", LIVE},   // vk_exec_draw.c bloom_scale; by amount
+    {"BOKEH", "off", "off|horizon|vista|portrait", LIVE},   // vk_bokeh.c: far depth of field
+    {"BOKEH_SKY", "0", "0|1", LIVE},                    // vk_bokeh.c: 1 = the sky blurs too (default: it stays sharp)
+    {"BOKEH_CLOUDS", "0", "0|1", LIVE},                 // vk_bokeh.c: 1 = the clouds blur too (default: they stay sharp)
     // HDR output (vk_hdr.c): on at start (the tonemap shader is swapped as shaders load); the nits apply at once
     {"HDR", "0", "0|1", RESTART}, {"HDR_PEAK_NITS", "1000", "400..10000", LIVE}, {"HDR_GAME_NITS", "203", "80..500", LIVE},
     {"HDR_UI_NITS", "203", "80..500", LIVE}, {"HDR_HUE", "50", "0..100", LIVE},
     {"DEVICE_PROFILE", "auto", "auto|desktop|deck", RESTART},
-    // Game
+    // frame rate, languages, console mode, the clock
     {"FPS_LIMIT", "60", "30|40|45|60|90|120|144|display", LIVE}, {"FPS60", "1", "0|1", LIVE},
     {"CUTSCENE_30", "1", "1|mixed|0", RESTART},
     {"REALTIME", "1", "0|1", RESTART}, {"CLOTH_REALTIME", "1", "0|1", RESTART},
@@ -118,7 +134,10 @@ static const CfgMeta metas[] = {
     {"LANG", "", "ja|en-US|fr|de|it|es|zh-CN|ko|nl|pt|ru|zh-TW|en-GB|fr-CA|es-419|zh-Hans|zh-Hant|pt-BR", RESTART},
     {"VOICE_LANG", "", "ja|en", LIVE},
     {"OPERATION_MODE", "docked", "docked|handheld", RESTART},
-    // Sound, Controls, Menu
+    {"DAY_LENGTH", "24", "0..1440", LIVE},   // real minutes a game day lasts (day_length.c)
+    {"DAWN_DUSK", "original", "original|smoothed|extended", LIVE},   // dawn_dusk.c
+    {"DARK_NIGHTS", "original", "original|darker|darkest", LIVE},    // dawn_dusk.c: Night darkness
+    // sound, controls, the menu's language
     {"VOLUME", "100", "0..100", LIVE}, {"PAUSE_IN_BACKGROUND", "0", "0|1", RESTART},
     {"MOTION", "1", "0|1", LIVE}, {"RUMBLE_STRENGTH", "130", "0..300", LIVE}, {"RUMBLE_CURVE", "0.6", "0.2..1.5", LIVE},
     {"RUMBLE_TRIGGERS", "0", "0|1", LIVE}, {"PAD_LAYOUT", "auto", "auto|nintendo|xbox", LIVE},
@@ -145,8 +164,8 @@ static const CfgMeta metas[] = {
     {"ASTC", "auto", "auto|gpu|native|cpu", RESTART}, {"MEMORY", "auto", "auto|import|mirror|verify", RESTART},
     {"TEX_ALIAS", "1", "0|1", RESTART}, {"ZSTD_NATIVE", "1", "0|1", RESTART}, {"ZSTD_CHECK", "0", "0|1", RESTART},
     // render fixes
-    {"LOD_GUARD", "1", "0|1", RESTART}, {"SUBMIT_WAIT", "0", "0|1", RESTART}, {"FIX_C0", "1", "0|1", RESTART}, {"FIX_ZERO", "1", "0|1", RESTART},
-    {"BIND_SKIP", "1", "0|1", RESTART}, {"SHADER_MEMO", "1", "0|1", RESTART}, {"PIPE_MEMO", "1", "0|1", RESTART}, {"TEX_MEMO", "1", "0|1", RESTART},
+    {"LOD_GUARD", "1", "0|1", RESTART}, {"SUBMIT_WAIT", "0", "0|1", RESTART}, {"SWAPCHAIN_IMAGES", "0", "0..8", RESTART}, {"FIX_C0", "1", "0|1", RESTART}, {"FIX_ZERO", "1", "0|1", RESTART},
+    {"BIND_SKIP", "1", "0|1", RESTART}, {"SHADER_MEMO", "1", "0|1", RESTART}, {"PIPE_MEMO", "1", "0|1", RESTART}, {"DYN_DELTA", "1", "0|1", RESTART}, {"TEX_MEMO", "1", "0|1", RESTART},
     {"DESC_TEMPLATE", "1", "0|1", RESTART},
     {"PUSH_SKIP", "1", "0|1", RESTART}, {"SPLIT_DRAWS", "64", "0..1000", RESTART},
     {"SPLIT_US", "1000", "0..20000", RESTART},
@@ -163,6 +182,80 @@ static int is_known(const char *key) {
     for (size_t i = 0; i < sizeof known / sizeof *known; i++)
         if (!strcmp(known[i], key)) return 1;
     return 0;
+}
+
+static char *norm_key(char *key);
+
+int cfg_known(const char *name) {
+    char key[64];
+    if (!name || strlen(name) >= sizeof key) return 0;
+    snprintf(key, sizeof key, "%s", name);
+    return is_known(norm_key(key));
+}
+
+// ---- command-line settings: --set KEY=VALUE, --fullscreen, --windowed ----------------------------------------------
+// Each becomes the environment variable XCX_<KEY>, so it has the environment's priority everywhere (over xcx.ini, the
+// device profile and the table; the menu greys it out) and a re-run of the process (memory.c reexec_or_fail) inherits
+// it. Runs before mem_init: no heap use here beyond what setenv itself takes.
+#define CMDLINE_MAX 64
+static char cmdline_names[CMDLINE_MAX][96];   // "XCX_KEY=VALUE" (value cut), for cfg_init's log
+static int n_cmdline;
+
+static int cmdline_set(const char *assignment, const char *flag) {
+    const char *eq = strchr(assignment, '=');
+    char key[64], var[80];
+    size_t kl = eq ? (size_t)(eq - assignment) : 0;
+    if (!eq || !kl || kl >= sizeof key) {
+        fprintf(stderr, "%s: expected KEY=VALUE (a key of xcx.ini, as in xcx.ini.example), not '%s'\n", flag, assignment);
+        return 0;
+    }
+    memcpy(key, assignment, kl);
+    key[kl] = 0;
+    char *k = norm_key(key);
+    if (!is_known(k)) {
+        fprintf(stderr, "%s: unknown setting '%.*s': the keys are those of xcx.ini (xcx.ini.example, docs/controls.md)\n",
+                flag, (int)kl, assignment);
+        return 0;
+    }
+    if (!eq[1]) {   // Windows removes a variable set to "", so an empty value could not mean the same on both
+        fprintf(stderr, "%s: %s needs a value; leave the option out to keep xcx.ini's\n", flag, k);
+        return 0;
+    }
+    snprintf(var, sizeof var, PREFIX "%s", k);
+    if (!plat_setenv(var, eq + 1)) {
+        fprintf(stderr, "%s: cannot set %s\n", flag, var);
+        return 0;
+    }
+    if (n_cmdline < CMDLINE_MAX) snprintf(cmdline_names[n_cmdline++], sizeof *cmdline_names, "%s=%s", var, eq + 1);
+    return 1;
+}
+
+int cfg_args(int *argc, char **argv) {
+    int out = 1;
+    for (int i = 1; i < *argc; i++) {
+        const char *a = argv[i];
+        int ok = 1;
+        if (!strcmp(a, "--set")) {
+            if (i + 1 == *argc) {
+                fprintf(stderr, "--set: expected KEY=VALUE after it\n");
+                return 0;
+            }
+            ok = cmdline_set(argv[++i], "--set");
+        } else if (!strncmp(a, "--set=", 6)) {
+            ok = cmdline_set(a + 6, "--set");
+        } else if (!strcmp(a, "--fullscreen")) {
+            ok = cmdline_set("FULLSCREEN=1", a);
+        } else if (!strcmp(a, "--windowed")) {
+            ok = cmdline_set("FULLSCREEN=0", a);
+        } else {
+            argv[out++] = argv[i];
+            continue;
+        }
+        if (!ok) return 0;
+    }
+    argv[out] = NULL;
+    *argc = out;
+    return 1;
 }
 
 static void clear(void) {
@@ -546,20 +639,24 @@ int cfg_save_to(const char *path) {
             replace[last] = e;
             continue;
         }
+        // after the key's commented example line: the one in its section, else one anywhere (a file laid out in an
+        // older version of the example keeps its layout); else at the end of its section; else (-1) a new section
         const char *want = section_of(entries[e].key);
-        int in = 0, example = -1, tail = -1;
-        for (int i = 0; i < nl && want; i++) {
+        int in = 0, example = -1, elsewhere = -1, tail = -1;
+        for (int i = 0; i < nl; i++) {
             line_text(&lines[i], i == 0, t, sizeof t);
             if (line_section(t, sec, sizeof sec)) {
-                in = !strcmp(sec, want);
+                in = want && !strcmp(sec, want);
                 if (in) tail = i;
                 continue;
             }
-            if (!in) continue;
-            if (*t) tail = i;
-            if (line_key(t, 1, k, sizeof k) && !strcmp(k, entries[e].key)) example = i;
+            if (in && *t) tail = i;
+            if (line_key(t, 1, k, sizeof k) && !strcmp(k, entries[e].key)) {
+                if (in) example = i;
+                else if (elsewhere < 0) elsewhere = i;
+            }
         }
-        after_key[e] = example >= 0 ? example : tail;
+        after_key[e] = example >= 0 ? example : elsewhere >= 0 ? elsewhere : tail;
     }
     Out o = {0};
     for (int i = 0; i < nl; i++) {
@@ -658,6 +755,7 @@ static void load_ini(void) {
 }
 
 void cfg_init(void) {
+    for (int i = 0; i < n_cmdline; i++) rt_log("cfg: %s from the command line (environment priority)", cmdline_names[i]);
     load_ini();
     if (profile_of())
         rt_log("cfg: device profile Steam Deck: defaults for the keys xcx.ini does not set (XCX_DEVICE_PROFILE=desktop "

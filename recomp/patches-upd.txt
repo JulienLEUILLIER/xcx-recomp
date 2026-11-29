@@ -267,6 +267,40 @@ site xcx60 main 3f4f88 1e203821 1e203821 52a85689 1e270123 1e20c024 7ea3e484 0e6
 # in the rest of main+0x2b9658's function, and s0-s1 are free at both: the functions return without reading them.
 site xcx60 main 2b9608 1100f008 @page:x8 bd404d01 1100f008 1e220100 1e211800 1e200008
 site xcx60 main 2b969c 11000508 @page:x10 bd404d41 11000508 1e220100 1e211800 1e200008
+# Model dynamics (#262: weapons on the back, and other swinging parts, bounced fast above 30 fps). The dynamics solver
+# main+0x26e280 advances a model's swinging parts by the time it is handed in s0. Two callers hand it a 30 fps frame:
+# an actor component's update (main+0x1afb68, from the virtual main+0x18da60) passes its step, one per frame, times
+# 1/30 s (main+0x1affb4), and a model's update (main+0x114ff4) steps each of its up to ten dynamics by a fixed 1/30 s
+# whenever its step is not 0 (main+0x1155f8). Each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown
+# (1/30 s in a 30 fps cutscene, where +0x40 is 1/60 s with two vsyncs a frame). x8 only builds the constant at each.
+site xcx60 main 1affb8 72a7a108 @page:x8 b9407908
+site xcx60 main 115600 72a7a108 @page:x8 b9407908
+site xcx60 main 11562c 72a7a108 @page:x8 b9407908
+site xcx60 main 115658 72a7a108 @page:x8 b9407908
+site xcx60 main 115684 72a7a108 @page:x8 b9407908
+site xcx60 main 1156b0 72a7a108 @page:x8 b9407908
+site xcx60 main 1156dc 72a7a108 @page:x8 b9407908
+site xcx60 main 115708 72a7a108 @page:x8 b9407908
+site xcx60 main 115734 72a7a108 @page:x8 b9407908
+site xcx60 main 115760 72a7a108 @page:x8 b9407908
+site xcx60 main 115790 72a7a108 @page:x8 b9407908
+# Menu value tweens (#263: the AM Terminal's level bar filled almost at once above 30 fps). Menus animate a gauge or a
+# number with a small record {value, from, to, time, duration, running}: each update adds a fixed 1/30 s to the time,
+# eases time / duration and stores from + (to - from) * eased as the value, then stops at the duration (main+0x8d1fb4
+# feeds the result to the gauge setter main+0x9152c4). The menus inline it in eleven places, so the bars filled 4 times
+# as fast at 120 fps. Each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown, the step the UI root takes
+# (#107). x8 only builds the constant at each.
+site xcx60 main 619bac 72a7a108 @page:x8 b9407908
+site xcx60 main 68f90c 72a7a108 @page:x8 b9407908
+site xcx60 main 7149c0 72a7a108 @page:x8 b9407908
+site xcx60 main 741f00 72a7a108 @page:x8 b9407908
+site xcx60 main 7bf9d4 72a7a108 @page:x8 b9407908
+site xcx60 main 7e28c4 72a7a108 @page:x8 b9407908
+site xcx60 main 89c72c 72a7a108 @page:x8 b9407908
+site xcx60 main 89c778 72a7a108 @page:x8 b9407908
+site xcx60 main 8c439c 72a7a108 @page:x8 b9407908
+site xcx60 main 8d1fb8 72a7a108 @page:x8 b9407908
+site xcx60 main 8f4538 72a7a108 @page:x8 b9407908
 
 # The HUD's text windows (#116: the yellow tips at the lower left, among others): opening one (main+0x5d870c,
 # main+0x5d8ebc, main+0x5d966c) stores its data row's DispTime column, a count of 30 fps frames, at +0x2a of the window,
@@ -283,6 +317,20 @@ site xcx60 main 5d9708 79005680 @page:x9 1e230000 bd404d21 1e211800 1e250000 790
 # 2.5 s at 120. The 300 is divided by the patch page's +0x4c (30 / frame rate) instead, so the box holds 10 s at any
 # frame rate. x9 is set here anyway and s0-s1 are free: calls come just before and the function returns after.
 site xcx60 main 7fc8d0 52802589 @page:x9 bd404d21 52802589 1e230120 1e211800 1e250009
+# Skell fuel (#221): the Skell's fuel update (main+0x1a0cc4, run once per frame from main+0x1946a8) works out a change
+# per frame with no frame time in it: the recovery (the Skell's parameter 1, or 4, times its percent bonuses), less
+# the consumption (parameter 3, times a global factor in state 6), plus a bonus per second / 30, and adds it to the
+# fuel at +0x3cf0 of the Skell (main+0x1a0f9c), clamped to 0 and the maximum (stored by main+0x1a10c0). Fuel drained
+# and refilled twice as fast at 60 fps and 4 times as fast at 120. The change is scaled by the patch page's +0x4c
+# (30 / frame rate) before it is added. x9 is not read again in the function and s1 is written before its next read.
+site xcx60 main 1a0f9c 1e20294c @page:x9 bd404d21 1e210800 1e20294c
+# The Skell manager's timers (#221): its update (main+0x138a50) steps them by 1 / (60 / the game's frame interval in
+# vsyncs) per frame, 1/60 s with our one vsync a frame. main+0x1382f0 adds that to three timers per Skell, which act
+# after whole seconds (+0xa50, +0xa54, +0xa58 of its parameters; the last fills a Skell's fuel to the maximum), and the
+# update adds it to its clock at +0x208. Right only at 60 fps: half speed at 30, twice as fast at 120. The step is the
+# patch page's +0x40 (the measured frame time) times the interval (60 / s0) instead, as the menus' frame step (#63):
+# 2/60 s in 30 fps cutscenes, as on the console. x9 is unused in the function and s1 is not read again.
+site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e201908
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale) and +0x108 the minimum range (30 m x scale).
@@ -366,3 +414,30 @@ site meshguard main a31e54 f941a268 b940d668 b40008e0
 site meshguard main a31e58 f90007e0 f941a268 f90007e0
 site meshguard main a3108c f941de68 b940d668 3657ff28
 site meshguard main a31090 f9000288 f941de68 f9000288
+
+# Dawn and dusk, Night darkness (runtime/dawn_dusk.c, the Game tab's rows under Day length). All four sets are off
+# until one of the two settings leaves Original; dawn_dusk.c fills their patch page slots before it switches them on.
+# - ddlut: the colour-table request main+0x977234 (table manager x0, slot w1, table w2, fade length s0) saves the
+#   table manager at page +0x920, so the colour tables can be crossfaded while a post-effect set blends. x9 is free
+#   here (the function's own first instruction is redone after it).
+set ddlut XCX_DD_TABLES_PATCH 0
+site ddlut main 977234 93407c28 @page:x9 f9049120 93407c28
+# - ddcurve: the post-effect field blend main+0x3fb374 copies its weight t (s0) to s8 at entry; this makes it
+#   t + (t^2 - t) * k with k (float) at page +0x940: squared into night (the exposure no longer rises ahead of the
+#   falling light), front-loaded into day. x9, s1 and s2 are free here (the call below clobbers them, and s1/s2 are
+#   loaded again after it).
+set ddcurve XCX_DD_CURVE_PATCH 0
+site ddcurve main 3fb390 1e204008 @page:x9 bd494121 1e200802 1e203842 1f010048
+# - ddlight: the map light update main+0x982b40 copies the time of day (a day fraction, render object +0x8e8) into the
+#   light and fog key blender at main+0x982b6c; this makes it time * a + b with a, b (floats) at page +0x950/+0x954
+#   (a stays 1; b is 0 for the real time and, inside the dawn window, the eased time's offset from it), so the dawn
+#   light starts slowly and speeds up. The two are loaded one at a time; b is 0 at both edges of the window, so a
+#   read that straddles a write is still right. No condition flags are touched; x9 and s1 are loaded again before
+#   they are next read.
+set ddlight XCX_DD_LIGHT_PATCH 0
+site ddlight main 982b6c bd48e820 bd48e820 @page:x9 bd495121 1e210800 bd495521 1e212800
+# - ddkeys: the light key blend main+0x988c80 saves the key time data it reads (x9, loaded from its object at entry)
+#   at page +0x968, so the key times (Smoothed & Extended) and the night light keys' intensity (Night darkness) can be
+#   rewritten in memory. x10 is loaded again before it is read.
+set ddkeys XCX_DD_KEYS_PATCH 0
+site ddkeys main 988c80 a9402c09 a9402c09 @page:x10 f904b549

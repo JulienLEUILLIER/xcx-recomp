@@ -16,6 +16,8 @@
 #include "achievements.h"
 #include "cfg.h"
 #include "cheats.h"
+#include "dev_state.h"
+#include "dev_warp.h"
 #include "fs.h"
 #include "gfx.h"
 #include "nvn_api.h"
@@ -363,6 +365,8 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_grass_update();
     rt_objlod_update();
     rt_crowd_update();
+    rt_day_length_update();
+    rt_dawn_dusk_update();
     int64_t w = cfg->seconds ? frame_step_world_us() : -1;
     if (w < 0 || (double)w < cfg->seconds * 1e6) return;
     if (cfg->shot) save_shot(t, cfg->shot);
@@ -414,6 +418,7 @@ void rt_boot(void) {
     PlatThread *warm = plat_thread_new(prewarm_main, NULL, "prewarm");
     ldr_load(rt_config()->exefs);
     rt_patches_init();
+    rt_dawn_dusk_init();
     rt_aniso_init();
     frame_step_init();
     res_init();
@@ -422,6 +427,8 @@ void rt_boot(void) {
     voice_lang_init();
     cheats_start();
     achievements_start();
+    dev_state_start();
+    dev_warp_start();
     cb_addr[0] = hostfn_register("<rtld loader_ready>", cb_loader_ready);
     cb_addr[1] = hostfn_register("<rtld module_inits>", cb_module_inits);
     cb_addr[2] = hostfn_register("<rtld module_finis>", cb_module_finis);

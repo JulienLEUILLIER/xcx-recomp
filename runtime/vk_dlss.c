@@ -409,7 +409,8 @@ static struct Size *size_for(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_
     VkImageUsageFlags u = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                           VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (!image2d(ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, u, &e->out, &e->out_mem, &e->out_view) ||
-        !image2d(w, h, VK_FORMAT_R16G16_SFLOAT, u, &e->mv, &e->mv_mem, &e->mv_view) ||
+        // the per-object motion pass (vk_exec_draw.c vk_mvobj_execute) renders into mv
+        !image2d(w, h, VK_FORMAT_R16G16_SFLOAT, u | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &e->mv, &e->mv_mem, &e->mv_view) ||
         !image2d(w, h, VK_FORMAT_R16G16_SFLOAT, u, &e->cam, &e->cam_mem, &e->cam_view) ||
         !image2d(w, h, VK_FORMAT_R8_UNORM, u, &e->mask, &e->mask_mem, &e->mask_view) ||
         !image2d(ow, oh, VK_FORMAT_R8G8B8A8_UNORM, u, &e->keep, &e->keep_mem, &e->keep_view)) {
@@ -821,6 +822,21 @@ static int perf_quality(uint32_t w, uint32_t ow) {
     return k >= 0.66 ? 2 : k >= 0.57 ? 1 : k >= 0.49 ? 0 : 3;
 }
 
+// The overlay's Upscaler line (menu.cpp perf_upscaler): the mode DLSS last ran in, named as NVIDIA names it. "DLAA"
+// when the scene is drawn at the game resolution (render scale 100), "" while DLSS is on but has not run yet (no 3D
+// scene so far), NULL while it is off.
+const char *vk_dlss_mode(void) {
+    if (!dl_active()) return NULL;
+    if (!D.last) return "";
+    switch (perf_quality(D.last->w, D.last->ow)) {
+    case NGX_PERFQ_DLAA: return "DLAA";
+    case 2: return "Quality";
+    case 1: return "Balanced";
+    case 0: return "Performance";
+    default: return "Ultra Performance";
+    }
+}
+
 static void evaluate(VkExec *ex, const VkExecTarget *dst) {
     const VkExecTarget *t = &D.color, *z = &D.depth;
     uint32_t w = t->width, h = t->height, ow = dst->width, oh = dst->height;
@@ -930,7 +946,8 @@ void vk_dlss_pass(VkExec *ex) {
     if (!dl_active() || D.done) return;
     const VkExecTarget *c = &ex->color[0], *z = &ex->depth;
     // The G-buffer: five targets or more with a 32-bit depth; its R11G11B10F target of the depth's size is the light
-    // target. A later G-buffer in the frame (a menu's model view) replaces an earlier one.
+    // target. A later G-buffer in the frame (a menu's model view) replaces an earlier one. vk_bokeh.c vk_bokeh_pass and
+    // vk_ao.c vk_ao_pass find it the same way: a change here belongs there too.
     if (ex->pass_ncolor >= 5 && z->image && depth32(z->format) && z->width >= SCENE_MIN_W && z->samples <= 1) {
         for (uint32_t i = 0; i < ex->pass_ncolor; i++) {
             const VkExecTarget *t = &ex->color[i];
