@@ -324,6 +324,46 @@ int rt_crowd_available(void);                              // the crowd patch se
 // The Effects rows can apply on this game build (the 2.0.0 update; vk_exec_draw.c): the menu grays them otherwise, and
 // the depth of field stays off whatever xcx.ini or the environment says (vk_bokeh.c read_setting).
 int rt_effects_available(void);
+// Simulated online (sim_online.c): the 2.0.0 update's online play with no server.
+void sim_online_init(void);                                // after rt_patches_init, before hostfn_seal
+int rt_world_loaded(void);   // romfs_mods.c: 1 in the world after the title screen; 0 at the title and before either
+int sim_online_joined(void);                                // the player is in a squad
+int sim_online_connected(void);                             // logged in (Connect to Server) or in a squad
+int sim_online_available(void);                             // this build has the sim_online patch set (2.0.0)
+int sim_online_active(void);                                // the set is on this run (Online mode)
+void sim_online_poll(void);                                 // every controller read: leaving, the test keys
+// Who owns each Online option: the Online mode row fills a table of owners; the game's own code, us (the
+// simulation), or an external add-on such as co-op.
+enum { ONLINE_OFF, ONLINE_SIMULATED, ONLINE_COOP, ONLINE_HYBRID };
+enum { OWN_GAME, OWN_SIM, OWN_EXT };
+enum { OPT_CONNECT, OPT_QUICK, OPT_FRIENDS, OPT_CREATE, OPT_PASSCODE, OPT_MEMBERS, OPT_SOCIAL, OPT_FEED, OPT_TASKS,
+       OPT_NEMESIS, OPT_SCOUT, OPT_COUNT };
+int online_mode(void);                                      // the mode in effect this run (ONLINE_*)
+int online_owner(int opt);                                  // OWN_* of an OPT_* option
+int sim_owns(int opt);                                      // we answer that option this run
+int online_coop_available(void);                            // a co-op add-on registered (online_route.c)
+// A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
+// native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
+// it registered; #142's card hooks reach its handlers through online_addon(). name must outlive the run. join answers 2
+// (pending) while it still connects: the add-on then calls online_ext_session(1) once joined, and a failure goes
+// through #142's own report call.
+typedef struct {
+    unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
+    const char *name;                                  // for the log
+    unsigned options;                                  // 1u << OPT_* for each Online option served
+    int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, passcode filled in
+    int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
+    int  (*friends)(void);                             // Play with Friends: 1 = session started
+    void (*leave)(void);                               // the player left the add-on's squad
+} OnlineAddon;
+int online_addon_register(const OnlineAddon *addon);        // 1 = accepted; reads only the fields that fit in size
+const OnlineAddon *online_addon(void);                      // the registered add-on (fields it lacked are zero), or NULL
+int online_mode_setting(void);                              // online_route.c: the Online mode as set (ONLINE_*), for the menu row
+void online_route_close(void);                             // online_route.c: no patch set on this game build: Off
+int online_route_apply(void);                               // online_route.c, once at start: fill the table; 1 = an option is ours
+enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
+int online_session(void);                                   // who holds the squad session now (SESSION_*)
+void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value
 int frame_step_realtime(void);                             // the real-time step is on: presents ignore the interval
 int frame_rate_paced(void);                                // XCX: the game runs at the frame limit (frame_rate.c)

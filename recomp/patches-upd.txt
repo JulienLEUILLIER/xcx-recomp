@@ -534,3 +534,50 @@ site ddlight main 982b6c bd48e820 bd48e820 @page:x9 bd495121 1e210800 bd495521 1
 #   rewritten in memory. x10 is loaded again before it is read.
 set ddkeys XCX_DD_KEYS_PATCH 0
 site ddkeys main 988c80 a9402c09 a9402c09 @page:x10 f904b549
+
+
+# Simulated online (runtime/sim_online.c; switched at start by the Game tab's Online mode row, default Simulated):
+# the game's online manager answers from host stand-ins, so Connect to Server and the squad screens work with no
+# server. The online page (main+0x7162dc, every frame) starts its state machine only when main+0xc8860 (the online
+# manager is up) says yes, and otherwise parks in state 0x1b.
+set sim_online XCX_SIM_ONLINE 1
+# main+0xc8860 answers (manager != 0) & main+0x4e3fa0(manager). The site is that call (bl main+0x4e3fa0), so the null
+# check stays the game's and its entry stays clear for a checked entry hook there (jmars125/xcx-recomp#142 hooks this
+# function): the manager, when there is one, says it is up.
+site sim_online main c8880 94106dc8 52800020   # online available: mov w0, #1
+# Tried and taken out: holding Nintendo's client library's
+# connection state at "connected" crashes inside it (main+0xba8e10); answering yes at the game's own manager queries
+# main+0x4dd310 (connected) and main+0x4dd3b8 (logged in) crashes at main+0x165b20, a feature that then uses the
+# session object login would have made (+0x38, null). A yes needs the objects behind it.
+# The online manager's "logged in" (main+0x4e3ae4: network, client library connected, a game session ready); the
+# Connect to Server sequence (main+0x78b180) and the online HUD's init ask it.
+# Second instruction as above (str x19, [sp, #0x10]); sim_logged_in pops the frame.
+site sim_online main 4e3ae8 f9000bf3 @page:x16 f9420210 d61f0200   # -> sim_online.c sim_logged_in
+# Quick Assignment (the online HUD's squad screen, main+0x716370): state 7 sends main+0x4de270 (a matchmaking request
+# through Nintendo's library) and keeps the result; state 8 then only asks main+0x4dd310 "connected?" and on yes goes
+# to state 1 (in a squad). Here the request hands back nothing and that one call says yes.
+site sim_online main 4de270 d103c3ff @page:x16 f9420e10 d61f0200   # -> sim_online.c sim_quick_assignment
+# The online state's "connected" and "connected, same user": yes once the player has joined a squad.
+site sim_online main 4dd310 f9400c00 @page:x16 f9420610 d61f0200   # -> sim_online.c sim_connected
+site sim_online main 4dd3b8 a9be7bfd @page:x16 f9420a10 d61f0200   # -> sim_online.c sim_user_ok
+# Accept and Recruit at the Network Console (main+0x4dee54, reached from main+0x15caa0 with the online state's +0x78):
+# after "connected?" (yes above) it hands the online state's room object (+0xcf0) to main+0x45cab0, which builds a
+# recruiting request from the server's matchmaking data (main+0x4df2a0: +0x50, +0xee0), and offline there is none (null
+# read, crash, and -19). Nobody can be recruited offline: it takes the function's own "not connected"
+# path (Accept with This Party is unaffected).
+site sim_online main 4dee90 f9467ad7 1400000e   # b main+0x4deec8
+# Sessions (sim_online.c): open a named session -> a stand-in; its ready check says no; its update does nothing.
+site sim_online main 4ef090 a9bc7bfd @page:x16 f9421210 d61f0200   # -> sim_online.c sim_open_session
+site sim_online main 4f69d4 b9414008 @page:x16 f9421610 d61f0200   # -> sim_online.c sim_session_ready
+site sim_online main 4f7210 a9be7bfd @page:x16 f9421a10 d61f0200   # -> sim_online.c sim_session_update
+# The squad session's seconds left (drives the "squad will be disbanded" notices).
+site sim_online main 4dd3f8 f9400c00 @page:x16 f9421e10 d61f0200   # -> sim_online.c sim_squad_seconds_left
+# Play with Friends, Create Private Squad and Play in Private Squad send their requests through Nintendo's library
+# (Create Private Squad's reaches a session object that offline play lacks). Until simulated online fills those
+# squads, the host functions give the game's offline answers: Play with Friends' request times out, the private squad
+# requests fail, and the squad has no passcode.
+site sim_online main 4dfc7c d10183ff @page:x16 f9422a10 d61f0200   # -> sim_online.c sim_join_friend
+site sim_online main 4deba0 d10603ff @page:x16 f9422e10 d61f0200   # -> sim_online.c sim_join_session
+site sim_online main 4de770 d10583ff @page:x16 f9423210 d61f0200   # -> sim_online.c sim_create_private
+site sim_online main 4dd368 a9be7bfd @page:x16 f9423610 d61f0200   # -> sim_online.c sim_squad_passcode
+site sim_online main 4de9b0 d10543ff @page:x16 f9423a10 d61f0200   # -> sim_online.c sim_join_passcode
