@@ -945,6 +945,20 @@ static void tab_game(float scale) {
         if (!sim_online_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
         opt_choice_list("XCX_ONLINE_MODE", UI_MENU_SIM_ONLINE, mode_values, mode_names, 4, UI_MENU_SIM_ONLINE_DESC,
                         mode_cur, soon);
+        // The simulated online rows below follow the mode chosen in the row above (grayed, not hidden): Off has no
+        // online play and Co-op with an add-on has real players only, so neither uses them; Co-op without one runs as
+        // Simulated (online_route_apply). Read again after the row's change this frame.
+        mode_cur = online_mode_setting();
+        bool coop_real = mode_cur == ONLINE_COOP && online_coop_available();
+        UiTextId sim_unused = !sim_online_available()  ? UI_MENU_NEEDS_GAME_200
+                              : mode_cur == ONLINE_OFF ? UI_MENU_SIM_ACTIVITY_OFF
+                                                       : UI_MENU_SIM_COOP_NOTE;
+        bool sim_rows_off = !sim_online_available() || mode_cur == ONLINE_OFF || coop_real;
+        static const char *const act_values[] = {"quiet", "steady", "lively"};
+        const char *act_names[] = {menu_text(UI_MENU_SIM_ACTIVITY_QUIET), menu_text(UI_MENU_SIM_ACTIVITY_STEADY),
+                                   menu_text(UI_MENU_SIM_ACTIVITY_LIVELY)};
+        if (sim_rows_off) opt_disable_next(sim_unused);
+        opt_choice_list("XCX_SIM_ACTIVITY", UI_MENU_SIM_ACTIVITY, act_values, act_names, 3, UI_MENU_SIM_ACTIVITY_DESC);
     }
     opt_end();
 }

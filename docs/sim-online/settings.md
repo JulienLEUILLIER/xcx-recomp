@@ -5,6 +5,7 @@ In the F1 menu, **Game** tab, **Online** group, and in `xcx.ini`, section `[game
 | Row | `xcx.ini` | Values | Default | Applies |
 |---|---|---|---|---|
 | Online mode | `online_mode` | `off`, `simulated`, `coop`, `hybrid` | `off` | at the next start |
+| Squad activity | `sim_activity` | `quiet`, `steady`, `lively` | `steady` | within a few seconds |
 
 ## Online mode
 
@@ -19,3 +20,15 @@ In the F1 menu, **Game** tab, **Online** group, and in `xcx.ini`, section `[game
   Server before the story does.
 - The mode is read once at start: switching mid-session would leave the game's text and its online state half one way
   and half the other.
+
+## Squad activity
+
+How many squad mates are online, following this computer's clock: quietest overnight, busiest in the evenings and at
+weekends, weekdays at about 80% of the weekend peak and Friday evening at 90%. Grayed while Online mode is Off or
+Co-op.
+
+| Value | Overnight | Weekend evening |
+|---|---|---|
+| Quiet | about 3 | about 14 |
+| Steady | about 7 | about 24 |
+| Lively | about 12 | the full 32 most evenings |
