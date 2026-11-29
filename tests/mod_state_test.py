@@ -136,6 +136,31 @@ class ModState(unittest.TestCase):
         self.assertEqual(self.answers(out, 'claim'), [['4']])
         self.assertFalse((self.committed / 'mods').exists())
 
+    def test_collectopedia_flags_of_mod_rows_are_kept_by_name(self):
+        # registered = 8555 + row, reward paid = 8855 + reward row: the game's rows keep their ids, a mod's rows get
+        # flags of the mod state, named by its mod.json rows; one row it doesn't name stays under _undeclared
+        self.mod('isle', {'id': 'isle', 'version': '2', 'regions': [24],
+                          'rows': [{'table': 'ITM_CollectList', 'name': 'melon', 'id': 301},
+                                   {'table': 'collepediareward', 'name': 'melon-line', 'id': 116}]})
+        reg, rew = 0x10000, 0x20000
+        out = self.run_script('cflag 8556', 'cflag 8855', 'cflag 8856', 'cflag 8857', 'creward 8856', 'creward 8970',
+                              'creward 8971', f'get 1 {reg + 301}', f'set 1 {reg + 301} 1', f'set 1 {rew + 116} 1',
+                              f'set 1 {reg + 302} 1', f'get 1 {reg + 301}', *self.save())
+        self.assertEqual(self.answers(out, 'cflag'), [['8556'], ['8855'], [str(reg + 301)], [str(reg + 302)]])
+        self.assertEqual(self.answers(out, 'creward'), [['8856'], ['8970'], [str(rew + 116)]])
+        self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '1']])
+        state = self.state()['mods']
+        self.assertEqual(state['isle']['flags'], {'collect/melon': 1, 'collect-reward/melon-line': 1})
+        self.assertEqual(state['_undeclared']['flags'], {'collect/302': 1})
+        # read back on the next load, by name
+        out = self.run_script(*self.load(), f'get 1 {reg + 301}', f'get 1 {rew + 116}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '1']])
+
+    def test_collectopedia_ids_stay_the_games_with_the_mod_state_off(self):
+        out = self.run_script('cflag 8856', 'creward 8971', env={'XCX_MOD_STATE': '0'})
+        self.assertEqual(self.answers(out, 'cflag'), [['8856']])
+        self.assertEqual(self.answers(out, 'creward'), [['8971']])
+
     # ---- files
 
     def test_save_writes_the_slots_written_and_load_reads_them_back(self):

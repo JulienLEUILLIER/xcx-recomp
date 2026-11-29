@@ -220,6 +220,10 @@ int main(int argc, char **argv) {
             printf("reward %llu\n", (unsigned long long)w);
             claim_word = (uint32_t)u2 | 0x100;   // the word at the store's address, apart from the tested word
             printf("claim %llu\n", (unsigned long long)mod_reward_claim(u2 | 4, (uint64_t)(uintptr_t)&claim_word));
+        } else if (!strcmp(cmd, "cflag") && sscanf(line, "%*s %lu", &u1) == 1) {
+            printf("cflag %llu\n", (unsigned long long)mod_collect_flag(u1));
+        } else if (!strcmp(cmd, "creward") && sscanf(line, "%*s %lu", &u1) == 1) {
+            printf("creward %llu\n", (unsigned long long)mod_collect_reward_flag(u1));
         } else if (!strcmp(cmd, "written") && sscanf(line, "%*s %127s", a) == 1) {
             mod_state_slot_written(a);
         } else if (!strcmp(cmd, "commit")) {
