@@ -46,3 +46,9 @@ Answering "connected" yes needs the objects behind it: a feature that opens a se
 object login would have made, so the stand-in sessions above come with the yes. The squad cards that reach Nintendo's
 library get answers of their own for the same reason, even while simulated online has nobody to put in those squads.
 
+## Our wording
+
+`runtime/sim_text.c` builds, in memory at start, a copy of the game's text file in which a few rows of the online
+tutorials and messages are our own sentences (keyed by table and row id): the squad is simulated on this computer and
+nothing is uploaded. Nothing of the game's text is shipped; other languages keep the game's text.
+`runtime/romfs_mods.c` serves that copy in place of the game's (or a text mod's) file.

@@ -37,7 +37,8 @@
 #define STATUS_CAP 48
 #define STATUS_EVENTS 8          // left-out and caveat lines per merge in the Mods tab; the report has all
 
-static PlatMutex lock = PLAT_MUTEX_INIT;     // one merge at a time; guards the archive index and target
+// One merge, or one copy of a game file (bdat_game_copy), at a time; guards the archive index and target.
+static PlatMutex lock = PLAT_MUTEX_INIT;
 static uint8_t *arh;
 static uint64_t arh_size;
 static int arh_state;                        // 0 not read, 1 read, -1 missing
@@ -157,6 +158,15 @@ static uint8_t *game_unpack(uint8_t *p, size_t got, const char *key, size_t *n, 
     }
     *n = un;
     return out;
+}
+
+// The game's own copy of RomFS file key (unpacked), for sim_text.c; NULL with the reason in why.
+uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why, size_t cap) {
+    plat_mutex_lock(&lock);   // the archive index is read once, under the merge's lock
+    size_t got = 0;
+    uint8_t *p = game_stored(mount, key, &got, why, cap);
+    plat_mutex_unlock(&lock);
+    return p ? game_unpack(p, got, key, n, why, cap) : NULL;
 }
 
 // ---- status lines and events
