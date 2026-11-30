@@ -245,6 +245,7 @@ class ModState(unittest.TestCase):
         self.assertEqual(self.box(out)[0], ('box', ['304', *game, '301:3', '304:1', '303:2']))
         self.assertEqual(self.answers(out, 'vget'), [['1', '0'], ['1', '1'], ['1', '1']])
         self.assertEqual(self.box(out)[2:], [('box', ['304', *game, '302:1', '304:1', '303:2']), ('block', game)])
+        self.assertIn('collect box: isle held/melon: none held', '\n'.join(out))
 
     def test_the_saves_entries_keep_their_slots_and_unnamed_rows_stay_in_the_save(self):
         self.box_mod()
@@ -289,6 +290,7 @@ class ModState(unittest.TestCase):
         self.run_script(*self.load(), 'boxput 301 2', 'present 1', *self.save())
         out = self.run_switching([*self.load(), 'present 1', 'off isle', 'present 30', 'boxput 301 1', 'present 1',
                                   'on isle', 'present 30', *self.save(time=1100)])
+        self.assertIn('collect box: isle held/melon: 1 held (row 301)', '\n'.join(out))
         self.assertEqual(self.state()['mods']['isle']['values']['held/melon'], 1)
 
     def test_another_save_loaded_writes_nothing_until_the_game_resets_its_list(self):

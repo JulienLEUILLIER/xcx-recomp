@@ -49,6 +49,7 @@
 #define MAX_ROW 0x1fffu                             // the highest row an entry's id bits hold
 #define ITEM_TYPE 27u
 #define LOAD_WAIT_MS 10000u                         // how long a load may take to put the game's list back
+#define HELD_LOGS 64u                               // log lines of held counts
 
 static uint8_t *arr;                      // the longer list (guest-visible: guest addresses are host addresses)
 static uint32_t arr_n;                    // its entries in use as the list's capacity
@@ -61,6 +62,7 @@ static ModCollectRow *rows;               // MAX_MOD, made at the first rebuild 
 static int nrows;
 static uint32_t (*last)[3];               // per row: count, word 1, word 2 as last put in the mod state
 static int16_t *row_index;                // MAX_ROW + 1: a row's index in rows, -1 for none
+static uint32_t held_logs;
 
 static uint64_t record(void) {
     uint64_t obj = LD64(INVENTORY_SLOT);
@@ -216,6 +218,8 @@ static void sync(uint64_t gd) {
                     char n[128];
                     held_name(n, sizeof n, r, k);
                     mod_state_set_value(rows[r].owner, n, v[k]);
+                    if (!k && held_logs++ < HELD_LOGS)   // a pickup, sale or use: rare
+                        rt_log("collect box: %s %s: %u held (row %u)", rows[r].owner, n, v[0], id);
                     last[r][k] = v[k];
                 }
         }
@@ -224,6 +228,7 @@ static void sync(uint64_t gd) {
             char n[128];
             held_name(n, sizeof n, r, 0);
             mod_state_set_value(rows[r].owner, n, 0);
+            if (held_logs++ < HELD_LOGS) rt_log("collect box: %s %s: none held", rows[r].owner, n);
             last[r][0] = 0;
         }
     uint8_t *block = (uint8_t *)(uintptr_t)(gd + GD_COLLECT);
