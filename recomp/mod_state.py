@@ -32,6 +32,10 @@ row into an id past 0xFFFF that only the mod state answers (MOD_COLLECT_FLAG, MO
     0x793518, 0x793704
   reward paid: main+0x79204c, 0x792084, 0x7921a0 (w23 = 8856 + the 0-based row main+0x792d50 found), 0x7922a4 (w22),
     0x7923bc (w1 = 8857 + a 0-based count). main+0x792394 tests reward row 1 by a constant and needs nothing.
+Two of those are the game's checks over all of its rows, where a mod's row must not count (the player's decision:
+the game's own rewards keep their thresholds): main+0x792214, "every row of a category registered" (the reward for a
+category on every continent), and main+0x7923bc, "every reward paid" (it unlocks achievement 197). There a mod row
+reads as registered or paid (MOD_COLLECT_SET), so it never holds them back.
 """
 import re
 
@@ -53,7 +57,6 @@ COLLECT_REGISTERED = {0x40ef14: (1, 0x0b1b02a1),   # add w1, w21, w27
                       0x7917f4: (1, 0x0b080281),   # add w1, w20, w8
                       0x791c7c: (1, 0x0b080281),   # add w1, w20, w8
                       0x792110: (1, 0x0b1c0301),   # add w1, w24, w28
-                      0x792214: (1, 0x0b1b0301),   # add w1, w24, w27
                       0x792314: (1, 0x0b1a02e1),   # add w1, w23, w26
                       0x792920: (1, 0x0b080281),   # add w1, w20, w8
                       0x792d10: (1, 0x0b080281),   # add w1, w20, w8
@@ -62,12 +65,16 @@ COLLECT_REGISTERED = {0x40ef14: (1, 0x0b1b02a1),   # add w1, w21, w27
 COLLECT_REWARD = {0x79204c: (23, 0x0b080017),      # add w23, w0, w8
                   0x792084: (23, 0x0b080017),      # add w23, w0, w8
                   0x7921a0: (23, 0x0b080017),      # add w23, w0, w8
-                  0x7922a4: (22, 0x0b080016),      # add w22, w0, w8
-                  0x7923bc: (1, 0x0b1502c1)}       # add w1, w22, w21
+                  0x7922a4: (22, 0x0b080016)}      # add w22, w0, w8
+# the game's checks over all its rows (docstring): a mod row reads as set there
+COLLECT_GAME_ONLY = {0x792214: ('mod_collect_flag_game_only', 0x0b1b0301),          # add w1, w24, w27
+                     0x7923bc: ('mod_collect_reward_flag_game_only', 0x0b1502c1)}   # add w1, w22, w21
 for _site, (_reg, _word) in COLLECT_REGISTERED.items():
     AFTER[_site] = f'c->x[{_reg}] = mod_collect_flag(c->x[{_reg}]);'
 for _site, (_reg, _word) in COLLECT_REWARD.items():
     AFTER[_site] = f'c->x[{_reg}] = mod_collect_reward_flag(c->x[{_reg}]);'
+for _site, (_fn, _word) in COLLECT_GAME_ONLY.items():
+    AFTER[_site] = f'c->x[1] = {_fn}(c->x[1]);'
 # The runtime functions these hooks call ("mod_flag_get(", ...), from their lines: a chunk that calls one includes
 # mod_state.h. By name, as the register planner rewrites the arguments (c->x[8] becomes a local) in the emitted text.
 CALLS = tuple(sorted({f + '(' for line in (*ENTRIES.values(), *AFTER.values())
@@ -78,7 +85,8 @@ WORDS = {FLAG_GET: 0xf000f649,   # adrp x9, <the flag tables' page>: the first i
          0x561cd0: 0xb87b7b08,   # ldr w8, [x24, x27, lsl #2]
          0x561f78: 0x2a170129,   # orr w9, w9, w23
          CLAIM_STORE: 0xb8286b09}   # str w9, [x24, x8]: the claim's store reads x24 + x8 as the hook does
-WORDS.update({site: word for site, (_reg, word) in (*COLLECT_REGISTERED.items(), *COLLECT_REWARD.items())})
+WORDS.update({site: word for site, (_reg, word) in (*COLLECT_REGISTERED.items(), *COLLECT_REWARD.items(),
+                                                    *COLLECT_GAME_ONLY.items())})
 
 
 def verified(mod):

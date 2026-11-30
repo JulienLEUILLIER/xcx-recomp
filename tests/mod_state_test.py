@@ -156,6 +156,21 @@ class ModState(unittest.TestCase):
         out = self.run_script(*self.load(), f'get 1 {reg + 301}', f'get 1 {rew + 116}')
         self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '1']])
 
+    def test_collectopedia_game_checks_ignore_mod_rows(self):
+        # at the game's "every row of a category registered" and "every reward paid" checks a mod row reads as set
+        set_id = 0x30000
+        out = self.run_script('cgame 8556', 'cgame 8856', 'cgame 8857', 'cgame 8971', f'get 1 {set_id}',
+                              f'set 1 {set_id} 0', f'get 1 {set_id}', *self.save())
+        # 8556: a game row for both; 8856: reward row 1 / collectible 301; 8857: 302 / reward row 2; 8971: 416 / 116
+        self.assertEqual(self.answers(out, 'cgame'), [['8556', '8556'], [str(set_id), '8856'], [str(set_id), '8857'],
+                                                      [str(set_id), str(set_id)]])
+        # a set of that id (the checks only test) keeps nothing: it still reads as set, and no flag is stored
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '1']])
+        self.assertEqual(self.answers(out, 'set'), [['1', '1']])
+        mods = self.state()['mods']
+        self.assertNotIn('_undeclared', mods)
+        self.assertFalse(any(m.get('flags') for m in mods.values()))
+
     def test_collectopedia_ids_stay_the_games_with_the_mod_state_off(self):
         out = self.run_script('cflag 8856', 'creward 8971', env={'XCX_MOD_STATE': '0'})
         self.assertEqual(self.answers(out, 'cflag'), [['8856']])

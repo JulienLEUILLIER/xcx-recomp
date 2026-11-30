@@ -36,6 +36,11 @@ int mod_flag_set(Cpu *c);
 #define MOD_COLLECT_REWARD(row) (0x20000u + (row))
 uint64_t mod_collect_flag(uint64_t id);
 uint64_t mod_collect_reward_flag(uint64_t id);
+// At the game's checks over all its rows ("every row of a category registered", "every reward paid"): a mod row's id
+// becomes MOD_COLLECT_SET, which the flag test answers 1, so the game's own rewards keep their thresholds.
+#define MOD_COLLECT_SET 0x30000u
+uint64_t mod_collect_flag_game_only(uint64_t id);
+uint64_t mod_collect_reward_flag_game_only(uint64_t id);
 // The survey reward grant (main+0x561b90), at its claimed-mark test (word = the game's word for the row's mark, mask =
 // the row's bit in it, index = the row's flag_index) and at its claim (word = the word with the bit set, at = the
 // address the game stores it to; a mod row gets back the word read from there as the claim's last step): for a mod

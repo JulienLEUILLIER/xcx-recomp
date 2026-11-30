@@ -673,6 +673,10 @@ static int active(void) { return nmods || nvals || nraws; }
 int mod_flag_get(Cpu *c) {
     uint32_t id = (uint32_t)c->x[1];
     if (!MOD_IS_FLAG(id) || !enabled()) return 0;
+    if (id == MOD_COLLECT_SET) {   // a mod's Collectopedia row at the game's checks over its own rows: set
+        c->x[0] = 1;
+        return 1;
+    }
     char owner[64], name[96];
     plat_mutex_lock(&lock);
     init_once();
@@ -686,6 +690,10 @@ int mod_flag_get(Cpu *c) {
 int mod_flag_set(Cpu *c) {
     uint32_t id = (uint32_t)c->x[1];
     if (!MOD_IS_FLAG(id) || !enabled()) return 0;
+    if (id == MOD_COLLECT_SET) {   // only the game's checks over all rows form it, and they only test: nothing to keep
+        c->x[8] = 1;
+        return 1;
+    }
     char owner[64], name[96];
     plat_mutex_lock(&lock);
     init_once();
@@ -703,6 +711,14 @@ uint64_t mod_collect_flag(uint64_t id) {
     uint32_t v = (uint32_t)id;
     if (v <= MOD_COLLECT_BASE + MOD_COLLECT_GAME_ROWS || v - MOD_COLLECT_BASE > 0xffff || !enabled()) return id;
     return MOD_COLLECT_FLAG(v - MOD_COLLECT_BASE);
+}
+uint64_t mod_collect_flag_game_only(uint64_t id) {
+    uint64_t v = mod_collect_flag(id);
+    return v == id ? id : MOD_COLLECT_SET;
+}
+uint64_t mod_collect_reward_flag_game_only(uint64_t id) {
+    uint64_t v = mod_collect_reward_flag(id);
+    return v == id ? id : MOD_COLLECT_SET;
 }
 uint64_t mod_collect_reward_flag(uint64_t id) {
     uint32_t v = (uint32_t)id;

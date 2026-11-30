@@ -222,6 +222,9 @@ int main(int argc, char **argv) {
             printf("claim %llu\n", (unsigned long long)mod_reward_claim(u2 | 4, (uint64_t)(uintptr_t)&claim_word));
         } else if (!strcmp(cmd, "cflag") && sscanf(line, "%*s %lu", &u1) == 1) {
             printf("cflag %llu\n", (unsigned long long)mod_collect_flag(u1));
+        } else if (!strcmp(cmd, "cgame") && sscanf(line, "%*s %lu", &u1) == 1) {
+            printf("cgame %llu %llu\n", (unsigned long long)mod_collect_flag_game_only(u1),
+                   (unsigned long long)mod_collect_reward_flag_game_only(u1));
         } else if (!strcmp(cmd, "creward") && sscanf(line, "%*s %lu", &u1) == 1) {
             printf("creward %llu\n", (unsigned long long)mod_collect_reward_flag(u1));
         } else if (!strcmp(cmd, "written") && sscanf(line, "%*s %127s", a) == 1) {
