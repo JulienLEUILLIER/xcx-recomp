@@ -31,6 +31,7 @@ typedef struct {
 } ModIdDecl;
 
 #define MOD_MANIFEST_FEATURES 8   // features a mod.json may name (mod_state_feature)
+#define MOD_MANIFEST_REGIONS 16   // regions a mod.json may name
 
 typedef struct {
     char id[64], version[32];
@@ -40,7 +41,7 @@ typedef struct {
     int n;
     // regions under 24 (rows of the game's region list a mod takes, docs/regions.md): used as they are, never
     // handed out
-    uint32_t fixed[16];
+    uint32_t fixed[MOD_MANIFEST_REGIONS];
     int nfixed;
 } ModManifest;
 
@@ -58,6 +59,9 @@ int mod_ids_number(const char *mod, int kind, const char *name, uint32_t *out);
 // one only when there is none yet (the mod state's first start, which may come from a flag call under its lock: once
 // per run, a few milliseconds); a later change is picked up by the caller's next refresh.
 void mod_ids_refresh(void);
+// The romfs_mods generation the hand-out is for (0 before the first): the mod state reloads its manifests when the
+// numbers it read were for another one.
+uint32_t mod_ids_generation(void);
 
 // Everything the mod in folder mod (its id in romfs-enabled.txt) was given, as the data table merge takes it: one
 // malloc'd block (free it), NULL when none (*n = 0).

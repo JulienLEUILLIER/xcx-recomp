@@ -16,6 +16,8 @@ typedef struct {
 // '@kind:name' in a JSON table's integer cells and "table" name, the local number in the cells known to hold one of
 // that kind, and a region's FLD_FieldNameList row or a new row at the row id it was given.
 enum { BDAT_ID_REGION, BDAT_ID_FLAG, BDAT_ID_REWARD, BDAT_ID_ROW, BDAT_ID_SITE, BDAT_ID_KINDS };
+#define BDAT_FIELD_NAMES 0x97991FA4u   // FLD_FieldNameList: a region's row is its id
+#define BDAT_VEIN 0xF63C8049u          // FnetVeinList: a FrontierNav site's row is its number
 // A kind's name, as mod.json, '@kind:name' cells, the records file and the lines say it ("?" for no kind).
 static inline const char *bdat_id_kind_name(int kind) {
     static const char *const names[] = {"region", "flag", "reward", "row", "site"};

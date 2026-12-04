@@ -1715,7 +1715,7 @@ static uint8_t *copy_of(const BdatInput *in, size_t *out_n) {
 // copy gets its numbers before anything is compared: '@kind:name' in its JSON tables, its own (local) numbers in the
 // cells known to hold one of that kind (the census below), and the rows whose number is their row id put at that id.
 
-#define FIELD_NAMES 0x97991FA4u   // FLD_FieldNameList: region id = row id
+#define FIELD_NAMES BDAT_FIELD_NAMES
 #define WEATHER_REFER 0xFC830E48u   // FLD_WeatherRefer
 #define ZONE_CONVERT 0x7A47835Eu    // MNU_ZoneNameConvert
 #define MAP_ZONE_INFO 0x12E0693Fu   // MNU_MapZoneInfo
@@ -1733,7 +1733,7 @@ static const uint32_t REGION_USES[][2] = {
 static const char *const REGION_TABLES[] = {"SEG_TerminalZone", "MNU_SegMapInfoZone", "SEG_ProbeListZone"};
 #define REWARD_TABLE 0xFA12D19Bu   // SEG_ExploreReward
 #define REWARD_COL 0x91C93FADu     // flag_index
-#define VEIN 0xF63C8049u        // FnetVeinList: a FrontierNav site's number is its row id (base 0)
+#define VEIN BDAT_VEIN   // base 0
 #define LOCATIONS 0xD12FB959u   // the location table: a location's id is its row id
 #define PROBES 0x8B4096AEu      // SEG_ProbeList: a probe hexagon's segment id is its row id
 // Table families (in place of one table's name below): the hexagon tables (SEG_Terminal<zone>), the Segments tab's

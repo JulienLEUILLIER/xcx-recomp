@@ -144,7 +144,7 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
     // hold nothing anyone here asks for); past 256 pairs a pair's names get none (said in pass 1)
     typedef struct { uint8_t kind; uint32_t table; uint8_t *bits; } Space;
     Space sp[256];
-    int nsp = 0, ok = 0;
+    int nsp = 0, ok = 0, nrow_sp = 0;
     int *holder = NULL;
     for (int i = 0; i < n; i++)
         for (int d = 0; d < mods[i].n; d++) {
@@ -153,7 +153,10 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
             uint32_t table = e->kind == BDAT_ID_ROW ? e->table : 0;
             int have = 0;
             for (int s_ = 0; s_ < nsp && !have; s_++) have = sp[s_].kind == e->kind && sp[s_].table == table;
-            if (have || nsp == 256) continue;
+            // the four kinds without a table are always made (below 256 whatever the rows' order); rows take the rest
+            int room = e->kind != BDAT_ID_ROW || nrow_sp < 256 - (BDAT_ID_KINDS - 1);
+            if (have || !room) continue;
+            nrow_sp += e->kind == BDAT_ID_ROW;
             if (!(sp[nsp].bits = calloc(65536 / 8, 1))) goto done;
             sp[nsp].kind = e->kind;
             sp[nsp++].table = table;
@@ -308,7 +311,10 @@ static int *ids_status_kind, ids_nstatus, ids_status_cap;
 static void ids_on_log(void *ctx, int kind, const char *line) {
     (void)ctx;
     rt_log("%s", line);
-    if (ids_nstatus == 511) line = "more lines than the Mods tab shows: the log has them all";
+    if (ids_nstatus == 511) {
+        line = "more lines than the Mods tab shows: the log has them all";
+        kind = 0;
+    }
     if (ids_nstatus < 512) {
         if (ids_nstatus == ids_status_cap) {   // grown 64 lines at a time
             int c = ids_status_cap + 64;
@@ -401,6 +407,16 @@ static void ids_refresh_locked(void) {
     // room for every name of the mods that are on: the oldest records of mods that are off go first
     int need = 0, dropped = 0;
     for (int i = 0; i < ids_nman; i++) need += ids_man[i].n;
+    if (nrecs + need > REC_CAP)   // close: only the names without a record need one
+        for (int i = 0; i < ids_nman; i++)
+            for (int d = 0; d < ids_man[i].n; d++) {
+                const ModIdDecl *e = &ids_man[i].decls[d];
+                for (int r = 0; r < nrecs; r++)
+                    if (same_key(&recs[r], ids_man[i].id, e->kind, e->kind == BDAT_ID_ROW ? e->table : 0, e->name)) {
+                        need--;
+                        break;
+                    }
+            }
     for (int r = 0; r < nrecs && nrecs + need > REC_CAP;) {
         int on = 0;
         for (int i = 0; i < ids_nman && !on; i++) on = !strcmp(ids_man[i].id, recs[r].mod);
@@ -445,6 +461,13 @@ static void ids_refresh(void) {
 }
 
 void mod_ids_refresh(void) { ids_refresh(); }
+
+uint32_t mod_ids_generation(void) {
+    plat_mutex_lock(&ids_lock);
+    uint32_t g = ids_have ? ids_gen : 0;
+    plat_mutex_unlock(&ids_lock);
+    return g;
+}
 
 // By mod.json's id (the mod state's name for a mod) or by its folder (the mods list's and the merge's).
 static int ids_find(const char *mod, int folder) {

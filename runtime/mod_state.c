@@ -60,7 +60,7 @@
 #define LOAD_WAIT_MS 60000    // how long a slot the game read may wait for the loaded game data to hold its save time
 #define NEW_GAME_MS 2000      // how long a save time must differ, with no save behind it, to count as another save
 #define SAMPLE_MS 500         // between samples of the spot outside mod land, and checks of the enabled mods
-#define MAX_REGIONS 16      // regions per mod in mod.json
+#define MAX_REGIONS MOD_MANIFEST_REGIONS   // regions per mod in mod.json
 #define MAX_FEATURES 8      // features per mod in mod.json
 #define MAX_OWNERS 8        // runtime owners (mod_state_owner)
 
@@ -85,6 +85,7 @@ static int nvals, capvals;
 static Raw *raws;               // sections of mods that are off, and parts this runtime doesn't know (owner "")
 static int nraws, capraws;
 static char *enabled_list;      // romfs-enabled.txt as the mods were last read from it
+static uint32_t manifests_ids;  // mod_ids_generation() when they were read (their numbers)
 static uint32_t stamp;          // the save time the state belongs to
 static uint32_t gen;            // bumped when the state may be replaced; values set later survive the replacement
 static int have_player;
@@ -396,7 +397,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                             d.table = bdat_merge_name_hash(s, (size_t)n);
                             has_table = 1;
                             // a region's or a site's row is its number: those tables' rows are "regions" and "sites"
-                            if (d.table == 0x97991FA4u || d.table == 0xF63C8049u) has_table = -1;
+                            if (d.table == BDAT_FIELD_NAMES || d.table == BDAT_VEIN) has_table = -1;
                         } else if (kind == BDAT_ID_ROW && jeq(k2, kn2, "refs") && jlit(&j, '[')) {
                             if (jlit(&j, ']')) continue;
                             do {
@@ -541,6 +542,7 @@ static char *read_enabled_list(void) {
 
 static void load_manifests(const char *list) {
     nmods = ndecls = 0;
+    manifests_ids = mod_ids_generation();
     if (!list) return;
     char *copy = strdup(list), *save = NULL;
     if (!copy) rt_fatal("mod state: out of memory");
@@ -1044,7 +1046,9 @@ static void apply_pending(uint64_t gd) {
 // The enabled mods changed while the game runs (list = romfs-enabled.txt now): a mod switched off keeps its section
 // as it was, one switched on gets its kept section back as values.
 static void follow_enabled_list(char *list) {
-    if ((!list && !enabled_list) || (list && enabled_list && !strcmp(list, enabled_list))) {
+    // the same list, read with the numbers it has now (a first read from a flag call may have had older ones)
+    if (((!list && !enabled_list) || (list && enabled_list && !strcmp(list, enabled_list))) &&
+        manifests_ids == mod_ids_generation()) {
         free(list);
         return;
     }
