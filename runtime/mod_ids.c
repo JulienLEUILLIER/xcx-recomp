@@ -9,7 +9,12 @@
 // - a name that has a number from an earlier start keeps it while no one else holds it, also when its mod was off in
 //   between: numbers stay the same across starts, and turning one mod off never moves another's;
 // - a new name gets the number its files use when that is free, else the first free one of its kind; mods higher in
-//   priority are served first, so of two old mods that picked the same numbers, the lower one moves;
+//   priority are served first, so of two mods new to the records that picked the same numbers, the lower one moves
+//   (a name already recorded keeps its number, whatever the priority);
+// - a region's own number comes before a record of a mod that is off: other files (the world raster) keep a mod's own
+//   region ids, so the mod that is on keeps its land; the one that is off moves when it comes back;
+// - records of a mod that is on for names its mod.json no longer declares are dropped (a renamed name takes its
+//   number back);
 // - the numbers are kept in <profile>/mod-ids.txt; when a kind runs out, the oldest records of mods that are off give
 //   theirs back.
 // The data table merge (runtime/bdat_merge.c) then moves each mod's numbers in its tables before they are combined,
@@ -27,9 +32,10 @@
 
 static const uint32_t ID_RANGE[BDAT_ID_KINDS][2] = {
     {24, 255},           // regions past the game's 24 segment slots (ids 0-23); the world raster holds a byte
-    {MOD_FLAG_FIRST, MOD_FLAG_NONE - 1},   // mod flags (mod_state.h MOD_IS_FLAG)
+    {MOD_FLAG_FIRST, 0xFDFF},              // mod flags (mod_state.h MOD_IS_FLAG), but for 0xFE00-0xFEFF: a mod
+                                           // region's own discovery flag, 0xFE00 + its id (runtime/regions.c)
     {MOD_REWARD_FIRST, 0xFFFF},            // mod survey reward rows (a 16-bit flag_index)
-    {0, 0xFFFF},         // rows: from the lowest number any mod's files use for that table (they come after the game's)
+    {0, 0xFFFF},         // rows: from the row's own number up (they come after the game's)
     {MOD_SITE_FIRST, MOD_SITE_LAST},       // FrontierNav sites: the FrontierNav manager's rows past the game's
 };
 
@@ -51,11 +57,20 @@ static int parse_line(const char *line, ModIdRecord *r) {
     at++;
     int k = id_kind_of(kind, strlen(kind));
     unsigned long long v = strtoull(num, &end, 10);
-    if (k < 0 || num[0] < '0' || num[0] > '9' || *end || v < ID_RANGE[k][0] || v > ID_RANGE[k][1] ||
-        strlen(line + at) >= sizeof r->name)
+    int known = k >= 0;   // a kind of a later build: kept as written, holding nothing here
+    if (num[0] < '0' || num[0] > '9' || *end || v > 0xFFFFFFFFu ||
+        (known && (v < ID_RANGE[k][0] || v > ID_RANGE[k][1])) || strlen(line + at) >= sizeof r->name)
         return 0;
     memset(r, 0, sizeof *r);
     snprintf(r->mod, sizeof r->mod, "%s", mod);
+    if (!known) {
+        snprintf(r->other, sizeof r->other, "%s", kind);
+        r->kind = 0xFF;
+        r->table = strcmp(table, "-") ? (uint32_t)strtoul(table, NULL, 16) : 0;
+        r->number = (uint32_t)v;
+        snprintf(r->name, sizeof r->name, "%s", line + at);
+        return 1;
+    }
     r->kind = (uint8_t)k;
     r->number = (uint32_t)v;
     r->table = k == BDAT_ID_ROW && strcmp(table, "-") ? (uint32_t)strtoul(table, NULL, 16) : 0;
@@ -67,6 +82,7 @@ int mod_ids_parse(const char *text, size_t len, ModIdRecord *recs, int cap, int 
     int n = 0;
     *bad = 0;
     const char *p = text, *end = text + len;
+    if (len >= 3 && !memcmp(p, "\xEF\xBB\xBF", 3)) p += 3;   // a byte order mark (an editor's)
     while (p < end && n < cap) {
         const char *nl = memchr(p, '\n', (size_t)(end - p)), *e = nl ? nl : end;
         char line[400];
@@ -93,9 +109,12 @@ char *mod_ids_format(const ModIdRecord *recs, int n) {
                                           "mod, name.\n# A name keeps its number for as long as it is listed here.\n");
     for (int i = 0; i < n; i++) {
         char table[12] = "-";
-        if (recs[i].kind == BDAT_ID_ROW) snprintf(table, sizeof table, "%08X", recs[i].table);
-        w += (size_t)snprintf(o + w, cap - w, "%s %s %u %s %s\n", bdat_id_kind_name(recs[i].kind), table,
-                              recs[i].number, recs[i].mod, recs[i].name);
+        int other = recs[i].kind == 0xFF;
+        if (recs[i].kind == BDAT_ID_ROW || (other && recs[i].table))
+            snprintf(table, sizeof table, "%08X", recs[i].table);
+        const char *kind = other ? recs[i].other : bdat_id_kind_name(recs[i].kind);
+        w += (size_t)snprintf(o + w, cap - w, "%s %s %u %s %s\n", kind, table, recs[i].number, recs[i].mod,
+                              recs[i].name);
     }
     return o;
 }
@@ -121,32 +140,57 @@ static void logf_(ModIdLog log, void *ctx, int kind, const char *fmt, ...) {
 
 int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs, int cap, uint32_t **numbers,
                    ModIdLog log, void *ctx) {
-    // the (kind, table) pairs in use, each with its bit set of numbers held
+    // the (kind, table) pairs the enabled mods declare, each with its bit set of numbers held (records of other pairs
+    // hold nothing anyone here asks for); past 256 pairs a pair's names get none (said in pass 1)
     typedef struct { uint8_t kind; uint32_t table; uint8_t *bits; } Space;
     Space sp[256];
     int nsp = 0, ok = 0;
+    int *holder = NULL;
     for (int i = 0; i < n; i++)
-        for (int d = 0; d < mods[i].n; d++) numbers[i][d] = UINT32_MAX;
+        for (int d = 0; d < mods[i].n; d++) {
+            numbers[i][d] = UINT32_MAX;
+            const ModIdDecl *e = &mods[i].decls[d];
+            uint32_t table = e->kind == BDAT_ID_ROW ? e->table : 0;
+            int have = 0;
+            for (int s_ = 0; s_ < nsp && !have; s_++) have = sp[s_].kind == e->kind && sp[s_].table == table;
+            if (have || nsp == 256) continue;
+            if (!(sp[nsp].bits = calloc(65536 / 8, 1))) goto done;
+            sp[nsp].kind = e->kind;
+            sp[nsp++].table = table;
+        }
+    // a mod that is on: its records of names it no longer declares go (a renamed name takes its number back)
+    for (int r = 0; r < *nrecs;) {
+        int on = -1, kept = 0;
+        for (int i = 0; i < n && on < 0; i++)
+            if (!strcmp(mods[i].id, recs[r].mod)) on = i;
+        for (int d = 0; on >= 0 && d < mods[on].n && !kept; d++) {
+            const ModIdDecl *e = &mods[on].decls[d];
+            kept = same_key(&recs[r], mods[on].id, e->kind, e->kind == BDAT_ID_ROW ? e->table : 0, e->name);
+        }
+        if (on < 0 || kept || recs[r].kind == 0xFF) {
+            r++;
+            continue;
+        }
+        logf_(log, ctx, 0, "mod ids: %s: %s \"%s\" is no longer in its mod.json; %u is free again", recs[r].mod,
+              bdat_id_kind_name(recs[r].kind), recs[r].name, recs[r].number);
+        memmove(&recs[r], &recs[r + 1], (size_t)(*nrecs - r - 1) * sizeof *recs);
+        (*nrecs)--;
+    }
 #define SPACE(K, T, OUT)                                                                                              \
     do {                                                                                                              \
         OUT = NULL;                                                                                                   \
         for (int s_ = 0; s_ < nsp; s_++)                                                                              \
             if (sp[s_].kind == (K) && sp[s_].table == (T)) OUT = sp[s_].bits;                                         \
-        if (!OUT && nsp < 256 && (OUT = calloc(65536 / 8, 1))) sp[nsp++] = (Space){(K), (T), OUT};                    \
-        if (!OUT) goto done;                                                                                          \
     } while (0)
 #define HAS(B, X) ((B)[(X) >> 3] >> ((X) & 7) & 1)
 #define SET(B, X) ((B)[(X) >> 3] |= (uint8_t)(1u << ((X) & 7)))
 #define CLR(B, X) ((B)[(X) >> 3] &= (uint8_t)~(1u << ((X) & 7)))
     // who holds a number: the first record of it
-    int *holder = malloc((size_t)(cap ? cap : 1) * sizeof *holder);
-    if (!holder) return 0;
+    if (!(holder = malloc((size_t)(cap ? cap : 1) * sizeof *holder))) goto done;
     for (int r = 0; r < *nrecs; r++) {
-        uint8_t *b = NULL;
-        for (int s_ = 0; s_ < nsp; s_++)
-            if (sp[s_].kind == recs[r].kind && sp[s_].table == recs[r].table) b = sp[s_].bits;
-        if (!b && nsp < 256 && (b = calloc(65536 / 8, 1))) sp[nsp++] = (Space){recs[r].kind, recs[r].table, b};
-        holder[r] = b && recs[r].number <= 0xFFFF && !HAS(b, recs[r].number);   // past 256 tables: holds nothing
+        uint8_t *b;
+        SPACE(recs[r].kind, recs[r].table, b);
+        holder[r] = b && recs[r].number <= 0xFFFF && !HAS(b, recs[r].number);
         if (holder[r]) SET(b, recs[r].number);
     }
     // 1. a name with a record keeps its number (when that record is the number's holder)
@@ -171,18 +215,33 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
             uint32_t table = e->kind == BDAT_ID_ROW ? e->table : 0, lo = ID_RANGE[e->kind][0], hi = ID_RANGE[e->kind][1];
             uint8_t *b;
             SPACE(e->kind, table, b);
-            if (e->kind == BDAT_ID_ROW) {
-                // rows come after the game's: from the lowest number the enabled mods' files use for that table (a
-                // number under the game's last row is refused by the merge, which knows where that is)
-                uint32_t low = UINT32_MAX;
-                for (int i2 = 0; i2 < n; i2++)
-                    for (int d2 = 0; d2 < mods[i2].n; d2++) {
-                        const ModIdDecl *x = &mods[i2].decls[d2];
-                        if (x->kind == BDAT_ID_ROW && x->table == table && x->has_local && x->local < low) low = x->local;
-                    }
-                if (low != UINT32_MAX) lo = low;
+            if (!b) {
+                if (pass)
+                    logf_(log, ctx, 2, "mod ids: %s: %s \"%s\" gets no number (the mods declare rows of more than %d "
+                          "tables)", mods[i].id, bdat_id_kind_name(e->kind), e->name, 256 - BDAT_ID_KINDS + 1);
+                continue;
             }
+            // a row from its own number up: rows come after the game's, and a row's own number is past the game's last
+            // row whenever its mod is right (the merge, which knows where that is, refuses one that isn't), so another
+            // mod's wrong number never sends this one among the game's rows
+            if (e->kind == BDAT_ID_ROW) lo = e->local;
             uint32_t num = e->has_local ? e->local : UINT32_MAX;
+            if (pass == 0 && e->kind == BDAT_ID_REGION && num >= lo && num <= hi && HAS(b, num)) {
+                // a region's own number held by a record of a mod that is off: it gives way (see the top)
+                for (int r = 0; r < *nrecs; r++) {
+                    if (!holder[r] || recs[r].kind != BDAT_ID_REGION || recs[r].number != num) continue;
+                    int on = 0;
+                    for (int i2 = 0; i2 < n && !on; i2++) on = !strcmp(mods[i2].id, recs[r].mod);
+                    if (on) break;
+                    logf_(log, ctx, 1, "mod ids: %s's region \"%s\" gives %u to %s (its mod is off)", recs[r].mod,
+                          recs[r].name, num, mods[i].id);
+                    memmove(&recs[r], &recs[r + 1], (size_t)(*nrecs - r - 1) * sizeof *recs);
+                    memmove(&holder[r], &holder[r + 1], (size_t)(*nrecs - r - 1) * sizeof *holder);
+                    (*nrecs)--;
+                    CLR(b, num);
+                    break;
+                }
+            }
             int own_free = num != UINT32_MAX && num >= lo && num <= hi && !HAS(b, num);
             if (pass == 0 && !own_free) continue;
             if (!own_free) {
@@ -216,7 +275,7 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
             if (*nrecs >= cap) goto done;
             SET(b, num);
             numbers[i][d] = num;
-            ModIdRecord rec = {{0}, e->kind, table, {0}, num};
+            ModIdRecord rec = {{0}, e->kind, table, {0}, num, {0}};
             snprintf(rec.mod, sizeof rec.mod, "%s", mods[i].id);
             snprintf(rec.name, sizeof rec.name, "%s", e->name);
             holder[*nrecs] = 1;
@@ -249,6 +308,7 @@ static int *ids_status_kind, ids_nstatus, ids_status_cap;
 static void ids_on_log(void *ctx, int kind, const char *line) {
     (void)ctx;
     rt_log("%s", line);
+    if (ids_nstatus == 511) line = "more lines than the Mods tab shows: the log has them all";
     if (ids_nstatus < 512) {
         if (ids_nstatus == ids_status_cap) {   // grown 64 lines at a time
             int c = ids_status_cap + 64;
@@ -303,10 +363,13 @@ static void ids_refresh_locked(void) {
         if (mod_manifest_read(ids[i], &m) != 1) continue;
         int dup = 0;
         for (int j = 0; j < ids_nman && !dup; j++) dup = !strcmp(ids_man[j].id, m.id);
+        if (dup)
+            rt_log("mod ids: %s/mod.json: id %s is a mod's higher in the list; this one gets no numbers", ids[i], m.id);
         if (dup || !(ids_nums[ids_nman] = malloc((size_t)(m.n ? m.n : 1) * sizeof **ids_nums))) {
             mod_manifest_free(&m);
             continue;
         }
+        for (int d = 0; d < m.n; d++) ids_nums[ids_nman][d] = UINT32_MAX;   // none until the hand-out runs
         snprintf(ids_folder[ids_nman], sizeof ids_folder[0], "%s", ids[i]);
         ids_man[ids_nman++] = m;
     }
@@ -319,7 +382,7 @@ static void ids_refresh_locked(void) {
     uint64_t size = 0;
     char *text = path[0] ? (char *)plat_file_read(path, &size) : NULL;
     int bad = 0, nrecs = text ? mod_ids_parse(text, (size_t)size, recs, REC_CAP, &bad) : 0;
-    if (!text && path[0] && plat_file_exists(path)) {
+    if (!text && path[0] && plat_file_exists(path) && plat_file_size(path) != 0) {   // (an empty one: no records)
         // there but not readable (locked, an I/O error): numbers from no records this run, and the file never written
         // over, so the numbers it keeps come back next time
         rt_log("mod ids: %s can't be read; this run hands out numbers without it and leaves it as it is", path);
@@ -335,6 +398,22 @@ static void ids_refresh_locked(void) {
         rt_log("mod ids: %s has %d records or more; only those are used, and the file is left as it is", path, REC_CAP);
         path[0] = 0;
     }
+    // room for every name of the mods that are on: the oldest records of mods that are off go first
+    int need = 0, dropped = 0;
+    for (int i = 0; i < ids_nman; i++) need += ids_man[i].n;
+    for (int r = 0; r < nrecs && nrecs + need > REC_CAP;) {
+        int on = 0;
+        for (int i = 0; i < ids_nman && !on; i++) on = !strcmp(ids_man[i].id, recs[r].mod);
+        if (on) {
+            r++;
+            continue;
+        }
+        memmove(&recs[r], &recs[r + 1], (size_t)(nrecs - r - 1) * sizeof *recs);
+        nrecs--;
+        dropped++;
+    }
+    if (dropped)
+        rt_log("mod ids: %d record(s) of mods that are off dropped to make room (%d at most)", dropped, REC_CAP);
     int read = nrecs, wrote = 0;
     if (!mod_ids_assign(ids_man, ids_nman, recs, &nrecs, REC_CAP, ids_nums, ids_on_log, NULL)) {
         // out of memory or room (REC_CAP records): the names handed out so far keep their numbers this run, the rest
@@ -345,6 +424,8 @@ static void ids_refresh_locked(void) {
         char *after = mod_ids_format(recs, nrecs);
         // written when it differs from the file as read (records changed, or lines it doesn't keep: comments, CRs,
         // lines kept in .bad), so an unchanged hand-out never rewrites it
+        // (under ids_lock, which data table opens and the Mods tab wait on: a synced write of a few milliseconds, only
+        // when the enabled mods changed and a number with them)
         if (after && path[0] && (!text || strcmp(text, after))) {
             wrote = plat_file_write_atomic(path, after, strlen(after)) != 0;
             if (!wrote) rt_log("mod ids: %s can't be written; the numbers given this run may differ next time", path);
@@ -373,8 +454,8 @@ static int ids_find(const char *mod, int folder) {
 }
 
 int mod_ids_number(const char *mod, int kind, const char *name, uint32_t *out) {
-    ids_refresh();
     plat_mutex_lock(&ids_lock);
+    if (!ids_have) ids_refresh_locked();   // a later change: the caller's next mod_ids_refresh (mod_ids.h)
     int i = ids_find(mod, 0), ok = 0;
     for (int d = 0; i >= 0 && d < ids_man[i].n && !ok; d++) {
         const ModIdDecl *e = &ids_man[i].decls[d];
@@ -432,7 +513,8 @@ int mod_ids_moved(const char *mod) {
     plat_mutex_lock(&ids_lock);
     int i = ids_find(mod, 1), moved = 0;
     for (int d = 0; i >= 0 && d < ids_man[i].n; d++)
-        moved |= ids_man[i].decls[d].has_local && ids_nums[i][d] != ids_man[i].decls[d].local;
+        moved |= ids_man[i].decls[d].has_local && ids_nums[i][d] != UINT32_MAX &&
+                 ids_nums[i][d] != ids_man[i].decls[d].local;
     plat_mutex_unlock(&ids_lock);
     return moved;
 }

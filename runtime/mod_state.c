@@ -302,8 +302,14 @@ static const Decl *decl_of(uint8_t kind, uint32_t type, uint32_t id) {
 //                    "refs": ["FLD_FieldNameList.nameCondition"] }, ... ],
 //     "sites":   [ { "name": "fn/ashen-shoal", "id": 110 }, ... ] }                (FrontierNav site numbers)
 
-
 static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *folder) {
+    if (m->n >= MOD_ID_DECLS) {   // past the cap: said once (m->n one over it; mod_manifest_read puts it back)
+        if (m->n == MOD_ID_DECLS)
+            rt_log("mods: %s/mod.json: %s \"%s\" and every later entry left out (%d entries at most)", folder,
+                   bdat_id_kind_name(d->kind), d->name, MOD_ID_DECLS);
+        m->n = MOD_ID_DECLS + 1;
+        return 1;
+    }
     for (int i = 0; i < m->n; i++)
         if (m->decls[i].kind == d->kind && m->decls[i].table == d->table && d->has_local && m->decls[i].has_local &&
             m->decls[i].local == d->local) {
@@ -313,7 +319,7 @@ static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *fo
             return 1;
         }
     for (int i = 0; i < m->n; i++)
-        if (m->decls[i].kind == d->kind && m->decls[i].table == d->table && !strcmp(m->decls[i].name, d->name)) {
+        if (m->decls[i].kind == d->kind && !strcmp(m->decls[i].name, d->name)) {   // a row's in any table: '@row:'
             rt_log("mods: %s/mod.json: a second %s \"%s\" left out", folder, bdat_id_kind_name(d->kind), d->name);
             return 1;
         }
@@ -336,6 +342,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
     uint8_t *text = plat_file_read(path, &size);
     if (!text) return 0;   // a mod without mod.json: nothing of its own in the mod state
     snprintf(m->id, sizeof m->id, "%s", folder);
+    int folder_long = strlen(folder) >= sizeof m->id, renamed = 0;   // romfs_mods.c allows one byte more
     J j = {(const char *)text, (const char *)text + size, 0, 0};
     const char *k, *s; int kn, n, first = 1, long_name = 0, bad_name = 0, cap = 0, nregions = 0;
     if (!jlit(&j, '{')) j.bad = 1;
@@ -344,6 +351,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                  : jeq(k, kn, "rewards") ? BDAT_ID_REWARD : jeq(k, kn, "rows") ? BDAT_ID_ROW
                  : jeq(k, kn, "sites") ? BDAT_ID_SITE : -1;
         if (jeq(k, kn, "id") && jstr(&j, &s, &n)) {
+            renamed = 1;
             bad_name |= !mod_id_ok(s, n);
             long_name |= !jcopy(m->id, sizeof m->id, s, n);
         } else if (jeq(k, kn, "version") && jstr(&j, &s, &n)) {
@@ -387,6 +395,8 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                             bad_name |= !plain(s, n);
                             d.table = bdat_merge_name_hash(s, (size_t)n);
                             has_table = 1;
+                            // a region's or a site's row is its number: those tables' rows are "regions" and "sites"
+                            if (d.table == 0x97991FA4u || d.table == 0xF63C8049u) has_table = -1;
                         } else if (kind == BDAT_ID_ROW && jeq(k2, kn2, "refs") && jlit(&j, '[')) {
                             if (jlit(&j, ']')) continue;
                             do {
@@ -413,13 +423,25 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 // a region's, a site's and a row's id is where they are in the mod's own files (its region row, the
                 // raster's bytes, its site's row, its row): without one there's nothing to move
                 int need_id = kind == BDAT_ID_ROW || kind == BDAT_ID_REGION || kind == BDAT_ID_SITE;
+                if (has_table < 0) {
+                    rt_log("mods: %s/mod.json: row \"%s\" left out: FLD_FieldNameList and FnetVeinList rows are "
+                           "declared as regions and sites", folder, d.name);
+                    continue;
+                }
                 if (!d.name[0] || (need_id && !d.has_local) || (kind == BDAT_ID_ROW && !has_table)) {
                     rt_log("mods: %s/mod.json: a %s left out: no name%s", folder, bdat_id_kind_name(kind),
                            kind == BDAT_ID_ROW ? ", table or id" : need_id ? " or id" : "");
                     continue;
                 }
+                if (kind == BDAT_ID_REGION && d.has_local && d.local < 24) {
+                    // a row of the game's region list without a hexagon table (docs/regions.md): the mod's as it is
+                    if (m->nfixed + nregions < MAX_REGIONS) m->fixed[m->nfixed++] = d.local;
+                    else rt_log("mods: %s/mod.json: region %u left out (%d regions at most)", folder, d.local,
+                                MAX_REGIONS);
+                    continue;
+                }
                 if (d.has_local && kind != BDAT_ID_ROW &&
-                    (kind == BDAT_ID_REGION ? d.local < 24 || d.local > 255
+                    (kind == BDAT_ID_REGION ? d.local > 255
                      : kind == BDAT_ID_SITE ? d.local < MOD_SITE_FIRST || d.local > MOD_SITE_LOCAL_LAST
                      : kind == BDAT_ID_FLAG ? !MOD_IS_FLAG(d.local) : d.local < MOD_REWARD_FIRST || d.local > 0xffff)) {
                     // a number of the game's (or none at all): moving it would rewrite the game's own values
@@ -427,7 +449,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                            bdat_id_kind_name(kind), d.name, d.local);
                     continue;
                 }
-                if (kind == BDAT_ID_REGION && nregions >= MAX_REGIONS) {
+                if (kind == BDAT_ID_REGION && m->nfixed + nregions >= MAX_REGIONS) {
                     rt_log("mods: %s/mod.json: region \"%s\" left out (%d regions at most)", folder, d.name, MAX_REGIONS);
                     continue;
                 }
@@ -440,6 +462,8 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
         }
     }
     free(text);
+    if (m->n > MOD_ID_DECLS) m->n = MOD_ID_DECLS;
+    long_name |= folder_long && !renamed;   // its id cut short: only when mod.json's "id" names it otherwise
     if (j.bad || long_name || bad_name) {
         rt_log("mods: %s/mod.json: %s; the mod's saved state is kept but not used", folder,
                j.bad ? "not readable as JSON" : long_name ? "a name or id is longer than the mod state keeps"
@@ -466,6 +490,7 @@ static void read_manifest(const char *folder) {
     for (int i = 0; i < mf.nfeatures && m.nfeatures < MAX_FEATURES; i++)
         snprintf(m.features[m.nfeatures++], sizeof m.features[0], "%s", mf.features[i]);
     int before = ndecls;
+    for (int i = 0; i < mf.nfixed && m.nregions < MAX_REGIONS; i++) m.regions[m.nregions++] = mf.fixed[i];
     // the numbers the hand-out gave (runtime/mod_ids.c): every number here is the mod's own
     for (int i = 0; i < mf.n; i++) {
         const ModIdDecl *e = &mf.decls[i];

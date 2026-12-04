@@ -554,14 +554,6 @@ static void note_table(const char *key, const char *mount) {
 
 static int is_table(const char *key) { return !strncmp(key, "bdat/", 5) && ends(key, ".bdat"); }
 
-// The JSON tables of data table key (lock held): their range of files in *lo, *hi, and their count.
-static size_t json_count(const char *key, size_t *lo, size_t *hi) {
-    size_t nj = 0;
-    json_range(key, lo, hi);
-    for (size_t i = *lo; i < *hi; i++) nj += (size_t)is_json_of(files[i].key, strlen(key) - 4);
-    return nj;
-}
-
 // The host path of the mod file for key (lowercase, no leading '/'), copied to out; 0 when no enabled mod has it.
 // mount (the RomFS mount name; NULL when only asking whether a mod has the file) lets a data table be merged.
 static int lookup(const char *key, char *out, size_t cap, const char *mount) {
@@ -570,7 +562,10 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
     ModFile *f = find(key);
     size_t lo = 0, hi = 0, nj = 0;
     int table = !strncmp(key, "bdat/", 5) && ends(key, ".bdat");
-    if (table) nj = json_count(key, &lo, &hi);
+    if (table) {
+        json_range(key, &lo, &hi);
+        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, strlen(key) - 4);
+    }
     if (!f && !nj) {
         plat_mutex_unlock_shared(&lock);
         return 0;
@@ -581,15 +576,15 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
         // (runtime/mod_ids.c), asked outside the map's lock (the hand-out reads the enabled mods' mod.json files)
         char one[80];
         id_of(f->host, one, sizeof one);
+        uint64_t asked = files_gen;
         plat_mutex_unlock_shared(&lock);
         int moved = mod_ids_moved(one);
         plat_mutex_lock_shared(&lock);
-        if (!(f = find(key))) {   // the map was rebuilt meanwhile, without it
+        if (files_gen != asked) {   // the map was rebuilt meanwhile: the answer may be another mod's; asked again
             plat_mutex_unlock_shared(&lock);
-            return 0;
+            return lookup(key, out, cap, mount);
         }
-        nj = json_count(key, &lo, &hi);   // and its JSON tables as the map has them now
-        merge = moved || f->nalts >= 2 || nj;
+        merge = moved;
     }
     if (!merge || !mount || !out) {
         // A table to merge, opened before the RomFS is mounted (no game copy to merge onto): the top mod's whole copy,

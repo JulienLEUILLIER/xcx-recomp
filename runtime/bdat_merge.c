@@ -1719,7 +1719,7 @@ static uint8_t *copy_of(const BdatInput *in, size_t *out_n) {
 #define WEATHER_REFER 0xFC830E48u   // FLD_WeatherRefer
 #define ZONE_CONVERT 0x7A47835Eu    // MNU_ZoneNameConvert
 #define MAP_ZONE_INFO 0x12E0693Fu   // MNU_MapZoneInfo
-#define MAP_INFO 0x097D1D32u        // MNU_MapInfo (map marks)
+#define MAP_MARKS 0x097D1D32u       // the map's marks, found by location id (name not known)
 #define LOC_MENU 0x06FBB0CFu    // the map's location rows: row for row with the location table
 // The census of where a number of each kind lives (docs/mod-ids.md "Moving a number" lists the same; change both, and
 // the merge's reference). Columns named zone or ZoneID hold a region id in any table; these pairs hold one under
@@ -1765,7 +1765,7 @@ static const uint32_t ROW_REFS[][5] = {
     {0x7A058ADAu, FIELD_NAMES, 0xBFCD306Du, 0, 0},   // FLD_NameCondition <- FLD_FieldNameList.nameCondition
     {LOCATIONS, LOCATIONS, LOC_ID, 0, 0},            // a location's own id
     {LOCATIONS, VEIN, VEIN_LOCATION, 0, 0},          // a site's location
-    {LOCATIONS, MAP_INFO, 0x70F37937u, 0, 0},        // map marks
+    {LOCATIONS, MAP_MARKS, 0x70F37937u, 0, 0},       // map marks
     {LOCATIONS, FAM_HEX, 0x018D2A75u, 0, 0},         // a hexagon's field location
     {LOCATIONS, FAM_SEGMAP, 0x690F4E13u, 0, 0},      // Segments-tab markers
     {PROBES, FAM_HEX, 0x70BAC821u, 0x5BF33ED8u, 1},  // a probe hexagon's segment id (hexagon type 1)
@@ -1784,10 +1784,10 @@ static const uint32_t GAP_SET[][3] = {{VEIN, VEIN_LOCATION, 0}, {VEIN, VEIN_SITE
 // Tables whose spare game rows content mods take over (they can't be handed out): the location table (D12FB959) and
 // the map's location rows (06FBB0CF; names not known), FnetVeinList (the FrontierNav sites) and SEG_ProbeList.
 static const uint32_t SLOT_TABLES[] = {LOCATIONS, LOC_MENU, VEIN, PROBES};
-// Tables the game searches by a column (a region, or a location id for MNU_MapInfo), not by row number: a row they get
-// at another number than in a mod's copy is no caveat.
+// Tables the game searches by a column (a region, or a location id for the map's marks), not by row number: a row
+// they get at another number than in a mod's copy is no caveat.
 static const uint32_t FOUND_BY_ZONE[] = {WEATHER_REFER, 0xE6194796u, MAP_ZONE_INFO,
-                                         ZONE_CONVERT,  REWARD_TABLE, MAP_INFO};
+                                         ZONE_CONVERT,  REWARD_TABLE, MAP_MARKS};
 #define NUM_OF(a) (sizeof(a) / sizeof((a)[0]))
 
 static int in_list(const uint32_t *v, size_t n, uint32_t x) {
@@ -1891,7 +1891,8 @@ static int resolve(const BdatInput *in, const char *s, size_t n, uint32_t *out, 
             }
         }
     }
-    snprintf(why, cap, "it names %.*s, which its mod.json does not declare", (int)(n > 120 ? 120 : n), s);
+    snprintf(why, cap, "it names %.*s, which its mod.json does not declare or which got no number",
+             (int)(n > 120 ? 120 : n), s);
     return 0;
 }
 
@@ -2524,6 +2525,7 @@ static int link_slots(Prep *p, const int *live, int nlive, Events *ev) {
 // each such table grows by gap rows up to the highest one, in the base and in every mod's copy, so different mods'
 // rows are edits of different rows and combine. bf's grown tables get bytes of their own in bown.
 typedef struct { uint32_t j, number; int k; uint32_t row; } Owner;
+#define GAP_SAY 1024   // gap rows in one table past which the merge report says so
 
 static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, Events *ev) {
     int ok = 0, nall = 0, capall = 0;
@@ -2605,8 +2607,16 @@ static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, 
         const Tab *g = &bf->t[j];
         uint32_t end = g->base + g->rc;
         uint32_t top = 0;
+        int far = 0;
         for (int q = 0; q < nown; q++)
-            if (own[q].number - end + 1 > top) top = own[q].number - end + 1;
+            if (own[q].number - end + 1 > top) {
+                top = own[q].number - end + 1;
+                far = q;
+            }
+        if (top - (uint32_t)nown > GAP_SAY)   // a number far past the table's end: thousands of copies of a game row
+            event(ev, CAVEAT, own[far].k,
+                  "table %08X: its row %u comes after %u gap rows (numbers no enabled mod uses)", g->name,
+                  own[far].number, top - (uint32_t)nown);
         int keyed = ctype(g, 0) == 9;
         // A gap row is a copy of a row the game has (FILLER: a placeholder where the game has one, else the last row).
         // Only the key is made up. Nothing points at a gap row: the mod whose number it is is off, and the numbers it
@@ -2854,7 +2864,8 @@ uint8_t *bdat_merge(const BdatInput *base, const BdatInput *mods, int n, size_t 
     }
     qsort(news, (size_t)nnews, sizeof *news, by_added_name);
     // a mod with a mod.json's numbers: sites' links joined, spare rows taken, rows put at their ids. Mods without one
-    // merge as before, also when a mod adds a table
+    // get the same bytes as before, also when a mod adds a table (the report differs: shared_values' caveats, and
+    // found_by_zone's tables give no row-number caveats)
     int ided = 0;
     for (int x = 0; x < nlive; x++) ided |= mods[live[x]].nids > 0;
     if (nlive > 1 && !shared_values(&bf, mf, live, nlive, &ev)) goto oom;

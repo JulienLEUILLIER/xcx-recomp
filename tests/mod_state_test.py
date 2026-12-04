@@ -399,6 +399,68 @@ class ModState(unittest.TestCase):
         self.assertIn(f'flag - {FLAG + 40} isle boss', rec)            # a good record kept: boss keeps FLAG + 40
         self.assertIn('region - 24 isle #24', rec)
 
+    def test_a_row_moves_up_from_its_own_number_whatever_another_mod_declares(self):
+        # wrong declares a row among the game's (5); a and b both use 616: b moves to 617, not to wrong's 6
+        rows = lambda n: [{'table': 'FLD_NameCondition', 'name': 'cond', 'id': n}]
+        self.mod('wrong', {'id': 'wrong', 'rows': rows(5)})
+        self.mod('a', {'id': 'a', 'rows': rows(616), 'flags': [{'name': 'f', 'type': 1}]})   # a flag: asked for
+        self.mod('b', {'id': 'b', 'rows': rows(616)})
+        self.enable('wrong', 'a', 'b')
+        out, rec = self.handed(f'get 1 {FLAG}')
+        self.assertIn('mod ids: b: row "cond" moves from 616 to 617', '\n'.join(out))
+
+    def test_an_empty_records_file_is_written(self):
+        prof = Path(self.tmp.name) / 'profile'
+        prof.mkdir(exist_ok=True)
+        (prof / 'mod-ids.txt').write_text('')
+        self.enable('isle')
+        out, rec = self.handed(f'get 1 {FLAG}')
+        self.assertNotIn("can't be read", '\n'.join(out))
+        self.assertIn(f'flag - {FLAG} isle seen', rec)
+
+    def test_a_region_under_24_is_the_mods_as_it_is(self):
+        self.mod('low', {'id': 'low', 'regions': [23, {'name': 'cove', 'id': 20}, 24]})
+        self.enable('low')
+        out, rec = self.handed(f'get 1 {FLAG}')
+        self.assertIn('mods: low (low, version -): 0 flag(s) and reward(s) in the mod state, 3 region(s)',
+                      '\n'.join(out))
+        self.assertEqual([x for x in rec if x.startswith('region')], ['region - 24 low #24'])
+
+    def test_a_renamed_name_takes_its_number_back(self):
+        self.mod('ren', {'id': 'ren', 'regions': [30]})
+        self.enable('ren')
+        self.handed(f'get 1 {FLAG}')
+        self.mod('ren', {'id': 'ren', 'regions': [{'name': 'isle', 'id': 30}]})
+        out, rec = self.handed(f'get 1 {FLAG}')
+        self.assertNotIn('moves from', '\n'.join(out))
+        self.assertEqual([x for x in rec if x.startswith('region')], ['region - 30 ren isle'])
+
+    def test_a_regions_own_number_held_by_a_mod_that_is_off_goes_to_the_one_on(self):
+        self.mod('old', {'id': 'old', 'regions': [40]})
+        self.mod('new', {'id': 'new', 'regions': [40], 'flags': [{'name': 'f', 'type': 1, 'id': FLAG + 80}]})
+        self.mod('flagold', {'id': 'flagold', 'flags': [{'name': 'f', 'type': 1, 'id': FLAG + 80}]})
+        self.enable('old', 'flagold')
+        self.handed(f'get 1 {FLAG}')
+        self.enable('new')   # old and flagold off
+        out, rec = self.handed(f'get 1 {FLAG}')
+        logs = '\n'.join(out)
+        self.assertIn('region "#40" gives 40 to new (its mod is off)', logs)
+        self.assertIn('region - 40 new #40', rec)
+        self.assertIn(f'new: flag "f" moves from {FLAG + 80}', logs)   # a flag still keeps its record
+        self.enable('old', 'new')
+        out, rec = self.handed(f'get 1 {FLAG}')
+        self.assertIn('mod ids: old: region "#40" moves from 40 to', '\n'.join(out))
+
+    def test_records_of_a_kind_this_build_does_not_know_are_kept(self):
+        prof = Path(self.tmp.name) / 'profile'
+        prof.mkdir(exist_ok=True)
+        (prof / 'mod-ids.txt').write_text('paint 0000ABCD 7 isle shore\n')
+        self.enable('isle')
+        out, rec = self.handed(f'get 1 {FLAG}')
+        self.assertNotIn('not read as records', '\n'.join(out))
+        self.assertIn('paint 0000ABCD 7 isle shore', rec)
+        self.assertIn(f'flag - {FLAG} isle seen', rec)
+
     def test_one_number_for_two_names_leaves_the_second_out(self):
         self.mod('twice', {'id': 'twice', 'flags': [{'name': 'a', 'type': 1, 'id': FLAG + 60},
                                                     {'name': 'b', 'type': 1, 'id': FLAG + 60}]})

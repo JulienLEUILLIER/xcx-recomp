@@ -33,9 +33,12 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
 
 - **Regions** (ids 24 to 255: past the game's 24 segment slots, ids 0 to 23, and within a byte of the world raster):
   `id`, which a region must have, is the region id the mod's own files use: its `FLD_FieldNameList` row, its
-  region-named tables (`SEG_TerminalZone<id>` and the others below). Every author may write 24. A bare number (`"regions": [24, 25]`, also accepted) is a region named after its number (`#24`).
+  region-named tables (`SEG_TerminalZone<id>` and the others below). Every author may write 24. A bare number
+  (`"regions": [24, 25]`, also accepted) is a region named after its number (`#24`). A region under 24 (a row of the
+  game's region list a mod takes over, [regions.md](regions.md)) is the mod's land as it is: never handed out or moved.
 - **Flags** (0xC000 to 0xFFFE) and **rewards** (0x8000 to 0xFFFF): `id` / `index` is optional. Without one, the name
-  is used only through `@flag:` / `@reward:` cells (below).
+  is used only through `@flag:` / `@reward:` cells (below). The hand-out gives flags from 0xC000 to 0xFDFF: 0xFE00 to
+  0xFEFF are the mod regions' own discovery flags (0xFE00 + the region id, [regions.md](regions.md)).
 - **Sites** (110 to 143): a FrontierNav site's number is its row of `FnetVeinList`, which the game's FrontierNav keeps
   144 of (its own sites are rows 0 to 109). `id`, which a site must have, is the row the mod's own copy adds the site
   at (110 to 255: a site added after the game's rows, not one of the game's unused rows taken over; it is moved to
@@ -43,7 +46,8 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
   probe list row and hexagon are `rows` (below).
 - A number outside its kind's range is left out with a line (moving it would rewrite the game's own values), and so is
   a second name with the same number in one mod (moving one of them would move every use of both).
-- **Rows**: a row the mod adds to a table that other tables point at by row id. `table` is the table's name or
+- **Rows**: a row the mod adds to a table that other tables point at by row id (not `FLD_FieldNameList` or
+  `FnetVeinList`, whose rows are `regions` and `sites`). `table` is the table's name or
   `<8 hex digits>` (its hash), `id` the row id it has in the mod's own copy (after the game's last row). `refs`
   lists further `Table.column` pairs that hold this row's id. Some tables' pointers are known and need no `refs`:
   `FLD_NameCondition` rows (from `FLD_FieldNameList.nameCondition`); location rows (`<D12FB959>`: a location's id is
@@ -66,16 +70,21 @@ new table of the mod ([bdat-merge.md](bdat-merge.md), "New tables"). A name the 
 
 - A name keeps the number it was given at an earlier start for as long as no other mod holds it, also while its mod
   is off. So the numbers stay the same from one start to the next, a save made with a mod finds its regions where they
-  were, and turning one mod off or adding a new one never moves another mod's numbers.
-- Then every name whose own number (the one its mod's files use) is free keeps it, and the rest get the first free
-  number of their kind. Both go in Mod priority order: of two mods that picked the same numbers, the lower one moves.
-  (Once both have numbers, priority no longer moves them.)
-- A row's numbers start at the lowest row id the enabled mods' files use for that table; a number among the game's
-  own rows is refused by the merge, which moves nothing for it.
+  were, and adding a new mod never moves another mod's numbers. One exception: a region's own number (the one its
+  mod's files use) held by a mod that is off goes to the mod that is on, since files other than data tables (the world
+  raster) keep a mod's own region ids; the mod that is off moves when it comes back.
+- Then every name whose own number is free keeps it, and the rest get the first free number of their kind. Both go in
+  Mod priority order among names new to the records: of two mods that picked the same numbers, the lower one moves. A
+  name already recorded keeps its number whatever the priority, so a mod turned on later than another moves even when
+  it sits above it.
+- A row's number is looked for from the row id its mod's own copy uses, upward; a number among the game's own rows is
+  refused by the merge, which moves nothing for it.
+- A name a mod that is on no longer declares (renamed, or taken out) gives its number back.
 - The numbers are kept in `<profile>/mod-ids.txt`, one line per name: kind, table (rows), number, mod, name. When a
-  kind runs out, the oldest names of mods that are off give theirs back. A line that doesn't read as a record (a hand
-  edit, a damaged file), or holds a number outside its kind's range, is ignored, and the file as it was is kept as
-  `mod-ids.txt.bad` before it is written again; a file that is there but can't be read is never written over.
+  kind runs out, or the file would pass 16384 records, the oldest names of mods that are off give theirs back. A line
+  that doesn't read as a record (a hand edit, a damaged file), or holds a number outside its kind's range, is ignored,
+  and the file as it was is kept as `mod-ids.txt.bad` before it is written again; a line of a kind a later build adds
+  is kept as it is; a file that is there but can't be read is never written over.
 - The log has a line for every number moved from the one its mod's files use, and for a name that got none. The Mods
   tab lists, under the Mod priority list, each content mod's regions and how many numbers it was given and moved,
   then the moved ones in yellow and the names that got none in orange (for the mods the game started with).
@@ -129,7 +138,6 @@ exact, a local number only where the census knows the column.
 - The rewrite runs inside the merge of a data table some content mod changes; a merge found in the cache (the numbers
   given are part of its key) costs nothing more. A single mod's table is merged only when one of its numbers moved.
 
-
 ## Limits
 
 - Region ids are a byte: 24 to 255 (232 regions over all mods).
@@ -143,11 +151,14 @@ exact, a local number only where the census knows the column.
 - A gap row (a number of a mod that is off) is a live copy of a game row with a key of its own: a table the game walks
   as a list (rather than by row id) sees it as one more entry, a copy of the one it was copied from. A hexagon gap is a
   copy of its region's last hexagon (the same cell and flags): it draws and opens with it, and the survey rate doesn't
-  change (checked in game: Primordia 5.93% with and without three gap hexagons).
+  change. A row number far past a table's end means as many gap rows in every copy of it; past 1024 the merge report
+  has a caveat line.
 - When a moved mod's table can't be served moved (the merge fails), the game reads that mod's own numbers there while
   the mod state uses the numbers given; the log says so.
 - Only data tables are rewritten. Other files that hold these numbers (the world raster `zone/zone0001.atr`, whose
   cells hold region ids; a zone's placement files; layouts; map files) are used as the mod has them: a moved region's
   cells in a mod's own raster keep its old id, and two mods with the same such file still clash by priority.
+- One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 252 tables; past either, the
+  rest get no number, with a line. A row name is one name across tables (`@row:` names no table).
 - The records file is per profile (per game folder). A save copied to another computer with another records file may
   meet other numbers for mods that were set up there in another order.

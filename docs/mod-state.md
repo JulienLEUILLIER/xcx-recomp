@@ -43,8 +43,9 @@ still there when they are turned on again.
   kept.
 - A number another mod uses is handed out anew ([mod-ids.md](mod-ids.md)) and the mod's tables are rewritten to match;
   the log says which moved. A number outside the ranges above, a name declared twice in one mod, or a second name with
-  the same number: left out, with a log line. A `mod.json` in this form (regions as names, rows, sites) needs a build with
-  the hand-out: an older one reads it as not JSON and uses none of it. Flags and rewards in the mods' ranges that no enabled mod declares still work and are kept, under the owner
+  the same number: left out, with a log line. A `mod.json` with regions as names needs a build with the
+  hand-out: an older one reads it as not JSON and uses none of it. An older build skips rows and sites, and leaves out,
+  one by one, flags and rewards without an `id`. Flags and rewards in the mods' ranges that no enabled mod declares still work and are kept, under the owner
   `_undeclared`.
 - The mod state never changes the game's own flags or marks.
 
