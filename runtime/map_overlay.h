@@ -8,7 +8,7 @@
 #define MAP_OVERLAY_HANDLE_BASE 0x400000000ull
 
 // 1 when the overlay serves this game path (lowercase, no leading '/', no mount: "map/ma9990.wismda"). The first ask
-// for any of the map files builds the overlay from the enabled mods (once per run). 0 when no enabled mod has map
+// for any of the map or collision files builds the overlay from the enabled mods (once per run). 0 when no enabled mod has map
 // pieces: the game then reads its own files, or a mod's whole copies, as before.
 int map_overlay_claims(const char *key);
 // The same for a RomFS path ("rom:/map/ma9990.wismda").

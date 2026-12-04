@@ -162,6 +162,15 @@ int main(int argc, char **argv) {
         }
         printf("changed-after %d\n", map_overlay_changed());
     }
+    const char *put = getenv("PUT");   // a piece that was missing put in while the game runs
+    if (put) {
+        FILE *f = fopen(put, "wb");
+        if (f) {
+            fputs("now here", f);
+            fclose(f);
+        }
+        printf("changed-put %d\n", map_overlay_changed());
+    }
     printf("rom-opens %d\n", rom_opens);
     return 0;
 }

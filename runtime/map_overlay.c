@@ -95,6 +95,7 @@
 #define PIECES_DIR "romfs/map/" MAP ".pieces"
 #define NH 65536                    // open served files (romfs.c allows as many)
 #define MAX_HEADER (64u << 20)
+#define MAX_PIECES_TXT (16u << 20)
 #define DATA_ALIGN 4096u
 #define MAX_LINES 256               // Mods tab lines; more are counted in a last line
 #define MAX_COLI 8                  // collision files served (and named by one mod)
@@ -318,6 +319,7 @@ typedef struct {
     uint64_t len, un;                 // its length; an xbc1 chunk's unpacked size (0: not an xbc1 chunk)
     int64_t time;                     // its last write, for map_overlay_changed
     uint8_t xbc1, zlib, need_fix;     // an xbc1 chunk; of type 1 (zlib); its fix lines change it
+    uint8_t missing;                  // not found (host: where it was looked for)
     uint8_t *mem;                     // the file with its fix lines applied (need_fix), served from memory
     uint64_t mem_n;
     uint64_t placed[NFILE];           // offset + 1 in each data file (0: not placed)
@@ -338,6 +340,7 @@ typedef struct {
 typedef struct {
     char id[65];
     char dir[1100];                   // its pieces folder
+    char txt[1200];                   // its pieces.txt
     ColiUse coli[MAX_COLI];
     int ncoli;
     Op *ops;
@@ -347,6 +350,7 @@ typedef struct {
     Piece *paths;
     int npaths, paths_cap;
     int64_t pieces_size, pieces_time; // of pieces.txt, for map_overlay_changed
+    uint8_t uses[NFILE];              // its lines change header f (and so its data file)
     int kept, lost;                   // entries
     int used;                         // its pieces are in the overlay
     char why[240];                    // left out: why
@@ -384,6 +388,7 @@ typedef struct {
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static volatile int state;            // 0 not built, 1 on, -1 off
 static int map_on;                    // the map files are served (some used mod changes the map)
+static int map_changed[NFILE];        // which pairs (header and data) a used mod changes: only those are served
 static Served served[NFILE];
 static Coli colis[MAX_COLI];
 static int ncolis;
@@ -391,10 +396,20 @@ static Mod *mods;
 static int nmods;
 static struct { char *text; uint8_t left_out; } lines[MAX_LINES];
 static int nlines, lines_dropped;
-static struct { uint8_t used, which; } handles[NH];   // which: 0/1 header, 2/3 data
+static char **held;                   // log lines of a build attempt that may be redone (combine), logged once it isn't
+static int nheld, held_cap, holding;
+static struct { uint8_t used, which; } handles[NH];   // which: as which_of (0/1 header, 2/3 data, 4+ collision)
 static int handles_open;
 
-// A line for the log and the Mods tab; left_out: a change, a mod or a file not used (the tab shows it orange).
+static char **grow_ptrs(char **p, int *cap, int n) {
+    if (n < *cap) return p;
+    int c = *cap ? *cap * 2 : 16;
+    char **q = realloc(p, (size_t)c * sizeof *q);
+    if (q) *cap = c;
+    return q;
+}
+
+// A line for the log and the Mods tab (the log line waits while a build attempt may be redone: held); left_out: a change, a mod or a file not used (the tab shows it orange).
 static void say(int left_out, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void say(int left_out, const char *fmt, ...) {
     char buf[400];
@@ -402,12 +417,26 @@ static void say(int left_out, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    rt_log("map pieces: %s", buf);
+    char **q = holding ? grow_ptrs(held, &held_cap, nheld) : NULL, *h = q ? strdup(buf) : NULL;
+    if (q) held = q;
+    if (h) held[nheld++] = h;
+    else rt_log("map pieces: %s", buf);
     if (nlines < MAX_LINES - 1 && (lines[nlines].text = strdup(buf))) lines[nlines++].left_out = (uint8_t)left_out;
     else lines_dropped++;
 }
-static void lines_back_to(int n) {   // forgets the lines of a build attempt that was redone
+static void lines_back_to(int n, int dropped, int nh) {   // forgets the lines of a build attempt that was redone
     while (nlines > n) free(lines[--nlines].text);
+    while (nheld > nh) free(held[--nheld]);
+    lines_dropped = dropped;
+}
+static void held_log(void) {   // the final attempt's lines go to the log, in order
+    for (int i = 0; i < nheld; i++) {
+        rt_log("map pieces: %s", held[i]);
+        free(held[i]);
+    }
+    free(held);
+    held = NULL;
+    nheld = held_cap = holding = 0;
 }
 
 static void *grow(void *p, int *cap, int n, size_t each) {
@@ -445,8 +474,8 @@ static int hex64(const char *s, uint64_t *v) {   // exactly 16 hex digits
 // A file name a mod may give: plain ASCII names joined by '/', none empty, ".", "..", ending in a dot or a space, or
 // a Windows device name (con, prn, aux, nul, com1-9, lpt1-9, with or without an extension), so a path means the same
 // file on every system.
-static int safe_path(const char *p) {
-    if (!*p || *p == '/' || strlen(p) >= 200) return 0;
+static int safe_path(const char *p) {   // one file name (Setup installs the pieces folder's files, no subfolders)
+    if (!*p || strchr(p, '/') || strchr(p, '~') || strlen(p) >= 200) return 0;
     for (const char *s = p; *s;) {
         const char *e = strchr(s, '/');
         size_t n = e ? (size_t)(e - s) : strlen(s);
@@ -455,14 +484,15 @@ static int safe_path(const char *p) {
             if ((unsigned char)s[i] < 32 || (unsigned char)s[i] > 126 || strchr(":\\*?\"<>|", s[i])) return 0;
         size_t stem = 0;
         while (stem < n && s[stem] != '.') stem++;
+        while (stem && s[stem - 1] == ' ') stem--;   // Windows drops spaces before the extension: "con .bin" is con
         char low[8] = "";
-        if (stem <= 4) {
+        if (stem <= 7) {
             for (size_t i = 0; i < stem; i++) low[i] = (char)tolower((unsigned char)s[i]);
             low[stem] = 0;
-            static const char *const dev[] = {"con", "prn", "aux", "nul"};
-            for (int i = 0; i < 4; i++)
+            static const char *const dev[] = {"con", "prn", "aux", "nul", "conin$", "conout$"};
+            for (int i = 0; i < 6; i++)
                 if (!strcmp(low, dev[i])) return 0;
-            if (stem == 4 && (!strncmp(low, "com", 3) || !strncmp(low, "lpt", 3)) && low[3] >= '1' && low[3] <= '9')
+            if (stem == 4 && (!strncmp(low, "com", 3) || !strncmp(low, "lpt", 3)) && low[3] >= '0' && low[3] <= '9')
                 return 0;
         }
         if (!e) break;
@@ -592,7 +622,8 @@ static int tokens(char *line, char **tok, int cap) {
 // Parses pieces.txt of m; 0 with m->why set on the first bad line. Every header the mod changes needs its made-from
 // line, so pieces made for another game version never land on the wrong entries.
 static int parse(Mod *m, char *text, const uint64_t *gn, const uint64_t *gh_hash) {
-    int lineno = 0, first = 1, made[NFILE] = {0}, uses[NFILE] = {0};
+    int lineno = 0, first = 1, made[NFILE] = {0};
+    uint8_t *uses = m->uses;
     for (char *p = text, *next; p && *p; p = next) {
         next = strchr(p, '\n');
         if (next) *next++ = 0;
@@ -822,10 +853,14 @@ static int check_files(Mod *m) {
     for (int p = 0; p < m->npaths; p++) {
         Piece *x = &m->paths[p];
         int kind;
-        if (!find_ci(m->dir, x->name, x->host, sizeof x->host, &kind) || kind != PLAT_FS_FILE ||
-            !(x->f = plat_file_open_shared(x->host))) {
-            x->host[0] = 0;   // not found: nothing for map_overlay_changed to look at
+        if (!find_ci(m->dir, x->name, x->host, sizeof x->host, &kind) || kind != PLAT_FS_FILE) {
+            snprintf(x->host, sizeof x->host, "%s/%s", m->dir, x->name);   // map_overlay_changed looks for it
+            x->missing = 1;
             snprintf(m->why, sizeof m->why, "%s is missing or not a file", x->name);
+            return 0;
+        }
+        if (!(x->f = plat_file_open_shared(x->host))) {
+            snprintf(m->why, sizeof m->why, "%s can't be opened (too many open files?)", x->name);
             return 0;
         }
         PlatFileId id;
@@ -946,8 +981,11 @@ static int patch(Mod *m, int p) {
     }
     uint8_t *body = raw;
     if (raw && got == x->len && x->xbc1) {
-        uint32_t packed = rd32(raw + 12);
-        body = x->un <= (1u << 30) && packed >= 6 ? malloc(x->un ? x->un : 1) : NULL;
+        uint32_t packed = rd32(raw + 12);   // checked again: the file may have been rewritten since check_files
+        body = x->un <= (1u << 30) && packed >= 6 && 48ull + packed <= got && rd32(raw + 4) == 1 &&
+                       rd32(raw + 8) == x->un
+                   ? malloc(x->un ? x->un : 1)
+                   : NULL;
         if (body && !mod_inflate(raw + 50, packed - 6, body, x->un)) {   // the zlib stream: 2-byte head, Adler-32 tail
             free(body);
             body = NULL;
@@ -1158,7 +1196,8 @@ static int coli_check(const uint8_t *arh, uint64_t an);
 // with a line saying so.
 static int combine(uint8_t *const *gh, const uint64_t *gn, const uint64_t *game_da, const uint8_t *arh, uint64_t an) {
     Plan pl;
-    int base = nlines, r;
+    int base = nlines, base_dropped = lines_dropped, r;
+    holding = 1;
     for (;;) {
         int a = coli_check(arh, an), b = a == PLAN_NOMEM ? PLAN_NOMEM : plan(gh, gn, game_da, &pl);
         if (b == PLAN_NOMEM || (a < 0 && b < 0)) {
@@ -1166,12 +1205,16 @@ static int combine(uint8_t *const *gh, const uint64_t *gn, const uint64_t *game_
             break;
         }
         r = a < 0 ? b : b < 0 ? a : a < b ? a : b;
-        lines_back_to(base);   // the attempt's lines go; the mod left out is said, and the next attempt speaks
-        mods[r].used = 0;
+        lines_back_to(base, base_dropped, 0);   // the attempt's lines go; the mod left out is said, and the next
+        mods[r].used = 0;                       // attempt speaks
         mod_release(&mods[r]);
+        holding = 0;
         say(1, "%s: map pieces left out: %s", mods[r].id, mods[r].why);
+        holding = 1;
         base = nlines;
+        base_dropped = lines_dropped;
     }
+    held_log();
     if (r == PLAN_NOMEM) {
         say(1, "out of memory putting the map together; map pieces off");
         return 0;
@@ -1706,30 +1749,30 @@ static void coli_free(void) {
     ncolis = 0;
 }
 
-static void build(void) {
+static int build(void) {   // 1 when the overlay is on
     const char *root = romfs_mods_dir();
     char ids[ROMFS_MODS_MAX][65];
     int n = root ? romfs_mods_priority(ids, ROMFS_MODS_MAX) : 0;
-    if (n <= 0) return;   // no mods on: nothing allocated, nothing more read
+    if (n <= 0) return 0;   // no mods on: nothing allocated, nothing more read
     mods = calloc((size_t)n, sizeof *mods);
-    if (!mods) return;
+    if (!mods) return 0;
     char base[1100];
     for (int i = 0; i < n; i++) {
         Mod *m = &mods[nmods];
         memset(m, 0, sizeof *m);
         snprintf(m->id, sizeof m->id, "%s", ids[i]);
-        char path[1300];
+        int kind;
         if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base ||
-            !find_ci(base, PIECES_DIR, m->dir, sizeof m->dir, NULL))
+            !find_ci(base, PIECES_DIR, m->dir, sizeof m->dir, NULL) ||
+            !find_ci(m->dir, "pieces.txt", m->txt, sizeof m->txt, &kind) || kind != PLAT_FS_FILE)
             continue;
-        snprintf(path, sizeof path, "%s/pieces.txt", m->dir);
-        if (!plat_file_stat(path, &m->pieces_size, &m->pieces_time)) continue;
+        if (!plat_file_stat(m->txt, &m->pieces_size, &m->pieces_time)) continue;
         nmods++;
     }
     if (!nmods) {   // enabled mods, none with map pieces: nothing kept
         free(mods);
         mods = NULL;
-        return;
+        return 0;
     }
     uint64_t an = 0;
     uint8_t *arh = rom_read_all("sts.arh", &an);
@@ -1748,24 +1791,24 @@ static void build(void) {
         for (int f = 0; f < NFILE; f++) free(gh[f]);
         if (ard_h) romfs_close(ard_h);
         ard_h = 0;
-        return;
+        return 0;
     }
     uint64_t gh_hash[NFILE];   // for the made-from lines
     for (int f = 0; f < NFILE; f++) gh_hash[f] = xxh64(gh[f], (size_t)gn[f]);
     int used = 0;
     for (int i = 0; i < nmods; i++) {
         Mod *m = &mods[i];
-        char path[1200];
-        snprintf(path, sizeof path, "%s/pieces.txt", m->dir);
         uint64_t size = 0;
-        uint8_t *text = plat_file_read(path, &size);
-        char *t = text ? malloc(size + 1) : NULL;
+        uint8_t *text = m->pieces_size <= MAX_PIECES_TXT ? plat_file_read(m->txt, &size) : NULL;
+        char *t = text && size <= MAX_PIECES_TXT && !memchr(text, 0, (size_t)size) ? malloc(size + 1) : NULL;
         if (t) {
             memcpy(t, text, size);
             t[size] = 0;
         }
+        if (!t)
+            snprintf(m->why, sizeof m->why, "pieces.txt can't be read, is over %u MB or has a NUL byte",
+                     MAX_PIECES_TXT >> 20);
         free(text);
-        if (!t) snprintf(m->why, sizeof m->why, "pieces.txt can't be read");
         m->used = t && parse(m, t, gn, gh_hash) && check_files(m);
         free(t);
         if (!m->used) {
@@ -1785,8 +1828,17 @@ static void build(void) {
         }
     }
     if (on) {
-        map_on = 0;   // the map files are served only when a used mod changes the map
-        for (int i = 0; i < nmods; i++) map_on |= mods[i].used && (mods[i].nops || mods[i].nadds);
+        map_on = 0;   // a header and its data are served only when a used mod changes them
+        for (int f = 0; f < NFILE; f++) {
+            map_changed[f] = 0;
+            for (int i = 0; i < nmods; i++) map_changed[f] |= mods[i].used && mods[i].uses[f];
+            map_on |= map_changed[f];
+            if (!map_changed[f]) {   // the game's (or a mod's whole copy), read as usual
+                free(served[f].hd);
+                free(served[f].seg);
+                memset(&served[f], 0, sizeof served[f]);
+            }
+        }
         if (!map_on) {   // collision only: the map stays the game's, read as usual
             served_free();
             if (ard_h) romfs_close(ard_h);
@@ -1797,7 +1849,8 @@ static void build(void) {
         on = served_any;
     }
     if (on) {
-        for (int f = 0; map_on && f < NFILE; f++) {
+        for (int f = 0; f < NFILE; f++) {
+            if (!map_changed[f]) continue;
             served[f].game_at = da_at[f];
             served[f].hd_hash = xxh64(served[f].hd, (size_t)served[f].hd_n);
         }
@@ -1818,8 +1871,8 @@ static void build(void) {
             say(0, "%s: %d map entr%s (%d added), %d lost to higher mods%s", m->id, m->kept,
                 m->kept == 1 ? "y" : "ies", m->nadds, m->lost, more);
         }
-        if (map_on)
-            for (int f = 0; f < NFILE; f++)
+        for (int f = 0; f < NFILE; f++)
+            if (map_changed[f])
                 rt_log("map pieces: %s %llu bytes (xxh64 %016llx); data %llu + %llu bytes in %d piece%s", hd_name[f],
                        (unsigned long long)served[f].hd_n, (unsigned long long)served[f].hd_hash,
                        (unsigned long long)served[f].game_n, (unsigned long long)(served[f].da_n - served[f].game_n),
@@ -1835,7 +1888,7 @@ static void build(void) {
             for (int f = 0; f < 2 * NFILE + ncolis; f++) {
                 char path[1300], key[80];
                 int kind;
-                if (f < 2 * NFILE && !map_on) continue;
+                if (f < 2 * NFILE && !map_changed[f % NFILE]) continue;
                 if (f >= 2 * NFILE && !colis[f - 2 * NFILE].out) continue;
                 if (f < 2 * NFILE) snprintf(key, sizeof key, "%s", f < NFILE ? hd_key[f] : da_key[f - NFILE]);
                 else snprintf(key, sizeof key, "map/mapcoli/%s.wihkar", colis[f - 2 * NFILE].name);
@@ -1848,7 +1901,7 @@ static void build(void) {
                 for (int j = 0; j < nmods && !own; j++) {
                     const Mod *m = &mods[j];
                     if (!m->used || strcmp(m->id, ids[i])) continue;
-                    if (f < 2 * NFILE) own = m->nops || m->nadds;
+                    if (f < 2 * NFILE) own = m->uses[f % NFILE];
                     for (int k = 0; f >= 2 * NFILE && k < m->ncoli; k++)
                         own |= m->coli[k].has && !strcmp(m->coli[k].name, colis[f - 2 * NFILE].name);
                 }
@@ -1863,12 +1916,21 @@ static void build(void) {
             colis[c].game = NULL;
             colis[c].fields = NULL;
         }
-        for (int i = 0; i < nmods; i++)   // the bodies are in the built files
+        for (int i = 0; i < nmods; i++) {   // the bodies are in the built files
             for (int k = 0; k < mods[i].ncoli; k++) {
                 free(mods[i].coli[k].raw);
                 mods[i].coli[k].raw = NULL;
             }
-        __atomic_store_n(&state, 1, __ATOMIC_RELEASE);
+            for (int p = 0; p < mods[i].npaths; p++) {   // a file no served read uses is closed (its path stays)
+                Piece *x = &mods[i].paths[p];
+                int read = 0;
+                for (int f = 0; f < NFILE; f++) read |= map_changed[f] && x->placed[f] && !x->mem;
+                if (x->f && !read) {
+                    plat_file_close(x->f);
+                    x->f = NULL;
+                }
+            }
+        }
     } else {
         for (int i = 0; i < nmods; i++) mod_release(&mods[i]);
         served_free();
@@ -1884,6 +1946,7 @@ static void build(void) {
         mods[i].adds = NULL;
         mods[i].ops_cap = mods[i].adds_cap = 0;
     }
+    return on;
 }
 
 // The build runs once per run, on the first thread that asks for a map or collision file (at the title), and holds
@@ -1897,7 +1960,7 @@ static void build_once(void) {
     plat_mutex_lock(&lock);
     if (!state) {
         uint64_t t0 = plat_now_ns();
-        build();
+        int on = build();
         if (lines_dropped) {
             char more[80];
             snprintf(more, sizeof more, "%d more line%s in the log", lines_dropped, lines_dropped == 1 ? "" : "s");
@@ -1905,8 +1968,8 @@ static void build_once(void) {
             lines[nlines].left_out = 0;
             if (lines[nlines].text) nlines++;
         }
-        if (state != 1) {
-            __atomic_store_n(&state, -1, __ATOMIC_RELEASE);
+        __atomic_store_n(&state, on ? 1 : -1, __ATOMIC_RELEASE);   // every line and file is in place before
+        if (!on) {
             if (nmods) rt_log("map pieces: off (no map pieces could be used)");
             else rt_log("map pieces: off (no enabled mod has map pieces)");
         } else {
@@ -1942,7 +2005,7 @@ static int claimed(const char *key) {
     if (w == -1) return -1;
     build_once();
     if (w == -2) w = which_of(key);   // a collision file: known once the build has run
-    return state == 1 && w >= 0 && (w >= 2 * NFILE || map_on) ? w : -1;
+    return state == 1 && w >= 0 && (w >= 2 * NFILE || map_changed[w % NFILE]) ? w : -1;
 }
 
 int map_overlay_claims(const char *key) { return claimed(key) >= 0; }
@@ -2100,18 +2163,20 @@ int map_overlay_changed(void) {
     char ids[ROMFS_MODS_MAX][65];
     int n = root ? romfs_mods_priority(ids, ROMFS_MODS_MAX) : 0, k = 0;
     for (int i = 0; i < n; i++) {
-        char base[1100], dir[1100], path[1300];
+        char base[1100], dir[1100], path[1200];
         int64_t size, time;
+        int kind;
         if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base ||
-            !find_ci(base, PIECES_DIR, dir, sizeof dir, NULL))
+            !find_ci(base, PIECES_DIR, dir, sizeof dir, NULL) ||
+            !find_ci(dir, "pieces.txt", path, sizeof path, &kind) || kind != PLAT_FS_FILE)
             continue;
-        snprintf(path, sizeof path, "%s/pieces.txt", dir);
         if (!plat_file_stat(path, &size, &time)) continue;
         if (k >= nmods || strcmp(mods[k].id, ids[i]) || mods[k].pieces_size != size || mods[k].pieces_time != time) return 1;
-        for (int p = 0; p < mods[k].npaths; p++)   // the pieces it serves, replaced with pieces.txt left as it was
-            if (mods[k].paths[p].host[0] && mods[k].paths[p].len &&
-                !same_file(mods[k].paths[p].host, (int64_t)mods[k].paths[p].len, mods[k].paths[p].time))
-                return 1;
+        for (int p = 0; p < mods[k].npaths; p++) {   // its pieces, replaced (or one missing put in) with pieces.txt
+            const Piece *x = &mods[k].paths[p];     // left as it was
+            if (x->missing && plat_fs_kind(x->host) != PLAT_FS_MISSING) return 1;
+            if (x->host[0] && x->len && !same_file(x->host, (int64_t)x->len, x->time)) return 1;
+        }
         k++;
     }
     return k != nmods;

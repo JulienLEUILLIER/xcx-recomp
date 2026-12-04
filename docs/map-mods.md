@@ -11,8 +11,9 @@ As whole files, such a mod is a 1 GB data file, and two map mods can't be on tog
 header, and the higher mod's whole collision file leaves the lower mod's ground without collision.
 
 With map pieces a mod ships only what it changed, keyed by table and entry, and the game puts the map together from
-its own files and every enabled mod's pieces **while it runs**. Nothing is built on disk, and map mods combine like
-any other game-file mods, by mod priority.
+its own files and every enabled mod's pieces **while it runs**. Nothing is built on disk, and map mods combine by
+mod priority. Unlike other game-file mods, turning one on or off, or changing the order, applies at the next start
+(the map is put together once per start; the Mods tab says when a restart is due).
 
 ## What a map mod ships
 
@@ -37,8 +38,9 @@ A folder in the mod's `romfs/`, so it installs like any game-file mod ([installe
 | `bodies mapcoli/<name> <file> <size>` | the collision bodies the mod adds to that file, and the game bodies it changes (see [Collision](#collision)) |
 
 `<hd>` is `wismhd` (the map) or `winvhe` (the navmesh). `<entry>` is a decimal number, or `+<name>` for the mod's own
-added entries (names of letters, digits, `_`, `.` and `-`). A file is a plain path inside the pieces folder (no `..`,
-drive, device name such as `aux`, or name ending in a dot or space), found case-insensitively like every mod file. A
+added entries (names of letters, digits, `_`, `.` and `-`). A file is one plain file name in the pieces folder (no
+subfolders, `~`, device name such as `aux`, or name ending in a dot or space), found case-insensitively like every
+mod file, as `pieces.txt` itself is. A
 map chunk's `<size>` is its unpacked size, as its xbc1 header says; a navmesh tile's is its length.
 
 The tables, by the name the lines use:
@@ -130,14 +132,14 @@ the edited file, whose type table must be the game's.
   or one for another game version, a file that is missing or doesn't match its line, an entry this game's header
   doesn't have, an entry number too big for its field, bodies that don't fit the game's collision file, or pieces that
   would pass a size limit (a 64 MB header, a 4 GB data file, a 256 MB collision file as built, 8 collision files in
-  all) leave that
-  mod's pieces out, with a line in the log and the Mods tab, and the map is put together from the others. The mod's
-  other files (its data tables, a whole collision file) still load. Out of memory while a collision file is put
-  together turns map pieces off for the run, so no mod is half in.
+  all) leave that mod's pieces out, with a line in the log and the Mods tab, and the map is put together from the
+  others. The mod's other files (its data tables, a whole collision file) still load. Out of memory while the map or
+  a collision file is put together turns map pieces off for the run, so no mod is half in.
 - While a file is served from pieces, a mod's whole copy of it (`romfs/map/ma9990.wismhd`,
-  `romfs/map/mapcoli/<name>.wihkar` and so on) is not used; the Mods tab names it. A collision file no used mod adds
-  bodies to or changes is not served from pieces, so a whole copy of it loads as before; likewise the map files while
-  no used mod changes the map. Make whole files pieces with `tools/map_pieces.py make`. A mod can ship both its pieces
+  `romfs/map/mapcoli/<name>.wihkar` and so on) is not used, even from a mod higher in the priority list than every
+  mod with pieces: a whole header can't be combined with pieces. The Mods tab names it. A collision file no used mod adds
+  bodies to or changes is not served from pieces, so a whole copy of it loads as before; likewise the map pair
+  (`wismhd` and `wismda`) or the navmesh pair (`winvhe` and `winvda`) while no used mod changes it. Make whole files pieces with `tools/map_pieces.py make`. A mod can ship both its pieces
   and whole files: a build without map pieces ignores the `ma9990.pieces` folder and uses the whole files, and this
   build uses the pieces (the Mods tab says so, as a note, not a warning).
 - The region map (`zone/zone0001.atr`) is a whole file, combined by the data table merge, not here.
@@ -167,7 +169,8 @@ the next start, and the Mods tab says so.
   and close takes the overlay's handle lock, and each read takes it shared, then reads the game's bytes from the
   archive as before, or a piece (a binary search over the pieces, then a read of the mod's file): well under a
   microsecond beside the copy itself. Without map pieces, every other file's open pays one prefix compare.
-- The Mods tab, while it is open: a look at each map mod's files once a second.
+- The Mods tab, while it is open, once a second: the enabled-mods list, a look for each enabled mod's pieces folder
+  (a folder listing when its name isn't found as written), and a look at each used piece's size and date.
 - Collision: the game's copy of each collision file a mod adds bodies to or changes, read once and built with the
   mods' bodies (the sea-wide file with two island mods: 5.6 MB); its reads are copies from memory.
 - Memory: the two headers (about 2.2 MB), the chunks whose numbers are fixed, and the built collision files.
@@ -185,5 +188,10 @@ the next start, and the Mods tab says so.
   file.
 - The navmesh grids don't grow: a mod can add navmesh tiles only where a grid already has cells, so land far outside
   Mira's grids has no enemy pathing.
-- A piece rewritten in place while the game runs (not replaced by a new file) can't be read consistently; the game
-  stops with a line saying so.
+- Pieces are replaced, not rewritten in place, while the game runs (mod managers write a new file and rename it).
+  On Windows an in-place write is refused while the game has the piece open. On Linux nothing refuses it: a piece
+  that got shorter stops the game with a line saying so, and one rewritten at the same size or longer is read as it
+  now is, which no longer matches the header it was placed by.
+- Each piece the game reads from stays open for the run (bodies files, patched chunks and pieces lost to a higher mod
+  are closed after the build). On Linux that counts against the open-file limit (`ulimit -n`, often 1024 outside
+  Steam): a mod with more pieces than that is left out with "can't be opened".

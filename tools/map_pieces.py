@@ -328,8 +328,23 @@ def make_file(f, gh, gsize, mh, src, lines, files):
     return added
 
 
+def named_before(out):
+    """The piece files the folder's own pieces.txt names (a file this tool wrote), to delete the ones a new make no
+    longer writes; empty when there is no such pieces.txt. Nothing else in the folder is touched."""
+    try:
+        with open(os.path.join(out, 'pieces.txt'), 'rb') as f:
+            text = f.read(MAX_PIECES_TXT).decode('ascii', 'replace')
+    except OSError:
+        return set()
+    if not text.startswith('xcx-map-pieces '):
+        return set()
+    return {t for line in text.splitlines() for t in line.split()
+            if t.endswith(('.xbc1', '.bin')) and safe_path(t)}
+
+
 def cmd_make(a):
     os.makedirs(a.out, exist_ok=True)
+    old_files = named_before(a.out)
     lines = ['xcx-map-pieces 1', '# made by tools/map_pieces.py']
     files = {}
     for f, opt in (('wismhd', a.map), ('winvhe', a.nav)):
@@ -366,9 +381,11 @@ def cmd_make(a):
     for fn, blob in files.items():
         put(fn, blob)
     put('pieces.txt', ('\n'.join(lines) + '\n').encode('ascii'))
-    for old in os.listdir(a.out):
-        if old.endswith(('.xbc1', '.bin')) and old not in files:
+    for old in sorted(old_files - set(files)):   # the earlier make's pieces this one doesn't write
+        try:
             os.remove(os.path.join(a.out, old))
+        except FileNotFoundError:
+            pass
     print('%s: %d lines, %d files, %d bytes of pieces' % (a.out, len(lines), len(files),
                                                         sum(len(b) for b in files.values())))
 
@@ -746,7 +763,9 @@ def coli_name(path):
 # ---- reading pieces and combining (the same rules as runtime/map_overlay.c)
 WIDTH = {'u8': 1, 'u16': 2, 'u32': 4}
 MAX_HEADER = 64 << 20
-DEVICES = {'con', 'prn', 'aux', 'nul'} | {'com%d' % i for i in range(1, 10)} | {'lpt%d' % i for i in range(1, 10)}
+MAX_PIECES_TXT = 16 << 20
+DEVICES = ({'con', 'prn', 'aux', 'nul', 'conin$', 'conout$'} | {'com%d' % i for i in range(10)}
+           | {'lpt%d' % i for i in range(10)})
 
 
 def number(s):
@@ -755,16 +774,16 @@ def number(s):
 
 
 def safe_path(p):
-    """A plain path inside the pieces folder (runtime/map_overlay.c safe_path): ASCII names joined by '/', none
-    empty, '.', '..', ending in a dot or space, or a Windows device name."""
-    if not p or p.startswith('/') or len(p) >= 200:
+    """One plain file name in the pieces folder (runtime/map_overlay.c safe_path): ASCII, no '/' or '~', not '.',
+    '..', ending in a dot or space, or a Windows device name (spaces before the extension dropped, as Windows does)."""
+    if not p or '/' in p or '~' in p or len(p) >= 200:
         return False
     for seg in p.split('/'):
         if not seg or seg in ('.', '..') or seg[-1] in '. ':
             return False
         if any(ord(c) < 32 or ord(c) > 126 or c in ':\\*?"<>|' for c in seg):
             return False
-        if seg.split('.')[0].lower() in DEVICES:
+        if seg.split('.')[0].rstrip(' ').lower() in DEVICES:
             return False
     return True
 
