@@ -595,6 +595,7 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('line! old: map pieces left out: pieces.txt line 2: made for another game version', out)
         self.assertIn('line! whole: its whole map/ma9990.wismhd is left out', out)
         self.assertIn('line low: 8 map entries (3 added), 1 lost to higher mods', out)
+        self.assertIn('open 0 after the closes', out)
         self.assertIn('changed 0', out)
         self.assertIn('changed-after 1', out)
 

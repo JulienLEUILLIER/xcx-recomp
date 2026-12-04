@@ -160,8 +160,9 @@ the next start, and the Mods tab says so.
 
 - Start-up, once, at the first map or collision read (at the title): one look for a `ma9990.pieces` folder in each
   enabled mod. With pieces: reading the archive's index and the two packed headers (about 2 MB in all), the mods'
-  `pieces.txt` and the first bytes of each piece, and unpacking the chunks whose numbers are fixed; 4 to 9 ms for map
-  pieces alone and about 30 ms with two collision files on a quiet PC, up to 315 ms while four games start at once.
+  `pieces.txt` and the first bytes of each piece, and unpacking the chunks whose numbers are fixed. The time grows
+  with the number of lines in the mods' `pieces.txt` files and the collision files built: 4 to 9 ms for a test area's
+  map pieces alone and about 30 ms with two collision files on a quiet PC, up to 315 ms while four games start at once.
 - Opens and reads: the game opens the map data file again for each streamed read. With map pieces on, each open
   and close takes the overlay's handle lock, and each read takes it shared, then reads the game's bytes from the
   archive as before, or a piece (a binary search over the pieces, then a read of the mod's file): well under a

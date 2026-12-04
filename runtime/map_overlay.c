@@ -94,7 +94,6 @@
 #define MAP "ma9990"
 #define PIECES_DIR "romfs/map/" MAP ".pieces"
 #define NH 65536                    // open served files (romfs.c allows as many)
-#define MAP_MODS_MAX 32             // enabled mods looked at (romfs_mods.c reads at most 32)
 #define MAX_HEADER (64u << 20)
 #define DATA_ALIGN 4096u
 #define MAX_LINES 256               // Mods tab lines; more are counted in a last line
@@ -299,11 +298,6 @@ static uint8_t *archive_file(const uint8_t *arh, uint64_t an, const char *key, u
     return out;
 }
 
-// The game's header for file f, unpacked; NULL on failure.
-static uint8_t *game_header(const uint8_t *arh, uint64_t an, int f, uint64_t *n) {
-    return archive_file(arh, an, hd_key[f], MAX_HEADER, n);
-}
-
 // ---- pieces
 enum { OP_SET, OP_CHUNK, OP_FIX };
 typedef struct {
@@ -398,7 +392,7 @@ static int nmods;
 static struct { char *text; uint8_t left_out; } lines[MAX_LINES];
 static int nlines, lines_dropped;
 static struct { uint8_t used, which; } handles[NH];   // which: 0/1 header, 2/3 data
-static int handles_open, handles_peak;
+static int handles_open;
 
 // A line for the log and the Mods tab; left_out: a change, a mod or a file not used (the tab shows it orange).
 static void say(int left_out, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -497,8 +491,11 @@ static int ci_entry(const char *name, int kind, uint64_t size, void *ctx) {
     snprintf(c->found, sizeof c->found, "%s", name);
     return 0;
 }
-static int find_ci(const char *base, const char *rel, char *out, size_t cap) {
+// base/rel found case-insensitively into out; 0 when a part is missing. kind (may be NULL): what the last part is
+// (plat_fs_kind), looked at once.
+static int find_ci(const char *base, const char *rel, char *out, size_t cap, int *kind) {
     if ((size_t)snprintf(out, cap, "%s", base) >= cap) return 0;
+    int k = PLAT_FS_DIR;
     for (const char *s = rel; *s;) {
         const char *e = strchr(s, '/');
         size_t n = e ? (size_t)(e - s) : strlen(s), len = strlen(out);
@@ -506,16 +503,18 @@ static int find_ci(const char *base, const char *rel, char *out, size_t cap) {
         out[len] = '/';
         memcpy(out + len + 1, s, n);
         out[len + 1 + n] = 0;
-        if (plat_fs_kind(out) == PLAT_FS_MISSING) {
+        if ((k = plat_fs_kind(out)) == PLAT_FS_MISSING) {
             CiFind c = {s, n, ""};
             out[len] = 0;
             plat_fs_list(out, ci_entry, &c);
             if (!c.found[0]) return 0;
             snprintf(out + len, cap - len, "/%s", c.found);
+            k = plat_fs_kind(out);
         }
         if (!e) break;
         s = e + 1;
     }
+    if (kind) *kind = k;
     return 1;
 }
 
@@ -822,7 +821,8 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
 static int check_files(Mod *m) {
     for (int p = 0; p < m->npaths; p++) {
         Piece *x = &m->paths[p];
-        if (!find_ci(m->dir, x->name, x->host, sizeof x->host) || plat_fs_kind(x->host) != PLAT_FS_FILE ||
+        int kind;
+        if (!find_ci(m->dir, x->name, x->host, sizeof x->host, &kind) || kind != PLAT_FS_FILE ||
             !(x->f = plat_file_open_shared(x->host))) {
             x->host[0] = 0;   // not found: nothing for map_overlay_changed to look at
             snprintf(m->why, sizeof m->why, "%s is missing or not a file", x->name);
@@ -912,10 +912,15 @@ static uint8_t *zlib_stored(const uint8_t *src, size_t n, size_t *out_n) {
         w += k;
         at += k;
     } while (at < n);
-    uint32_t a = 1, b = 0;
-    for (size_t i = 0; i < n; i++) {
-        a = (a + src[i]) % 65521;
-        b = (b + a) % 65521;
+    uint32_t a = 1, b = 0;   // Adler-32, reduced every 5552 bytes (the most before b can pass 2^32)
+    for (size_t i = 0; i < n;) {
+        size_t end = n - i > 5552 ? i + 5552 : n;
+        for (; i < end; i++) {
+            a += src[i];
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
     }
     uint32_t ad = (b << 16) | a;
     *w++ = (uint8_t)(ad >> 24);
@@ -1131,6 +1136,11 @@ static int plan(uint8_t *const *gh, const uint64_t *gn, const uint64_t *game_da,
     return PLAN_OK;
 }
 
+static int seg_order(const void *a, const void *b) {   // places never overlap, so no two are equal
+    uint64_t x = ((const Seg *)a)->off, y = ((const Seg *)b)->off;
+    return x < y ? -1 : x > y;
+}
+
 static void served_free(void) {
     for (int f = 0; f < NFILE; f++) {
         free(served[f].hd);
@@ -1139,18 +1149,18 @@ static void served_free(void) {
     }
 }
 
-static int coli_check(void);
+static int coli_check(const uint8_t *arh, uint64_t an);
 
 // Builds the served headers and data layouts from the game's headers gh and the parsed mods (top first). Each attempt
 // checks the mods' collision bodies (coli_check) and plans the map; each names the first mod it refuses, given the mods
 // above it, and the higher of the two is left out (plan's reason when both name it) before the next attempt, so a mod
 // left out never decides anything for the mods below it. 0 on a failure that leaves the overlay off (out of memory),
 // with a line saying so.
-static int combine(uint8_t *const *gh, const uint64_t *gn, const uint64_t *game_da) {
+static int combine(uint8_t *const *gh, const uint64_t *gn, const uint64_t *game_da, const uint8_t *arh, uint64_t an) {
     Plan pl;
     int base = nlines, r;
     for (;;) {
-        int a = coli_check(), b = a == PLAN_NOMEM ? PLAN_NOMEM : plan(gh, gn, game_da, &pl);
+        int a = coli_check(arh, an), b = a == PLAN_NOMEM ? PLAN_NOMEM : plan(gh, gn, game_da, &pl);
         if (b == PLAN_NOMEM || (a < 0 && b < 0)) {
             r = b;
             break;
@@ -1228,15 +1238,8 @@ static int combine(uint8_t *const *gh, const uint64_t *gn, const uint64_t *game_
                            x->name, (unsigned long long)len, (unsigned long long)xxh64(x->mem, (size_t)len));
             }
     }
-    for (int f = 0; f < NFILE; f++) {   // pieces in place order, for the reads' binary search
-        Served *s = &served[f];
-        for (int a = 1; a < s->nseg; a++)
-            for (int b = a; b > 0 && s->seg[b - 1].off > s->seg[b].off; b--) {
-                Seg t = s->seg[b];
-                s->seg[b] = s->seg[b - 1];
-                s->seg[b - 1] = t;
-            }
-    }
+    for (int f = 0; f < NFILE; f++)   // pieces in place order, for the reads' binary search
+        if (served[f].nseg > 1) qsort(served[f].seg, (size_t)served[f].nseg, sizeof(Seg), seg_order);
     return 1;
 }
 
@@ -1323,15 +1326,12 @@ static uint64_t field_at(const Coli *c, uint64_t key) {
     return lo;
 }
 
-static const uint8_t *coli_arh;   // the game's archive header while build() runs
-static uint64_t coli_an;
-
 // The game's copy of collision file c (its name set), its parts and its pointer fields in order; c->bad when the game
-// has none this file reads. 0 when out of memory.
-static int coli_load(Coli *c) {
+// has none this file reads (read from the game's archive header arh, an bytes). 0 when out of memory.
+static int coli_load(Coli *c, const uint8_t *arh, uint64_t an) {
     char key[80];
     snprintf(key, sizeof key, "map/mapcoli/%s.wihkar", c->name);
-    c->game = archive_file(coli_arh, coli_an, key, MAX_COLI_FILE, &c->game_n);
+    c->game = archive_file(arh, an, key, MAX_COLI_FILE, &c->game_n);
     c->bad = !c->game || !coli_view(c);
     if (c->bad) return 1;
     c->game_hash = xxh64(c->game, (size_t)c->game_n);
@@ -1373,7 +1373,7 @@ static int coli_build(Coli *c, int lim, uint64_t *size);
 // Each used mod's collision bodies checked against the game's copy of every file it names, in priority order, given
 // the used mods above it: PLAN_OK, PLAN_NOMEM, or the index of the first mod to leave out (its why set). combine
 // calls it at each attempt, so the body array, the file count and the size limit are judged by used mods only.
-static int coli_check(void) {
+static int coli_check(const uint8_t *arh, uint64_t an) {
 #define WHY(...)                                      \
     do {                                              \
         snprintf(m->why, sizeof m->why, __VA_ARGS__); \
@@ -1387,7 +1387,7 @@ static int coli_check(void) {
             if (!m->coli[k].has || coli_named(m->coli[k].name)) continue;
             Coli *c = coli_slot(i, m->coli[k].name);
             if (!c) WHY("more than %d collision files in all", MAX_COLI);
-            if (!coli_load(c)) return PLAN_NOMEM;
+            if (!coli_load(c, arh, an)) return PLAN_NOMEM;
         }
         for (int k = 0; k < m->ncoli; k++) {
             const ColiUse *u = &m->coli[k];
@@ -1477,8 +1477,6 @@ static int u32_order(const void *a, const void *b) {
     uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
     return x < y ? -1 : x > y;
 }
-static uint64_t align16(uint64_t v) { return (v + 15) & ~15ull; }
-static uint64_t align128(uint64_t v) { return (v + 127) & ~127ull; }
 static uint8_t *put_section(uint8_t *w, const char *tag, uint32_t flags, uint64_t size) {
     uint32_t v = (uint32_t)size | flags << 30;
     w[0] = (uint8_t)(v >> 24);
@@ -1500,22 +1498,25 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
     uint32_t ng = (uint32_t)(c->item_n / 12);
     const uint8_t *gi = g + c->item_at;
     uint64_t boff = rd32(gi + 12ull * c->array + 4), ins = boff + (uint64_t)c->esize * rd32(gi + 12ull * c->array + 8);
+    // the used mods up to lim that name this file, in priority order (a mod names a file at most once: coli_use)
+    int nu = 0, ui[ROMFS_MODS_MAX];
+    ColiUse *uu[ROMFS_MODS_MAX];
+    for (int i = 0; i <= lim; i++)
+        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++)
+            if (mods[i].coli[k].has && !strcmp(mods[i].coli[k].name, c->name)) {
+                ui[nu] = i;
+                uu[nu++] = &mods[i].coli[k];
+            }
     uint64_t delta = 0, nitems = ng, added = 0;
-    for (int i = 0; i <= lim; i++)
-        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++) {
-            const ColiUse *u = &mods[i].coli[k];
-            if (!u->has || strcmp(u->name, c->name)) continue;
-            delta += (uint64_t)u->esize * u->count;
-            added += u->count;
-            nitems += u->nitems;
-        }
-    uint64_t dn = c->data_n + delta;   // the data: the game's with the bodies inside, then each mod's tail
-    for (int i = 0; i <= lim; i++)
-        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++) {
-            const ColiUse *u = &mods[i].coli[k];
-            if (u->has && !strcmp(u->name, c->name)) dn = align16(dn) + u->tail;
-        }
-    dn = align16(dn);
+    uint64_t dn = c->data_n;   // the data: the game's with the bodies inside, then each mod's tail
+    for (int j = 0; j < nu; j++) {
+        delta += (uint64_t)uu[j]->esize * uu[j]->count;
+        added += uu[j]->count;
+        nitems += uu[j]->nitems;
+    }
+    dn += delta;
+    for (int j = 0; j < nu; j++) dn = align_up(dn, 16) + uu[j]->tail;
+    dn = align_up(dn, 16);
     // the patch lists: the game's in their order, then new types as the mods' pointers bring them
     int nl = 0, lcap = 0;
     PList *pl = NULL;
@@ -1529,31 +1530,30 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
         nl++;
         p += 8 + 4ull * cnt;
     }
-    for (int i = 0; ok && i <= lim; i++)   // room for each list's new offsets
-        for (int k = 0; ok && mods[i].used && k < mods[i].ncoli; k++) {
-            const ColiUse *u = &mods[i].coli[k];
-            if (!u->has || strcmp(u->name, c->name)) continue;
-            for (uint32_t p = 0; ok && p < u->nptrs; p++) {
-                if (rd32(u->ptrs + 16ull * p + 4) == 2) continue;   // in a game body: listed already
-                uint32_t ti = rd32(u->ptrs + 16ull * p);
-                int l = 0;
-                while (l < nl && pl[l].ti != ti) l++;
-                if (l == nl) {
-                    PList *q = grow(pl, &lcap, nl, sizeof *pl);
-                    if (!(ok = q != NULL)) break;
-                    pl = q;
-                    pl[nl++] = (PList){ti, 0, 0, NULL};
-                }
-                pl[l].cap++;
+    for (int j = 0; ok && j < nu; j++) {   // room for each list's new offsets
+        const ColiUse *u = uu[j];
+        for (uint32_t p = 0; ok && p < u->nptrs; p++) {
+            if (rd32(u->ptrs + 16ull * p + 4) == 2) continue;   // in a game body: listed already
+            uint32_t ti = rd32(u->ptrs + 16ull * p);
+            int l = 0;
+            while (l < nl && pl[l].ti != ti) l++;
+            if (l == nl) {
+                PList *q = grow(pl, &lcap, nl, sizeof *pl);
+                if (!(ok = q != NULL)) break;
+                pl = q;
+                pl[nl++] = (PList){ti, 0, 0, NULL};
             }
+            pl[l].cap++;
         }
-    for (int l = 0; ok && l < nl; l++) ok = (pl[l].off = malloc(4ull * (pl[l].cap ? pl[l].cap : 1))) != NULL;
+    }
     uint64_t ptch = 0;
     for (int l = 0; l < nl; l++) ptch += 8 + 4ull * pl[l].cap;
     uint64_t tag = 8 + c->sdkv_n + 8 + dn + c->type_n + 8 + 8 + 12 * nitems + 8 + ptch;
-    uint64_t total = c->ent_off[0] + align128(tag);
-    for (uint32_t e = 1; e < c->nent; e++) total += align128(c->ent_size[e]);
-    total = (total + 2047) & ~2047ull;
+    uint64_t total = c->ent_off[0] + align_up(tag, 128);
+    for (uint32_t e = 1; e < c->nent; e++) total += align_up(c->ent_size[e], 128);
+    total = align_up(total, 2048);
+    if (!size && ok && total <= MAX_COLI_FILE)   // the lists themselves only for a build
+        for (int l = 0; ok && l < nl; l++) ok = (pl[l].off = malloc(4ull * (pl[l].cap ? pl[l].cap : 1))) != NULL;
     if (size || !ok || total > MAX_COLI_FILE) {   // measured only (coli_check has judged the size before a build)
         for (int l = 0; l < nl; l++) free(pl[l].off);
         free(pl);
@@ -1574,26 +1574,20 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
     uint8_t *data = out + c->ent_off[0] + 8 + c->sdkv_n + 8, *items = data + dn + c->type_n + 8 + 8;
     memcpy(data, g + c->data_at, ins);
     uint64_t w = ins;
-    uint64_t rec_at[MAP_MODS_MAX], tail_at[MAP_MODS_MAX], first_new[MAP_MODS_MAX];
-    for (int i = 0; i <= lim; i++)
-        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++) {
-            const ColiUse *u = &mods[i].coli[k];
-            if (!u->has || strcmp(u->name, c->name)) continue;
-            rec_at[i] = w;
-            memcpy(data + w, u->recs, (size_t)u->esize * u->count);
-            w += (uint64_t)u->esize * u->count;
-        }
+    uint64_t rec_at[ROMFS_MODS_MAX], tail_at[ROMFS_MODS_MAX], first_new[ROMFS_MODS_MAX];   // per use j
+    for (int j = 0; j < nu; j++) {
+        rec_at[j] = w;
+        memcpy(data + w, uu[j]->recs, (size_t)uu[j]->esize * uu[j]->count);
+        w += (uint64_t)uu[j]->esize * uu[j]->count;
+    }
     memcpy(data + w, g + c->data_at + ins, c->data_n - ins);
     w += c->data_n - ins;
-    for (int i = 0; i <= lim; i++)
-        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++) {
-            const ColiUse *u = &mods[i].coli[k];
-            if (!u->has || strcmp(u->name, c->name)) continue;
-            w = align16(w);
-            tail_at[i] = w;
-            memcpy(data + w, u->tailp, u->tail);
-            w += u->tail;
-        }
+    for (int j = 0; j < nu; j++) {
+        w = align_up(w, 16);
+        tail_at[j] = w;
+        memcpy(data + w, uu[j]->tailp, uu[j]->tail);
+        w += uu[j]->tail;
+    }
     // the items: the game's, moved past the insertion; the body array longer; then each mod's
     memcpy(items, gi, 12ull * ng);
     for (uint32_t k = 1; k < ng; k++)
@@ -1601,36 +1595,33 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
             wr32(items + 12ull * k + 4, (uint32_t)(rd32(items + 12ull * k + 4) + delta));
     wr32(items + 12ull * c->array + 8, (uint32_t)(rd32(items + 12ull * c->array + 8) + added));
     uint64_t ni = ng;
-    for (int i = 0; i <= lim; i++)
-        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++) {
-            const ColiUse *u = &mods[i].coli[k];
-            if (!u->has || strcmp(u->name, c->name)) continue;
-            first_new[i] = ni;
-            for (uint32_t j = 0; j < u->nitems; j++, ni++) {
-                const uint8_t *e = u->items + 16ull * j;
-                wr32(items + 12 * ni, rd32(e));
-                wr32(items + 12 * ni + 4, (uint32_t)((rd32(e + 4) ? tail_at[i] : rec_at[i]) + rd32(e + 8)));
-                wr32(items + 12 * ni + 8, rd32(e + 12));
-            }
+    for (int j = 0; j < nu; j++) {
+        const ColiUse *u = uu[j];
+        first_new[j] = ni;
+        for (uint32_t t = 0; t < u->nitems; t++, ni++) {
+            const uint8_t *e = u->items + 16ull * t;
+            wr32(items + 12 * ni, rd32(e));
+            wr32(items + 12 * ni + 4, (uint32_t)((rd32(e + 4) ? tail_at[j] : rec_at[j]) + rd32(e + 8)));
+            wr32(items + 12 * ni + 8, rd32(e + 12));
         }
+    }
     // the changed game bodies: each the top mod's; a lower mod's change to one is left out, and a line says so
-    for (int i = 0; i <= lim; i++)
-        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++) {
-            ColiUse *u = &mods[i].coli[k];
-            if (!u->has || strcmp(u->name, c->name)) continue;
-            u->over_kept = 0;
-            for (uint32_t j = 0; j < u->nover; j++) {
-                uint32_t b = rd32(u->over_idx + 4ull * j);
-                if (own[b]) {
-                    say(1, "%s: mapcoli/%s body %u is %s's (a higher mod); %s's change to it is left out", mods[i].id,
-                        c->name, b, mods[own[b] - 1].id, mods[i].id);
-                    continue;
-                }
-                own[b] = (int16_t)(i + 1);
-                u->over_kept++;
-                memcpy(data + boff + (uint64_t)c->esize * b, u->over_recs + (uint64_t)c->esize * j, c->esize);
+    for (int j = 0; j < nu; j++) {
+        ColiUse *u = uu[j];
+        int i = ui[j];
+        u->over_kept = 0;
+        for (uint32_t t = 0; t < u->nover; t++) {
+            uint32_t b = rd32(u->over_idx + 4ull * t);
+            if (own[b]) {
+                say(1, "%s: mapcoli/%s body %u is %s's (a higher mod); %s's change to it is left out", mods[i].id,
+                    c->name, b, mods[own[b] - 1].id, mods[i].id);
+                continue;
             }
+            own[b] = (int16_t)(i + 1);
+            u->over_kept++;
+            memcpy(data + boff + (uint64_t)c->esize * b, u->over_recs + (uint64_t)c->esize * t, c->esize);
         }
+    }
     // the pointer fields: the game's moved, the mods' set and listed
     uint64_t p = 0;
     for (int l = 0; p + 8 <= c->ptch_n; l++) {   // the game's lists are pl's first, in their order
@@ -1641,26 +1632,25 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
         }
         p += 8 + 4ull * cnt;
     }
-    for (int i = 0; i <= lim; i++)
-        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++) {
-            const ColiUse *u = &mods[i].coli[k];
-            if (!u->has || strcmp(u->name, c->name)) continue;
-            for (uint32_t p = 0; p < u->nptrs; p++) {
-                const uint8_t *e = u->ptrs + 16ull * p;
-                uint32_t target = rd32(e + 12);
-                uint64_t v = target >> 31 ? first_new[i] + (target & 0x7fffffffu) : target;
-                if (rd32(e + 4) == 2) {   // in a changed game body: set when that change is this mod's
-                    uint32_t j = rd32(e + 8) / c->esize, b = rd32(u->over_idx + 4ull * j);
-                    if (own[b] == i + 1) memcpy(data + boff + (uint64_t)c->esize * b + rd32(e + 8) % c->esize, &v, 8);
-                    continue;
-                }
-                uint64_t at = (rd32(e + 4) ? tail_at[i] : rec_at[i]) + rd32(e + 8);
-                memcpy(data + at, &v, 8);
-                int l = 0;
-                while (pl[l].ti != rd32(e)) l++;
-                pl[l].off[pl[l].n++] = (uint32_t)at;
+    for (int j = 0; j < nu; j++) {
+        const ColiUse *u = uu[j];
+        int i = ui[j];
+        for (uint32_t p = 0; p < u->nptrs; p++) {
+            const uint8_t *e = u->ptrs + 16ull * p;
+            uint32_t target = rd32(e + 12);
+            uint64_t v = target >> 31 ? first_new[j] + (target & 0x7fffffffu) : target;
+            if (rd32(e + 4) == 2) {   // in a changed game body: set when that change is this mod's
+                uint32_t t = rd32(e + 8) / c->esize, b = rd32(u->over_idx + 4ull * t);
+                if (own[b] == i + 1) memcpy(data + boff + (uint64_t)c->esize * b + rd32(e + 8) % c->esize, &v, 8);
+                continue;
             }
+            uint64_t at = (rd32(e + 4) ? tail_at[j] : rec_at[j]) + rd32(e + 8);
+            memcpy(data + at, &v, 8);
+            int l = 0;
+            while (pl[l].ti != rd32(e)) l++;
+            pl[l].off[pl[l].n++] = (uint32_t)at;
         }
+    }
     // the file: the archive's header, the tagfile, the other entries; each entry 128-aligned, the file 2048
     memcpy(out, g, c->ent_off[0]);
     uint8_t *q = out + c->ent_off[0];
@@ -1686,13 +1676,13 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
     free(pl);
     uint64_t pos = c->ent_off[0];
     wr32(out + 160, (uint32_t)pos);
-    wr32(out + 164, (uint32_t)align128(tag));
-    pos += align128(tag);
+    wr32(out + 164, (uint32_t)align_up(tag, 128));
+    pos += align_up(tag, 128);
     for (uint32_t e = 1; e < c->nent; e++) {
         memcpy(out + pos, g + c->ent_off[e], c->ent_size[e]);
         wr32(out + 160 + 64ull * e, (uint32_t)pos);
-        wr32(out + 164 + 64ull * e, (uint32_t)align128(c->ent_size[e]));
-        pos += align128(c->ent_size[e]);
+        wr32(out + 164 + 64ull * e, (uint32_t)align_up(c->ent_size[e], 128));
+        pos += align_up(c->ent_size[e], 128);
     }
     wr32(out + 4, (uint32_t)total);
     c->out = out;
@@ -1702,9 +1692,7 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
     c->changed = 0;
     for (uint32_t b = 0; b < bcnt; b++) c->changed += own[b] != 0;
     free(own);
-    for (int i = 0; i <= lim; i++)
-        for (int k = 0; mods[i].used && k < mods[i].ncoli; k++)
-            c->mods += mods[i].coli[k].has && !strcmp(mods[i].coli[k].name, c->name);
+    c->mods = nu;
     return 1;
 }
 
@@ -1720,8 +1708,8 @@ static void coli_free(void) {
 
 static void build(void) {
     const char *root = romfs_mods_dir();
-    char ids[MAP_MODS_MAX][65];
-    int n = root ? romfs_mods_priority(ids, MAP_MODS_MAX) : 0;
+    char ids[ROMFS_MODS_MAX][65];
+    int n = root ? romfs_mods_priority(ids, ROMFS_MODS_MAX) : 0;
     if (n <= 0) return;   // no mods on: nothing allocated, nothing more read
     mods = calloc((size_t)n, sizeof *mods);
     if (!mods) return;
@@ -1732,7 +1720,7 @@ static void build(void) {
         snprintf(m->id, sizeof m->id, "%s", ids[i]);
         char path[1300];
         if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base ||
-            !find_ci(base, PIECES_DIR, m->dir, sizeof m->dir))
+            !find_ci(base, PIECES_DIR, m->dir, sizeof m->dir, NULL))
             continue;
         snprintf(path, sizeof path, "%s/pieces.txt", m->dir);
         if (!plat_file_stat(path, &m->pieces_size, &m->pieces_time)) continue;
@@ -1750,7 +1738,7 @@ static void build(void) {
     int ok = arh && !rom_handle("sts.ard", &ard_h);
     for (int f = 0; ok && f < NFILE; f++) {
         uint32_t stored = 0, un = 0;
-        ok = (gh[f] = game_header(arh, an, f, &gn[f])) && arh_find(arh, an, da_key[f], &da_at[f], &stored, &un) && !un;
+        ok = (gh[f] = archive_file(arh, an, hd_key[f], MAX_HEADER, &gn[f])) && arh_find(arh, an, da_key[f], &da_at[f], &stored, &un) && !un;
         da[f] = stored;
     }
     if (!ok) {
@@ -1786,10 +1774,7 @@ static void build(void) {
         }
         used += m->used;
     }
-    coli_arh = arh;   // coli_check reads the game's collision files from it
-    coli_an = an;
-    int on = used && combine(gh, gn, da);
-    coli_arh = NULL;
+    int on = used && combine(gh, gn, da, arh, an);   // coli_check reads the game's collision files from arh
     free(arh);
     for (int c = 0; on && c < ncolis; c++) {   // each collision file a used mod adds bodies to or changes
         if (!coli_named_by(nmods - 1, colis[c].name)) continue;
@@ -1849,6 +1834,7 @@ static void build(void) {
         for (int i = 0; i < n; i++)
             for (int f = 0; f < 2 * NFILE + ncolis; f++) {
                 char path[1300], key[80];
+                int kind;
                 if (f < 2 * NFILE && !map_on) continue;
                 if (f >= 2 * NFILE && !colis[f - 2 * NFILE].out) continue;
                 if (f < 2 * NFILE) snprintf(key, sizeof key, "%s", f < NFILE ? hd_key[f] : da_key[f - NFILE]);
@@ -1856,7 +1842,7 @@ static void build(void) {
                 char rel[96];
                 snprintf(rel, sizeof rel, "romfs/%s", key);
                 if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base ||
-                    !find_ci(base, rel, path, sizeof path) || plat_fs_kind(path) != PLAT_FS_FILE)
+                    !find_ci(base, rel, path, sizeof path, &kind) || kind != PLAT_FS_FILE)
                     continue;
                 int own = 0;   // the mod's own pieces of that file are used: the copy is for builds without pieces
                 for (int j = 0; j < nmods && !own; j++) {
@@ -1891,11 +1877,19 @@ static void build(void) {
         ard_h = 0;
     }
     for (int f = 0; f < NFILE; f++) free(gh[f]);
+    for (int i = 0; i < nmods; i++) {   // the lines are in the built headers; map_overlay_changed needs only the files
+        free(mods[i].ops);
+        free(mods[i].adds);
+        mods[i].ops = NULL;
+        mods[i].adds = NULL;
+        mods[i].ops_cap = mods[i].adds_cap = 0;
+    }
 }
 
 // The build runs once per run, on the first thread that asks for a map or collision file (at the title), and holds
-// lock throughout: it reads the game's archive and puts each file together (4 to 9 ms for map pieces alone, about
-// 30 ms with collision files, up to 315 ms measured while four games started at once). Only threads asking for a map or
+// lock throughout: it reads the game's archive and puts each file together. Its time grows with the pieces' line
+// count and the collision files built: 4 to 9 ms measured for a test area's map pieces alone, about 30 ms with
+// collision files, up to 315 ms while four games started at once. Only threads asking for a map or
 // collision file wait for it, and they need the result; no served file has a handle yet (handles are made after state
 // is 1), so no read waits, and every other file's open passes without the lock.
 static void build_once(void) {
@@ -1942,12 +1936,16 @@ static int which_of(const char *key) {
     return -1;
 }
 
-int map_overlay_claims(const char *key) {
-    if (!key || strncmp(key, "map/", 4) || which_of(key) == -1) return 0;
+// The served file key is (which_of), building the overlay first when key may be served; -1 when it isn't served.
+static int claimed(const char *key) {
+    int w = key && !strncmp(key, "map/", 4) ? which_of(key) : -1;
+    if (w == -1) return -1;
     build_once();
-    int w = which_of(key);
-    return state == 1 && w >= 0 && (w >= 2 * NFILE || map_on);
+    if (w == -2) w = which_of(key);   // a collision file: known once the build has run
+    return state == 1 && w >= 0 && (w >= 2 * NFILE || map_on) ? w : -1;
 }
+
+int map_overlay_claims(const char *key) { return claimed(key) >= 0; }
 
 // Which served file a RomFS path ("rom:/map/ma9990.wismhd") is, when the overlay serves it; else -1.
 static int served_path(const char *path) {
@@ -1963,7 +1961,7 @@ static int served_path(const char *path) {
     size_t n = strlen(p);
     if (n >= sizeof key) return -1;
     for (size_t i = 0; i <= n; i++) key[i] = p[i] == '\\' ? '/' : (char)tolower((unsigned char)p[i]);
-    return map_overlay_claims(key) ? which_of(key) : -1;
+    return claimed(key);
 }
 
 int map_overlay_serves(const char *path) { return served_path(path) >= 0; }
@@ -1976,7 +1974,7 @@ int map_overlay_open(const char *path, uint64_t *out) {
         if (!handles[j].used) {
             handles[j].used = 1;
             handles[j].which = (uint8_t)w;
-            if (++handles_open > handles_peak) handles_peak = handles_open;
+            handles_open++;
             plat_mutex_unlock(&lock);
             *out = MAP_OVERLAY_HANDLE_BASE + (uint64_t)j;
             return 1;
@@ -2099,13 +2097,13 @@ int map_overlay_changed(void) {
     int st = map_overlay_state();
     if (!st) return 0;   // not built yet: it will be built from the mods as they are
     const char *root = romfs_mods_dir();
-    char ids[MAP_MODS_MAX][65];
-    int n = root ? romfs_mods_priority(ids, MAP_MODS_MAX) : 0, k = 0;
+    char ids[ROMFS_MODS_MAX][65];
+    int n = root ? romfs_mods_priority(ids, ROMFS_MODS_MAX) : 0, k = 0;
     for (int i = 0; i < n; i++) {
         char base[1100], dir[1100], path[1300];
         int64_t size, time;
         if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base ||
-            !find_ci(base, PIECES_DIR, dir, sizeof dir))
+            !find_ci(base, PIECES_DIR, dir, sizeof dir, NULL))
             continue;
         snprintf(path, sizeof path, "%s/pieces.txt", dir);
         if (!plat_file_stat(path, &size, &time)) continue;
