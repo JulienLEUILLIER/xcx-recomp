@@ -170,7 +170,7 @@ the next start, and the Mods tab says so.
   archive as before, or a piece (a binary search over the pieces, then a read of the mod's file): well under a
   microsecond beside the copy itself. Without map pieces, every other file's open pays one prefix compare.
 - The Mods tab, while it is open, once a second: the enabled-mods list, a look for each enabled mod's pieces folder
-  (a folder listing when its name isn't found as written), and a look at each used piece's size and date.
+  (a folder listing when its name isn't found as written), and a look at each piece's size and date.
 - Collision: the game's copy of each collision file a mod adds bodies to or changes, read once and built with the
   mods' bodies (the sea-wide file with two island mods: 5.6 MB); its reads are copies from memory.
 - Memory: the two headers (about 2.2 MB), the chunks whose numbers are fixed, and the built collision files.
@@ -194,4 +194,5 @@ the next start, and the Mods tab says so.
   now is, which no longer matches the header it was placed by.
 - Each piece the game reads from stays open for the run (bodies files, patched chunks and pieces lost to a higher mod
   are closed after the build). On Linux that counts against the open-file limit (`ulimit -n`, often 1024 outside
-  Steam): a mod with more pieces than that is left out with "can't be opened".
+  Steam), counted over every enabled mod's pieces together: the mod whose piece reaches it is left out with "can't
+  be opened".

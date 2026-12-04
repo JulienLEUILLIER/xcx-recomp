@@ -338,7 +338,7 @@ def named_before(out):
         return set()
     if not text.startswith('xcx-map-pieces '):
         return set()
-    return {t for line in text.splitlines() for t in line.split()
+    return {t for line in text.splitlines() for t in line.split('#')[0].split()
             if t.endswith(('.xbc1', '.bin')) and safe_path(t)}
 
 
@@ -381,11 +381,14 @@ def cmd_make(a):
     for fn, blob in files.items():
         put(fn, blob)
     put('pieces.txt', ('\n'.join(lines) + '\n').encode('ascii'))
-    for old in sorted(old_files - set(files)):   # the earlier make's pieces this one doesn't write
+    written = {fn.lower() for fn in files}   # names compared as Windows does, so a new file is never the one deleted
+    for old in sorted(old_files):   # the earlier make's pieces this one doesn't write
+        if old.lower() in written or not os.path.isfile(os.path.join(a.out, old)):
+            continue
         try:
             os.remove(os.path.join(a.out, old))
-        except FileNotFoundError:
-            pass
+        except OSError as e:
+            print('%s: not deleted (%s)' % (old, e.strerror), file=sys.stderr)
     print('%s: %d lines, %d files, %d bytes of pieces' % (a.out, len(lines), len(files),
                                                         sum(len(b) for b in files.values())))
 
@@ -834,7 +837,10 @@ def parse(folder, game_hash):
                 return None
             coli[s] = {'made': None, 'bodies': None}
         return coli[s]
-    raw = readb(os.path.join(folder, 'pieces.txt'))
+    txt = find_ci(folder, 'pieces.txt') or os.path.join(folder, 'pieces.txt')   # found as the runtime finds it
+    raw = readb(txt)
+    if len(raw) > MAX_PIECES_TXT or b'\0' in raw:
+        raise Left("pieces.txt can't be read, is over %d MB or has a NUL byte" % (MAX_PIECES_TXT >> 20))
     first = True
     for n, line in enumerate(raw.split(b'\n'), 1):
         def bad(why):

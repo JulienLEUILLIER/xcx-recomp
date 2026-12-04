@@ -471,9 +471,9 @@ static int hex64(const char *s, uint64_t *v) {   // exactly 16 hex digits
     return 1;
 }
 
-// A file name a mod may give: plain ASCII names joined by '/', none empty, ".", "..", ending in a dot or a space, or
-// a Windows device name (con, prn, aux, nul, com1-9, lpt1-9, with or without an extension), so a path means the same
-// file on every system.
+// A file name a mod may give: one plain ASCII name, not ".", "..", ending in a dot or a space, holding '~' (a Windows
+// short name), or a Windows device name (con, prn, aux, nul, conin$, conout$, com0-9, lpt0-9, with or without an
+// extension, spaces before it dropped), so a name means the same file on every system.
 static int safe_path(const char *p) {   // one file name (Setup installs the pieces folder's files, no subfolders)
     if (!*p || strchr(p, '/') || strchr(p, '~') || strlen(p) >= 200) return 0;
     for (const char *s = p; *s;) {
@@ -982,7 +982,8 @@ static int patch(Mod *m, int p) {
     uint8_t *body = raw;
     if (raw && got == x->len && x->xbc1) {
         uint32_t packed = rd32(raw + 12);   // checked again: the file may have been rewritten since check_files
-        body = x->un <= (1u << 30) && packed >= 6 && 48ull + packed <= got && rd32(raw + 4) == 1 &&
+        body = x->un <= (1u << 30) && packed >= 6 && 48ull + packed <= got && !memcmp(raw, "xbc1", 4) &&
+                       rd32(raw + 4) == 1 &&
                        rd32(raw + 8) == x->un
                    ? malloc(x->un ? x->un : 1)
                    : NULL;
@@ -2174,7 +2175,8 @@ int map_overlay_changed(void) {
         if (k >= nmods || strcmp(mods[k].id, ids[i]) || mods[k].pieces_size != size || mods[k].pieces_time != time) return 1;
         for (int p = 0; p < mods[k].npaths; p++) {   // its pieces, replaced (or one missing put in) with pieces.txt
             const Piece *x = &mods[k].paths[p];     // left as it was
-            if (x->missing && plat_fs_kind(x->host) != PLAT_FS_MISSING) return 1;
+            char found[1400];   // looked for as check_files looks (any case)
+            if (x->missing && find_ci(mods[k].dir, x->name, found, sizeof found, NULL)) return 1;
             if (x->host[0] && x->len && !same_file(x->host, (int64_t)x->len, x->time)) return 1;
         }
         k++;
