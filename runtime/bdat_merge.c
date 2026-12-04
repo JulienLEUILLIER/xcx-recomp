@@ -1578,6 +1578,11 @@ static int adds_put(Adds *a, Added x) {
     return 1;
 }
 
+static int by_added_name(const void *a, const void *b) {
+    uint32_t x = (*(Added *const *)a)->t.name, y = (*(Added *const *)b)->t.name;
+    return (x > y) - (x < y);
+}
+
 // file (the mod's full copy, or the game's) read into *out with the mod's JSON tables in place of those tables. No new
 // file is written: *tabs_out (one Buf per table, empty but for the JSON ones) holds those tables' bytes for as long as
 // *out is used, and file_with makes the file when one is needed whole. A JSON table with a "table" name of its own
@@ -1711,22 +1716,25 @@ static uint8_t *copy_of(const BdatInput *in, size_t *out_n) {
 // cells known to hold one of that kind (the census below), and the rows whose number is their row id put at that id.
 
 #define FIELD_NAMES 0x97991FA4u   // FLD_FieldNameList: region id = row id
-#define KIND_NAME(k) bdat_id_kind_name(k)
+#define WEATHER_REFER 0xFC830E48u   // FLD_WeatherRefer
+#define ZONE_CONVERT 0x7A47835Eu    // MNU_ZoneNameConvert
+#define MAP_ZONE_INFO 0x12E0693Fu   // MNU_MapZoneInfo
+#define MAP_INFO 0x097D1D32u        // MNU_MapInfo (map marks)
+#define LOC_MENU 0x06FBB0CFu    // the map's location rows: row for row with the location table
 // The census of where a number of each kind lives (docs/mod-ids.md "Moving a number" lists the same; change both, and
 // the merge's reference). Columns named zone or ZoneID hold a region id in any table; these pairs hold one under
 // other names (the columns' names are not known: hashes as the game's files have them).
 static const uint32_t REGION_USES[][2] = {
-    {0xFC830E48u, 0x8C44DF98u},   // FLD_WeatherRefer
-    {0x7A47835Eu, 0x8C44DF98u},   // MNU_ZoneNameConvert
-    {0x12E0693Fu, 0x554A58C8u},   // MNU_MapZoneInfo
-    {0x06FBB0CFu, 0x554A58C8u},   // the map's location rows (one per landmark, camp and FrontierNav site; name not known)
+    {WEATHER_REFER, 0x8C44DF98u},
+    {ZONE_CONVERT, 0x8C44DF98u},
+    {MAP_ZONE_INFO, 0x554A58C8u},
+    {LOC_MENU, 0x554A58C8u},   // the map's location rows (one per landmark, camp and FrontierNav site; name not known)
 };
 static const char *const REGION_TABLES[] = {"SEG_TerminalZone", "MNU_SegMapInfoZone", "SEG_ProbeListZone"};
 #define REWARD_TABLE 0xFA12D19Bu   // SEG_ExploreReward
 #define REWARD_COL 0x91C93FADu     // flag_index
 #define VEIN 0xF63C8049u        // FnetVeinList: a FrontierNav site's number is its row id (base 0)
 #define LOCATIONS 0xD12FB959u   // the location table: a location's id is its row id
-#define LOC_MENU 0x06FBB0CFu    // the map's location rows: row for row with the location table
 #define PROBES 0x8B4096AEu      // SEG_ProbeList: a probe hexagon's segment id is its row id
 // Table families (in place of one table's name below): the hexagon tables (SEG_Terminal<zone>), the Segments tab's
 // markers (MNU_SegMapInfo<zone>) and the probe lists (SEG_ProbeList, SEG_ProbeListZone<id>): the bare name, the
@@ -1738,9 +1746,16 @@ static const char *const FAM_PREFIX[3] = {"SEG_Terminal", "MNU_SegMapInfo", "SEG
 static const char *const GAME_ZONES[] = {"1001", "1101", "1201", "1301", "1401", "1501", "1601", "1701", "2001", "2201",
                                          "5000"};
 #define FAM_SIZE (1 + 11 + 256)
+#define VEIN_LOCATION 0xDBAF43F0u   // a site's location
+#define VEIN_SITE 0xBF16FE7Du       // a site's own number
+#define VEIN_LINK0 0x3791D641u      // its four network links
+#define VEIN_LINK1 0xF14C0AACu
+#define VEIN_LINK2 0x38E329FDu
+#define VEIN_LINK3 0xD270368Au
+#define LOC_ID 0x9759C6FAu          // a location's own id
 // (table or a family; column) pairs that hold a site number
 static const uint32_t SITE_USES[][2] = {
-    {VEIN, 0xBF16FE7Du}, {VEIN, 0x3791D641u}, {VEIN, 0xF14C0AACu}, {VEIN, 0x38E329FDu}, {VEIN, 0xD270368Au},
+    {VEIN, VEIN_SITE}, {VEIN, VEIN_LINK0}, {VEIN, VEIN_LINK1}, {VEIN, VEIN_LINK2}, {VEIN, VEIN_LINK3},
     {LOCATIONS, 0x655B3679u},   // a location's site number (F_spot)
     {FAM_PROBE, 0x073607AAu},   // a probe list row's site (SEG_ProbeList and the SEG_ProbeListZone<id> tables)
 };
@@ -1748,9 +1763,9 @@ static const uint32_t SITE_USES[][2] = {
 // (when not 0) holds [4].
 static const uint32_t ROW_REFS[][5] = {
     {0x7A058ADAu, FIELD_NAMES, 0xBFCD306Du, 0, 0},   // FLD_NameCondition <- FLD_FieldNameList.nameCondition
-    {LOCATIONS, LOCATIONS, 0x9759C6FAu, 0, 0},       // a location's own id
-    {LOCATIONS, VEIN, 0xDBAF43F0u, 0, 0},            // a site's location
-    {LOCATIONS, 0x097D1D32u, 0x70F37937u, 0, 0},     // map marks
+    {LOCATIONS, LOCATIONS, LOC_ID, 0, 0},            // a location's own id
+    {LOCATIONS, VEIN, VEIN_LOCATION, 0, 0},          // a site's location
+    {LOCATIONS, MAP_INFO, 0x70F37937u, 0, 0},        // map marks
     {LOCATIONS, FAM_HEX, 0x018D2A75u, 0, 0},         // a hexagon's field location
     {LOCATIONS, FAM_SEGMAP, 0x690F4E13u, 0, 0},      // Segments-tab markers
     {PROBES, FAM_HEX, 0x70BAC821u, 0x5BF33ED8u, 1},  // a probe hexagon's segment id (hexagon type 1)
@@ -1758,22 +1773,21 @@ static const uint32_t ROW_REFS[][5] = {
 // A row placed in table [0] takes the same row of table [1] with it.
 static const uint32_t PARALLEL[][2] = {{LOCATIONS, LOC_MENU}};
 // The row a gap row is a copy of (a number of a mod that is off), by row index; else the table's last row: for
-// FLD_FieldNameList its row 20, a placeholder region no part of the world raster has; for the site table the game's
-// unused site 47 (with no location and the gap's own number, below); for the location table and its menu rows the
-// game's unused camp slot CAMP_1501_10 (no box, no name, no map row), so a gap is never a second copy of a real place;
-// for the probe lists their unused row 6 (no site).
+// FLD_FieldNameList its row id 20 (index 19), a placeholder region no part of the world raster has; for the site table
+// the game's unused site 47 (with no location and the gap's own number, below); for the location table and its menu
+// rows the game's unused camp slot CAMP_1501_10 (no box, no name, no map row), so a gap is never a second copy of a
+// real place; for the probe lists their unused row 6 (no site).
 static const uint32_t FILLER[][2] = {{FIELD_NAMES, 19}, {VEIN, 47}, {LOCATIONS, 399}, {LOC_MENU, 399}, {PROBES, 6}};
-#define VEIN_LOCATION 0xDBAF43F0u
-#define VEIN_SITE 0xBF16FE7Du
 // Columns of a gap row set to the gap's own row id ([2] = 1: a site's number, a location's own id) or to 0 (a site's
 // location).
-static const uint32_t GAP_SET[][3] = {{VEIN, VEIN_LOCATION, 0}, {VEIN, VEIN_SITE, 1}, {LOCATIONS, 0x9759C6FAu, 1}};
+static const uint32_t GAP_SET[][3] = {{VEIN, VEIN_LOCATION, 0}, {VEIN, VEIN_SITE, 1}, {LOCATIONS, LOC_ID, 1}};
 // Tables whose spare game rows content mods take over (they can't be handed out): the location table (D12FB959) and
 // the map's location rows (06FBB0CF; names not known), FnetVeinList (the FrontierNav sites) and SEG_ProbeList.
 static const uint32_t SLOT_TABLES[] = {LOCATIONS, LOC_MENU, VEIN, PROBES};
 // Tables the game searches by a column (a region, or a location id for MNU_MapInfo), not by row number: a row they get
 // at another number than in a mod's copy is no caveat.
-static const uint32_t FOUND_BY_ZONE[] = {0xFC830E48u, 0xE6194796u, 0x12E0693Fu, 0x7A47835Eu, 0xFA12D19Bu, 0x097D1D32u};
+static const uint32_t FOUND_BY_ZONE[] = {WEATHER_REFER, 0xE6194796u, MAP_ZONE_INFO,
+                                         ZONE_CONVERT,  REWARD_TABLE, MAP_INFO};
 #define NUM_OF(a) (sizeof(a) / sizeof((a)[0]))
 
 static int in_list(const uint32_t *v, size_t n, uint32_t x) {
@@ -1800,13 +1814,12 @@ static uint32_t col_of(const Tab *t, uint32_t h) {
     return NONE;
 }
 
-// The families' name hashes, made once (the merge runs on several threads: one makes them, 804 hashes in some
-// microseconds, while the others spin).
+// The families' name hashes, made once, by bdat_merge before its work is spread over threads (two merges at once:
+// one makes them, 804 hashes in some microseconds, while the other waits), so in_family only reads them.
 static uint32_t fam_names[3][FAM_SIZE];
 static int fam_state;   // 0 not made, 1 being made, 2 made
 
-static int in_family(uint32_t fam, uint32_t name) {
-    if (fam < FAM_HEX || fam > FAM_PROBE) return 0;
+static void fam_make(void) {
     int st = __atomic_load_n(&fam_state, __ATOMIC_ACQUIRE);
     if (st != 2) {
         int zero = 0;
@@ -1829,6 +1842,10 @@ static int in_family(uint32_t fam, uint32_t name) {
             while (__atomic_load_n(&fam_state, __ATOMIC_ACQUIRE) != 2) {}
         }
     }
+}
+
+static int in_family(uint32_t fam, uint32_t name) {
+    if (fam < FAM_HEX || fam > FAM_PROBE) return 0;
     const uint32_t *v = fam_names[fam - FAM_HEX];
     for (int i = 0; i < FAM_SIZE; i++)
         if (v[i] == name) return 1;
@@ -1867,7 +1884,7 @@ static int resolve(const BdatInput *in, const char *s, size_t n, uint32_t *out, 
         size_t kn = (size_t)(colon - s - 1), nn = n - (size_t)(colon - s) - 1;
         for (int i = 0; in && i < in->nids; i++) {
             const BdatId *e = &in->ids[i];
-            const char *k = KIND_NAME(e->kind);
+            const char *k = bdat_id_kind_name(e->kind);
             if (strlen(k) == kn && !memcmp(k, s + 1, kn) && strlen(e->name) == nn && !memcmp(e->name, colon + 1, nn)) {
                 *out = e->number;
                 return 1;
@@ -2022,11 +2039,6 @@ static uint32_t name_with(const char *tmpl, uint32_t id) {
     char s[64];
     int n = snprintf(s, sizeof s, "%s%u", tmpl, id);
     return mm3((const uint8_t *)s, (size_t)n);
-}
-
-static int by_added_name(const void *a, const void *b) {
-    uint32_t x = (*(Added *const *)a)->t.name, y = (*(Added *const *)b)->t.name;
-    return (x > y) - (x < y);
 }
 
 // ---- each mod's own work, possibly at the same time (bdat_merge_set_parallel)
@@ -2434,10 +2446,11 @@ done:
 
 // A game site's four network links (FnetVeinList) as a set: a site a mod adds links to a site of the game's, and the
 // game's links go both ways, so the mod edits the game site's row too, putting its site in a free link column; two
-// such mods would both take the same column. Here every mod's copy of a game site whose own links it keeps gets the
-// game's links in their columns and every mod's added links in the free ones, higher priority first (beyond four: a
-// "left out" line), so they agree there and the rest of their edits to that row merge as usual. Before take_slots.
-static const uint32_t VEIN_LINKS[4] = {0x3791D641u, 0xF14C0AACu, 0x38E329FDu, 0xD270368Au};
+// such mods would both take the same column. Here every copy, by a mod with a mod.json's numbers, of a game site whose
+// own links it keeps gets the game's links in their columns and every such mod's added links in the free ones, higher
+// priority first (beyond four: a "left out" line), so they agree there and the rest of their edits to that row merge
+// as usual. Other mods' edits to the links merge as row edits. Before take_slots.
+static const uint32_t VEIN_LINKS[4] = {VEIN_LINK0, VEIN_LINK1, VEIN_LINK2, VEIN_LINK3};
 
 static int link_slots(Prep *p, const int *live, int nlive, Events *ev) {
     const File *bf = p->bf;
@@ -2455,7 +2468,7 @@ static int link_slots(Prep *p, const int *live, int nlive, Events *ev) {
         for (int x = 0; x < nlive; x++) {
             int k = live[x];
             const Tab *t = &p->mf[k].t[j];
-            if (!same_cols(t, g) || t->base != g->base || r >= t->rc) continue;
+            if (!p->mods[k].nids || !same_cols(t, g) || t->base != g->base || r >= t->rc) continue;
             int64_t ml[4];
             for (int i = 0; i < 4; i++) ml[i] = ival(t, r, lc[i]);
             int keep = 1;   // every link the game's row has, it has too (in any column)
@@ -2537,7 +2550,7 @@ static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, 
             if (e->number < end || e->local < end || !same_cols(t, g) || t->base != g->base ||
                 e->local - t->base >= t->rc) {
                 event(ev, LEFT_OUT, k, "its %s \"%s\" (row %u of table %08X): not a row it adds there",
-                      KIND_NAME(e->kind), e->name, e->local, h);
+                      bdat_id_kind_name(e->kind), e->name, e->local, h);
                 continue;
             }
             int dup = 0;
@@ -2565,7 +2578,7 @@ static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, 
                 for (int w = 0; w < nall && !dup2; w++) dup2 = all[w].j == j2 && all[w].number == e->number;
                 if (dup2) {
                     event(ev, LEFT_OUT, k, "its %s \"%s\": its row %u of table %08X is another mod's number there",
-                          KIND_NAME(e->kind), e->name, e->local, PARALLEL[q][1]);
+                          bdat_id_kind_name(e->kind), e->name, e->local, PARALLEL[q][1]);
                     continue;
                 }
                 if (nall == capall) {
@@ -2577,6 +2590,10 @@ static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, 
                 all[nall++] = (Owner){j2, e->number, k, e->local - t2->base};
             }
         }
+    }
+    if (!nall) {   // no rows to place (mods with only flags, rewards or names in their JSON)
+        ok = 1;
+        goto done;
     }
     for (uint32_t j = 0; j < bf->count; j++) {
         int nown = 0;
@@ -2749,6 +2766,7 @@ static void compare(void *ctx, int x) {
 
 uint8_t *bdat_merge(const BdatInput *base, const BdatInput *mods, int n, size_t *out_n, BdatSummary *sum,
                     BdatNote note, void *ctx, char *why, size_t why_cap) {
+    fam_make();
     BdatSummary s = {0};
     s.file_mod = -1;
     Events ev = {note, ctx, &s, mods};
@@ -2835,10 +2853,12 @@ uint8_t *bdat_merge(const BdatInput *base, const BdatInput *mods, int n, size_t 
         free(order);
     }
     qsort(news, (size_t)nnews, sizeof *news, by_added_name);
-    int reworked = nnews > 0;
-    for (int x = 0; x < nlive; x++) reworked |= mods[live[x]].nids > 0;
+    // a mod with a mod.json's numbers: sites' links joined, spare rows taken, rows put at their ids. Mods without one
+    // merge as before, also when a mod adds a table
+    int ided = 0;
+    for (int x = 0; x < nlive; x++) ided |= mods[live[x]].nids > 0;
     if (nlive > 1 && !shared_values(&bf, mf, live, nlive, &ev)) goto oom;
-    if (reworked) {
+    if (ided) {
         if (!(bown = calloc(bf.count, sizeof *bown))) goto oom;
         if (!link_slots(prep, live, nlive, &ev) || !take_slots(prep, live, nlive, &ev) ||
             !place_rows(prep, &bf, bown, live, nlive, &ev))
@@ -2847,7 +2867,7 @@ uint8_t *bdat_merge(const BdatInput *base, const BdatInput *mods, int n, size_t 
     if (nlive == 1) {
         s.file_mode = BDAT_FILE_COPIED;
         s.file_mod = live[0];
-        result = reworked ? file_with(&mf[live[0]], news, nnews, out_n) : whole_copy(prep, live[0], out_n);
+        result = nnews || ided ? file_with(&mf[live[0]], news, nnews, out_n) : whole_copy(prep, live[0], out_n);
         if (!result) snprintf(why, why_cap, "out of memory");
         goto done;
     }
@@ -3023,7 +3043,8 @@ BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *m
                 BdatId *d = &out[(*n)++];
                 if ((v = jget(e, "kind", 4)) && v->type == J_STR)
                     for (int k = 0; k < BDAT_ID_KINDS; k++)
-                        if (strlen(KIND_NAME(k)) == v->len && !memcmp(KIND_NAME(k), v->s, v->len)) d->kind = (uint8_t)k;
+                        if (strlen(bdat_id_kind_name(k)) == v->len && !memcmp(bdat_id_kind_name(k), v->s, v->len))
+                            d->kind = (uint8_t)k;
                 d->name = np;
                 if ((v = jget(e, "name", 4)) && v->type == J_STR) {
                     memcpy(np, v->s, v->len);

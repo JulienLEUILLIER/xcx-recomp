@@ -302,7 +302,6 @@ static const Decl *decl_of(uint8_t kind, uint32_t type, uint32_t id) {
 //                    "refs": ["FLD_FieldNameList.nameCondition"] }, ... ],
 //     "sites":   [ { "name": "fn/ashen-shoal", "id": 110 }, ... ] }                (FrontierNav site numbers)
 
-static const char *kind_name(int kind) { return bdat_id_kind_name(kind); }
 
 static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *folder) {
     for (int i = 0; i < m->n; i++)
@@ -310,12 +309,12 @@ static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *fo
             m->decls[i].local == d->local) {
             // one number of its files for two names: the second would move it, and every use of it with it
             rt_log("mods: %s/mod.json: %s \"%s\" left out: its number %u is \"%s\"'s too", folder,
-                   kind_name(d->kind), d->name, d->local, m->decls[i].name);
+                   bdat_id_kind_name(d->kind), d->name, d->local, m->decls[i].name);
             return 1;
         }
     for (int i = 0; i < m->n; i++)
         if (m->decls[i].kind == d->kind && m->decls[i].table == d->table && !strcmp(m->decls[i].name, d->name)) {
-            rt_log("mods: %s/mod.json: a second %s \"%s\" left out", folder, kind_name(d->kind), d->name);
+            rt_log("mods: %s/mod.json: a second %s \"%s\" left out", folder, bdat_id_kind_name(d->kind), d->name);
             return 1;
         }
     m->decls = grow(m->decls, cap, m->n + 1, sizeof *m->decls);
@@ -415,7 +414,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 // raster's bytes, its site's row, its row): without one there's nothing to move
                 int need_id = kind == BDAT_ID_ROW || kind == BDAT_ID_REGION || kind == BDAT_ID_SITE;
                 if (!d.name[0] || (need_id && !d.has_local) || (kind == BDAT_ID_ROW && !has_table)) {
-                    rt_log("mods: %s/mod.json: a %s left out: no name%s", folder, kind_name(kind),
+                    rt_log("mods: %s/mod.json: a %s left out: no name%s", folder, bdat_id_kind_name(kind),
                            kind == BDAT_ID_ROW ? ", table or id" : need_id ? " or id" : "");
                     continue;
                 }
@@ -425,7 +424,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                      : kind == BDAT_ID_FLAG ? !MOD_IS_FLAG(d.local) : d.local < MOD_REWARD_FIRST || d.local > 0xffff)) {
                     // a number of the game's (or none at all): moving it would rewrite the game's own values
                     rt_log("mods: %s/mod.json: %s \"%s\" (%u) left out: a number outside the mods' range", folder,
-                           kind_name(kind), d.name, d.local);
+                           bdat_id_kind_name(kind), d.name, d.local);
                     continue;
                 }
                 if (kind == BDAT_ID_REGION && nregions >= MAX_REGIONS) {
@@ -472,8 +471,8 @@ static void read_manifest(const char *folder) {
         const ModIdDecl *e = &mf.decls[i];
         uint32_t num;
         if (e->kind == BDAT_ID_ROW || e->kind == BDAT_ID_SITE) continue;   // the merge's alone
-        if (!mod_ids_number(m.id, e->kind, 0, e->name, &num)) {
-            rt_log("mods: %s's %s \"%s\" left out: it was given no number", m.id, kind_name(e->kind), e->name);
+        if (!mod_ids_number(m.id, e->kind, e->name, &num)) {
+            rt_log("mods: %s's %s \"%s\" left out: it was given no number", m.id, bdat_id_kind_name(e->kind), e->name);
             continue;
         }
         if (e->kind == BDAT_ID_REGION) {
@@ -1092,14 +1091,14 @@ void mod_state_update(void) {
     if (sample) next_sample = now_ms + SAMPLE_MS;
     uint32_t g = romfs_mods_generation();   // the enabled mods changed (romfs_mods.c read the list): read them again
     char *list = sample && g != list_gen ? read_enabled_list() : NULL;   // outside the lock the flag calls wait on
-    if (list) list_gen = g;
+    if (list) {
+        list_gen = g;
+        mod_ids_refresh();   // the hand-out's reads and write outside the lock the game's flag calls wait on
+    }
     plat_mutex_lock(&lock);
     init_once();
     uint64_t gd = LD64(GAMEDATA_PTR);
-    if (list) {
-        mod_ids_refresh();   // the hand-out's reads and write outside the lock the game's flag calls wait on
-        follow_enabled_list(list);
-    }
+    if (list) follow_enabled_list(list);
     if (sample && active()) {
         // Twice a second in the world: the leader's position while outside every mod region, the spot to go back to.
         // A sample counts once the next one is outside too: right after a warp or a fast travel the position is the

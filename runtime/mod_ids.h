@@ -45,9 +45,9 @@ int mod_manifest_read(const char *folder, ModManifest *m);
 void mod_manifest_free(ModManifest *m);
 
 // The hand-out for the enabled mods as romfs_mods.c lists them now (made again when its generation changes).
-// The number the entry (kind, table for a row, name) of the mod whose mod.json "id" is mod was given: 1, or 0 when it
-// has none (not declared, or no number was free).
-int mod_ids_number(const char *mod, int kind, uint32_t table, const char *name, uint32_t *out);
+// The number the entry (kind, name; a region, flag or reward: rows and sites are the merge's) of the mod whose mod.json
+// "id" is mod was given: 1, or 0 when it has none (not declared, or no number was free).
+int mod_ids_number(const char *mod, int kind, const char *name, uint32_t *out);
 // Makes the hand-out now if the mods changed since the last one: callers that hold a lock others wait on (the mod
 // state's) call it first, so the reads and the records file's write happen outside that lock.
 void mod_ids_refresh(void);

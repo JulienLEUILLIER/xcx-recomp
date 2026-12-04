@@ -995,4 +995,3 @@ int bdat_merge_mod_lines(const char *id, int next, char (*out)[320], int *kinds,
     }
     return got;
 }
-

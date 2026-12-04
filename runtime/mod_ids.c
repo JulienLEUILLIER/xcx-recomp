@@ -25,7 +25,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ID_KINDS_NAME(k) bdat_id_kind_name(k)
 static const uint32_t ID_RANGE[BDAT_ID_KINDS][2] = {
     {24, 255},           // regions past the game's 24 segment slots (ids 0-23); the world raster holds a byte
     {MOD_FLAG_FIRST, MOD_FLAG_NONE - 1},   // mod flags (mod_state.h MOD_IS_FLAG)
@@ -36,7 +35,7 @@ static const uint32_t ID_RANGE[BDAT_ID_KINDS][2] = {
 
 static int id_kind_of(const char *s, size_t n) {
     for (int k = 0; k < BDAT_ID_KINDS; k++)
-        if (strlen(ID_KINDS_NAME(k)) == n && !memcmp(ID_KINDS_NAME(k), s, n)) return k;
+        if (strlen(bdat_id_kind_name(k)) == n && !memcmp(bdat_id_kind_name(k), s, n)) return k;
     return -1;
 }
 
@@ -95,8 +94,8 @@ char *mod_ids_format(const ModIdRecord *recs, int n) {
     for (int i = 0; i < n; i++) {
         char table[12] = "-";
         if (recs[i].kind == BDAT_ID_ROW) snprintf(table, sizeof table, "%08X", recs[i].table);
-        w += (size_t)snprintf(o + w, cap - w, "%s %s %u %s %s\n", ID_KINDS_NAME(recs[i].kind), table, recs[i].number,
-                              recs[i].mod, recs[i].name);
+        w += (size_t)snprintf(o + w, cap - w, "%s %s %u %s %s\n", bdat_id_kind_name(recs[i].kind), table,
+                              recs[i].number, recs[i].mod, recs[i].name);
     }
     return o;
 }
@@ -156,7 +155,10 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
             const ModIdDecl *e = &mods[i].decls[d];
             uint32_t table = e->kind == BDAT_ID_ROW ? e->table : 0;
             for (int r = 0; r < *nrecs; r++)
-                if (holder[r] && same_key(&recs[r], mods[i].id, e->kind, table, e->name)) numbers[i][d] = recs[r].number;
+                if (holder[r] && same_key(&recs[r], mods[i].id, e->kind, table, e->name)) {
+                    numbers[i][d] = recs[r].number;
+                    break;
+                }
         }
     // 2. the rest, highest priority first: its own number when free, else the first free one. Every name whose own
     // number is free keeps it first (pass 0, all mods), so a name that moves never pushes another name, of its own mod
@@ -195,7 +197,7 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
                         if (on || recs[r].kind != e->kind || recs[r].table != table || !holder[r]) continue;
                         num = recs[r].number;
                         logf_(log, ctx, 1, "mod ids: %s's %s \"%s\" gives back %u (its mod is off)", recs[r].mod,
-                              ID_KINDS_NAME(recs[r].kind), recs[r].name, num);
+                              bdat_id_kind_name(recs[r].kind), recs[r].name, num);
                         memmove(&recs[r], &recs[r + 1], (size_t)(*nrecs - r - 1) * sizeof *recs);
                         memmove(&holder[r], &holder[r + 1], (size_t)(*nrecs - r - 1) * sizeof *holder);
                         (*nrecs)--;
@@ -203,13 +205,13 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
                     }
                 }
                 if (num == UINT32_MAX) {
-                    logf_(log, ctx, 2, "mod ids: %s: %s \"%s\" gets no number (none is free)", mods[i].id, ID_KINDS_NAME(e->kind),
-                          e->name);
+                    logf_(log, ctx, 2, "mod ids: %s: %s \"%s\" gets no number (none is free)", mods[i].id,
+                          bdat_id_kind_name(e->kind), e->name);
                     continue;
                 }
                 if (e->has_local)
-                    logf_(log, ctx, 1, "mod ids: %s: %s \"%s\" moves from %u to %u", mods[i].id, ID_KINDS_NAME(e->kind),
-                          e->name, e->local, num);
+                    logf_(log, ctx, 1, "mod ids: %s: %s \"%s\" moves from %u to %u", mods[i].id,
+                          bdat_id_kind_name(e->kind), e->name, e->local, num);
             }
             if (*nrecs >= cap) goto done;
             SET(b, num);
@@ -242,17 +244,23 @@ static uint32_t **ids_nums;
 static char (*ids_folder)[65];  // each one's folder (its id in romfs-enabled.txt, which mod.json's "id" may rename)
 static int ids_nman;
 static char (*ids_status)[200];
-static int *ids_status_kind, ids_nstatus;
+static int *ids_status_kind, ids_nstatus, ids_status_cap;
 
 static void ids_on_log(void *ctx, int kind, const char *line) {
     (void)ctx;
     rt_log("%s", line);
     if (ids_nstatus < 512) {
-        char (*s)[200] = realloc(ids_status, (size_t)(ids_nstatus + 1) * sizeof *ids_status);
-        int *k = realloc(ids_status_kind, (size_t)(ids_nstatus + 1) * sizeof *ids_status_kind);
-        if (s) ids_status = s;
-        if (k) ids_status_kind = k;
-        if (s && k) {
+        if (ids_nstatus == ids_status_cap) {   // grown 64 lines at a time
+            int c = ids_status_cap + 64;
+            char (*s)[200] = realloc(ids_status, (size_t)c * sizeof *ids_status);
+            if (s) ids_status = s;
+            int *k = s ? realloc(ids_status_kind, (size_t)c * sizeof *ids_status_kind) : NULL;
+            if (k) {
+                ids_status_kind = k;
+                ids_status_cap = c;
+            }
+        }
+        if (ids_nstatus < ids_status_cap) {
             const char *t = !strncmp(line, "mod ids: ", 9) ? line + 9 : line;
             snprintf(ids_status[ids_nstatus], sizeof ids_status[0], "%s", t);
             ids_status_kind[ids_nstatus++] = kind;
@@ -327,7 +335,6 @@ static void ids_refresh_locked(void) {
         rt_log("mod ids: %s has %d records or more; only those are used, and the file is left as it is", path, REC_CAP);
         path[0] = 0;
     }
-    char *before = mod_ids_format(recs, nrecs);
     int read = nrecs, wrote = 0;
     if (!mod_ids_assign(ids_man, ids_nman, recs, &nrecs, REC_CAP, ids_nums, ids_on_log, NULL)) {
         // out of memory or room (REC_CAP records): the names handed out so far keep their numbers this run, the rest
@@ -336,7 +343,9 @@ static void ids_refresh_locked(void) {
                "number this run and the records are not written", REC_CAP, path[0] ? path : "(no profile)");
     } else {
         char *after = mod_ids_format(recs, nrecs);
-        if (after && path[0] && (!before || strcmp(before, after))) {
+        // written when it differs from the file as read (records changed, or lines it doesn't keep: comments, CRs,
+        // lines kept in .bad), so an unchanged hand-out never rewrites it
+        if (after && path[0] && (!text || strcmp(text, after))) {
             wrote = plat_file_write_atomic(path, after, strlen(after)) != 0;
             if (!wrote) rt_log("mod ids: %s can't be written; the numbers given this run may differ next time", path);
         }
@@ -344,7 +353,6 @@ static void ids_refresh_locked(void) {
     }
     rt_log("mod ids: %d mod(s) with a mod.json; %s: %d record(s) read, %d now%s", ids_nman, path[0] ? path : "(no profile)",
            read, nrecs, wrote ? ", written" : "");
-    free(before);
     free(text);
     free(recs);
 }
@@ -364,13 +372,13 @@ static int ids_find(const char *mod, int folder) {
     return -1;
 }
 
-int mod_ids_number(const char *mod, int kind, uint32_t table, const char *name, uint32_t *out) {
+int mod_ids_number(const char *mod, int kind, const char *name, uint32_t *out) {
     ids_refresh();
     plat_mutex_lock(&ids_lock);
     int i = ids_find(mod, 0), ok = 0;
     for (int d = 0; i >= 0 && d < ids_man[i].n && !ok; d++) {
         const ModIdDecl *e = &ids_man[i].decls[d];
-        if (e->kind == kind && (kind != BDAT_ID_ROW || e->table == table) && !strcmp(e->name, name) &&
+        if (e->kind == kind && !strcmp(e->name, name) &&
             ids_nums[i][d] != UINT32_MAX) {
             *out = ids_nums[i][d];
             ok = 1;

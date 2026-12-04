@@ -197,9 +197,10 @@ static int merge_lines(bool ahead) {
 // numbers moved from the ones a mod's files use (yellow) and the names that got none (orange).
 static void id_lines() {
     char line[320];int kind=0;
-    if(!mod_ids_status(0,line,sizeof line,&kind))return;
-    ImGui::Spacing();ImGui::TextDisabled("%s",menu_text(UI_MODS_IDS));PRIO_LINE('I',menu_text(UI_MODS_IDS));
-    for(int i=0;mod_ids_status(i,line,sizeof line,&kind);++i){PRIO_LINE(kind==2?'O':kind==1?'Y':'N',line);merge_line(kind==2?1:kind==1?2:0,line);}
+    for(int i=0;mod_ids_status(i,line,sizeof line,&kind);++i){
+        if(!i){ImGui::Spacing();ImGui::TextDisabled("%s",menu_text(UI_MODS_IDS));PRIO_LINE('I',menu_text(UI_MODS_IDS));}
+        PRIO_LINE(kind==2?'O':kind==1?'Y':'N',line);merge_line(kind==2?1:kind==1?2:0,line);
+    }
 }
 
 // The game-file mods that are on, highest priority first as romfs-enabled.txt lists them (runtime/romfs_mods.c,

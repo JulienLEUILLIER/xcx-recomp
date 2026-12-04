@@ -355,6 +355,18 @@ class ModIds(unittest.TestCase):
         # a table outside the hexagon tables keeps its value, though its column has the hexagons' name
         self.assertEqual(sorted(r[1] for r in t[mm3(b'Some_OtherTable')].rows[5:]), [21, 21])
 
+    def test_plain_mods_links_merge_as_usual_whether_or_not_one_adds_a_table(self):
+        # mods with no mod.json: their edits to a game site's links are row edits like any other, the higher mod's
+        # cell used, also when one of them adds a table (only declared sites get their links joined)
+        def plain(link, extra):
+            t = self.site_game()
+            r = list(t[0].rows[1]); r[4] = link; t[0].rows[1] = tuple(r)
+            return t + ([Table(mm3(b'Mod_OwnTable'), [(0x2A, 9), (0x2B, 1)], [(0xA800, 1)])] if extra else [])
+        for extra in (0, 1):
+            t, notes = self.merge(self.site_game(), [('a', plain(50, extra), None), ('b', plain(60, 0), None)],
+                                  {'a': [], 'b': []})
+            self.assertEqual(t[VEIN].rows[1][3:7], (2, 50, 0, 0), (extra, notes))
+
     def test_a_site_gap_of_a_mod_that_is_off_has_no_location(self):
         b = self.site_mod(b'b', n=1)
         ids = {'b': self.site_ids(n=1, sites=[112], locs=[21], probes=[7])}

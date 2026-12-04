@@ -136,7 +136,7 @@ exact, a local number only where the census knows the column.
 - FrontierNav sites: 34 over all mods (110 to 143). The game's FrontierNav keeps its sites in a fixed list of 144; a
   site row past it is not loaded, and a network link to one stops the game at start-up.
 - Moving a local number is only as good as the census of where such numbers live; a mod that keeps a region id or a
-  flag id somewhere else (a column not listed, a script, a map file other than the raster) keeps its old number
+  flag id somewhere else (a column not listed, a script, a file other than a data table) keeps its old number
   there. Names in JSON tables avoid that.
 - A flag's own number is moved in every 16- or 32-bit unsigned cell the mod changed: a cell of another kind that happens
   to hold the same number (0xC000 and up) moves too. `@flag:` names in JSON tables are exact.
