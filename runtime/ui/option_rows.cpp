@@ -42,8 +42,9 @@ static int g_rows, g_cursor_row;
 static ImGuiID g_cursor_id, g_cursor_last;
 
 // The description pane: this frame's hovered and selected rows, the page's first row, and the last one shown.
-// 1024 bytes: the longest Russian descriptions are over 500, and a cut value or label is added under them whole
-struct Desc { char text[1024]; };
+// 4096 bytes: a cheat's description names every cheat it is one choice with (each weather cheat's names the other
+// seven, about 1300 bytes in Russian), and a cut value or label is added under it whole
+struct Desc { char text[4096]; };
 static Desc g_hover, g_focus, g_first, g_shown;
 
 // disabled: the note of a row opt_disable_next greyed out, else NULL.
@@ -444,6 +445,20 @@ bool opt_row_text(const char *id, const char *label, const char *desc, bool on) 
     int step = row(id, UI_MENU_ON, UI_MENU_ON, v);
     g_own_label = g_own_desc = NULL;
     return step != 0;   // any step flips it
+}
+
+int opt_choice_text(const char *id, const char *label, const char *desc, const char *const *names, int n, int cur) {
+    if (n <= 0) return -1;
+    if (cur < 0 || cur >= n) cur = 0;
+    g_own_label = label;
+    g_own_desc = desc;
+    RowView v = {names[cur], false, true, NULL, true};   // no "default" mark, as the on / off rows of cheats
+    int step = row(id, UI_MENU_ON, UI_MENU_ON, v);
+    g_own_label = g_own_desc = NULL;
+    if (!step) return -1;
+    int nv = step == 2 ? (cur + 1) % n   // A / click: the next value, round to the first
+           : cur + step < 0 ? 0 : cur + step >= n ? n - 1 : cur + step;   // left / right stop at the ends
+    return nv == cur ? -1 : nv;
 }
 
 void opt_text_raw(const char *text) {

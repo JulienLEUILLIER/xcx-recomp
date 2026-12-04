@@ -128,6 +128,8 @@ void vk_exec_draw_new_cb(void);
 // vk_exec_draw.c: forget the pipelines the draws memoized by state (PM, PMT); vk_pipeline_set_indep, with no draw being
 // recorded.
 void vk_exec_draw_forget_pipelines(void);
+// vk_exec_draw.c: a new frame for XCX_HIDE_UI's scene draw (hide_ui_skips); every present, in replay order.
+void vk_exec_hide_ui_frame(void);
 // vk_bokeh.c (XCX_BOKEH): far bokeh as the game's scaling pass begins, the projection from the scene draws, per present.
 void vk_bokeh_pass(VkExec *ex);
 void vk_bokeh_draw(VkExec *ex);

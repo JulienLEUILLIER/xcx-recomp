@@ -201,9 +201,9 @@ static void xlate_identity(void) {
 // next to xcx.exe, so every build dir has its own (as the pipeline cache, vk_pipeline.c cache_path_init).
 static void use_preload_start(void);
 
-// The shader cache folder: XCX_SHADER_CACHE (a relative path from the exe's folder), else <exe folder>/shader-cache;
-// "" when it does not fit PATH_CAP. One rule for init_paths and the clear (gfx_shader_cache_clear_at_start), so the
-// clear empties the folder the game uses.
+// The shader cache folder: XCX_SHADER_CACHE (a relative path from the exe's folder, as the setup reads it:
+// installer/shaders.py shader_cache), else <exe folder>/shader-cache; "" when it does not fit PATH_CAP. One rule for
+// init_paths and the clear (gfx_shader_cache_clear_at_start), so the clear empties the folder the game uses.
 static void cache_folder(const char *exe_dir, char out[PATH_CAP]) {
     const char *cfg = cfg_get("XCX_SHADER_CACHE");
     out[0] = 0;
@@ -216,8 +216,8 @@ static void cache_folder(const char *exe_dir, char out[PATH_CAP]) {
     }
 }
 
-// The folder of the seed and of the prepared list made from it: beside xcx.exe, where tools/prepare_shaders.py
-// writes the seed (also when XCX_PIPELINE_CACHE puts the pipeline cache elsewhere). 0 when the path does not
+// The folder of the setup's seed and of the prepared list made from it: beside xcx.exe, where installer/steps.py
+// Prepare writes the seed (also when XCX_PIPELINE_CACHE puts the pipeline cache elsewhere). 0 when the path does not
 // fit.
 int gfx_shader_seed_dir(char *out, size_t cap) {
     int n = plat_exe_path(out, cap);
@@ -1301,7 +1301,7 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
     if (look && (s = mem_find(look))) return plat_inc64(&n_hits), s;
     if (look && (s = disk_load(look, look_iid))) {
         // translated before (a pass stopped halfway): the preparation's checks look for the stored inputs too
-        // (prepared_current); play keeps its old path
+        // (prepared_current, installer/shaders.py prepared_intact); play keeps its old path
         if (tl_private) in_store(s->iid, stage, control, code, r, a);
         return plat_inc64(&n_hits), hand_back(s);
     }
@@ -1783,7 +1783,7 @@ static void unpack_answers(const uint8_t *p, GfxShaderAnswers *a) {
 }
 
 // Reads a record file's body (after its header) into *body; 0 when absent, and a file with another header is removed.
-// keep: a file this code never writes (the seed): one of another format or version is ignored, not deleted.
+// keep: a file this code never writes (the setup's seed): one of another format or version is ignored, not deleted.
 static int rec_read_as(const char *path, const char *magic, uint32_t version, uint32_t rec_size, uint8_t **body,
                        size_t *n, int keep) {
     *body = NULL, *n = 0;
@@ -2000,8 +2000,8 @@ static void prep_worker(void *arg) {
 }
 
 // xcx.exe --prepare-shaders (gfx_shader_prepare_seed): prepare_files also prints "prepare-shaders: progress <done> of
-// <total>" once a second on the console, for a caller that shows progress and the time left. The game's own foreground
-// pass (boot.c) prints nothing.
+// <total>" once a second on the console, which the setup reads for its progress bar and time left (installer/steps.py
+// Prepare.prepare_shaders). The game's own foreground pass (boot.c) prints nothing.
 static int prep_console;
 
 // Translates every record of ans_path whose program is in prg_path on `threads` threads with up to `procs` translators.
@@ -2015,7 +2015,7 @@ static long long prepare_files(const char *ans_path, const char *prg_path, int t
     double t0 = (double)plat_now_ms();
     uint8_t *ab = NULL, *pb = NULL;
     size_t an = 0, pn = 0;
-    // read only: a seed this build can't read stays (tools/prepare_shaders.py writes it again)
+    // read only: a seed the setup shipped stays even when this build can't read it (the setup writes it again)
     if (!rec_read_as(ans_path, "XCXSANS", ANS_VERSION, ANS_REC, &ab, &an, 1) ||
         !rec_read_as(prg_path, "XCXSPRG", PRG_VERSION, 0, &pb, &pn, 1)) {
         rt_log("gfx_shader: prepare: no %s (%s)", what, ans_path);
@@ -2120,7 +2120,7 @@ static int prepare_seed(const char *dir, int threads, int procs, int background)
     RecHeader h = {PRP_MAGIC, PRP_VERSION, PRP_REC};
     // the list names what was prepared; the variants that failed are translated in play when met, as without a seed.
     // Writing no list for them would start the pass again at every start for the same failures. Nothing prepared (no
-    // working translator, say): no list, so the next start tries again.
+    // working translator, say): no list, so the setup warns and the next start tries again.
     uint8_t *file = recs && u && !prep_gave_up ? malloc(sizeof h + u * PRP_REC + 1) : NULL;
     int ok = file != NULL;
     if (ok) {
@@ -2153,8 +2153,8 @@ int gfx_shader_prepare_seed(const char *dir, int threads, int procs) {
 }
 
 // ---- the seed, prepared while the game runs
-// tools/prepare_shaders.py writes the seed beside xcx.exe and, without --no-run, also runs xcx.exe
-// --prepare-shaders, which leaves shader-prepared.bin and shader-prepared.id there. Otherwise, or when the id
+// The setup writes the seed beside xcx.exe (tools/prepare_shaders.py) and, with the choice "Prepare now", also runs
+// xcx.exe --prepare-shaders, which leaves shader-prepared.bin and shader-prepared.id there. Otherwise, or when the id
 // names another translator identity, the seed is translated here while the game runs, by a few threads below the
 // game's on Windows (prep_worker; at normal priority while a translation is in flight); the translator processes run
 // at normal priority, like the game's own. The overlay shows the progress.
@@ -2166,7 +2166,7 @@ static char bg_dir[PATH_CAP];
 static int bg_threads, bg_asked;   // bg_asked: the pass came from the menu's button
 
 // 1 when prp is there and shader-prepared.id beside it names the translator identity in use. The identity includes the
-// host answers (gfx_shader_set_host), so another translator or another graphics card than the list's (a
+// host answers (gfx_shader_set_host), so another translator or another graphics card that the setup did not see (a
 // dev install, XCX_XLATE, a GPU swap) prepares the seed again instead of leaving it to be translated in play.
 static int prepared_current(const char *dir) {
     char prp[PATH_CAP + 32], id[PATH_CAP + 32], hex[65];
@@ -2179,8 +2179,8 @@ static int prepared_current(const char *dir) {
     int same = f && n == 64 && !memcmp(f, hex, 64);
     free(f);
     if (same) {   // the translations too: a shader cache deleted by hand leaves the list behind. Of up to 64 records
-        // spread over the list (first and last included), half or more must have their stored inputs, on a sample:
-        // this check runs at every start
+        // spread over the list (first and last included), half or more must have their stored inputs, the setup's
+        // rule (installer/shaders.py prepared_intact) on a sample: this check runs at every start
         uint8_t *b = NULL;
         size_t len = 0;
         int ok = rec_read(prp, PRP_MAGIC, PRP_VERSION, PRP_REC, &b, &len) && len >= PRP_REC;
@@ -2205,9 +2205,9 @@ int gfx_shader_prepared_current(const char *dir) {
 static void bg_main(void *arg) {
     (void)arg;
     plat_thread_priority(PLAT_PRIO_BELOW_NORMAL);
-    if (bg_asked) rt_log("gfx_shader: preparing the shader seed in the background on %d thread(s) (asked in the "
+    if (bg_asked) rt_log("gfx_shader: preparing the setup's shader seed in the background on %d thread(s) (asked in the "
                          "menu)", bg_threads);
-    else rt_log("gfx_shader: preparing the shader seed in the background on %d thread(s) (shader_prepare = 0 "
+    else rt_log("gfx_shader: preparing the setup's shader seed in the background on %d thread(s) (shader_prepare = 0 "
                 "turns this off)", bg_threads);
     prepare_seed(bg_dir, bg_threads, 0, 1);
     plat_xchg64(&bg_total, 0);   // a later press shows no stale percentage
@@ -2276,7 +2276,7 @@ int gfx_shader_prepare_now(void) { return prepare_begin(1); }
 // ---- clearing the caches (the menu's "Clear shader cache"): the files are open and the memory cache is in use while
 // the game runs, so the press leaves a mark beside xcx.exe and the next start deletes them before anything reads them
 // (rt_boot, before the prewarm). What goes: the shader cache folder, the pipeline cache and keys, the record of what
-// play met, and the prepared list with its id. The seed stays, so with shader_prepare on the next start
+// play met, and the prepared list with its id. The setup's seed stays, so with shader_prepare on the next start
 // prepares the game's shaders again. The GPU driver's own cache is the driver's to keep.
 #define CLEAR_MARK "shader-cache.clear"
 
@@ -2308,7 +2308,7 @@ typedef struct {   // clear_listed's walk
 
 // Only the names the cache writes, so a XCX_SHADER_CACHE that names a shared folder loses nothing else: <64 hex><kind>
 // (.spv .res.json .use .code .job; in/: .in), or that name's <name>.<pid>.<tid>.tmp of an interrupted
-// plat_file_write_atomic
+// plat_file_write_atomic (installer/shaders.py OWN_FILE / OWN_INPUT, the setup's same rule)
 static int own_name(const char *name, int in) {
     static const char *const cache[] = {".spv", ".res.json", ".use", ".code", ".job"};
     static const char *const inputs[] = {".in"};
@@ -2371,7 +2371,7 @@ void gfx_shader_cache_clear_at_start(void) {
     // The folder of the pipeline cache and the records, by vk_pipeline.c cache_path_init (XCX_PIPELINE_CACHE when it
     // fits, else <exe>/pipeline-cache.bin) and keys_open (the keys and answers beside it; a bare name: the current
     // folder). File names: vk_pipeline.c (pipeline-cache.bin, pipeline-keys.bin), this file (shader-answers.bin,
-    // shader-programs.bin, the prepared list and its id).
+    // shader-programs.bin, the prepared list and its id; installer/steps.py PREPARED).
     const char *pc = cfg_get("XCX_PIPELINE_CACHE");
     int own_pc = pc && *pc && strlen(pc) < sizeof keys_dir;   // cache_path_init's own limit
     if (own_pc) {

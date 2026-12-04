@@ -38,7 +38,7 @@ This feature branch supports explicitly enabled Lua source packages, settings/ac
 
 ## Installing
 
-Requirements: Windows 10 or later, an x86-64 CPU with AVX2, a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`, about 36 GiB free during setup (20 GiB after).
+Requirements: Windows 10 or later, an x86-64 CPU with AVX2, a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`, about 36 GiB free during setup (20 GiB after). On a CPU without AVX2 but with SSE4.2 and POPCNT (most since Intel Nehalem, 2008, and AMD Bulldozer, 2011), Setup builds a slower version of the game by itself.
 
 1. Download `XCX-Setup-<version>-windows.zip` from [Releases](../../releases/latest) and unpack it.
 2. Start `XCX-Setup.exe`. If SmartScreen warns about an unsigned app, choose *More info*, then *Run anyway*.
@@ -50,6 +50,10 @@ To update, run a newer `XCX-Setup.exe` on the same folder; saves and settings ar
 Game settings explained: [World detail](docs/world-detail.md) (grass, object detail and crowd distance).
 
 Game settings explained: [Day and night](docs/day-and-night.md) (day length, dawn and dusk, night darkness), [Effects](docs/effects.md) (ambient occlusion, bloom, camera rain droplets, depth of field).
+
+Sound settings explained: [Battle music](docs/battle-music.md) (the field's music through ordinary fights).
+
+Bug reports and crash reports carry the game state as ids and numbers, so it can be rebuilt: [Game state in the log](docs/state-log.md).
 
 ## Credits
 

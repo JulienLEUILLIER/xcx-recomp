@@ -46,7 +46,7 @@ PlatThread *plat_thread_new_ex(PlatThreadFn fn, void *arg, const char *name, siz
     if (!t) return NULL;
     t->fn = fn;
     t->arg = arg;
-    t->h = CreateThread(NULL, stack ? stack : PLAT_STACK_DEFAULT, thread_main, t,
+    t->h = CreateThread(NULL, !stack ? PLAT_STACK_DEFAULT : stack < PLAT_STACK_MIN ? PLAT_STACK_MIN : stack, thread_main, t,
                         CREATE_SUSPENDED | STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!t->h) { free(t); return NULL; }
     if (name) {

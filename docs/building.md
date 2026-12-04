@@ -266,6 +266,18 @@ Before a commit:
 - `python tests/test_hooks_gate_test.py`: every test hook is reached only behind `TEST_HOOKS_ON()`, so the hooks cost
   nothing while off ([testing.md](testing.md)). `tools/build_game.py --no-test-hooks` builds without them.
 
+Every pull request runs the PR checks workflow (`.github/workflows/pr-checks.yml`), with no game files; a `ci/<name>`
+tag pushed to a fork, or a run started by hand, runs it without a pull request:
+
+- the Windows and Linux release packages, built and checked as `release.yml` does, without publishing them;
+- `tools/ci_tests.py`: the tests in `tests/` that need no game files, on both systems. A skip it doesn't expect
+  fails the run. `python tools/ci_tests.py --list` shows what runs on this system and what is left out, and why;
+- `tools/pr_checks.py --base origin/master`: what the change adds, against its base. A patch site one set
+  patches twice, two lines of one site that expect different original words (both stop the generator, which only runs
+  with the game's modules), or a committed conflict marker fails it. It warns about a site or patch-page slot another set already uses, a new setting row
+  (`runtime/cfg_rows/`) that `xcx.ini.example` lacks or gives another default, and patterns earlier reviews caught in the added lines (narrow
+  Windows path calls, `open` without `O_CLOEXEC`, `setenv` while the game runs, unbounded string calls, `pacman -Sy`).
+
 The lifter (`recomp/`) and the CPU headers (`runtime/cpu.h`, `runtime/simd.h`) are checked against Unicorn. Every lifter
 change passes these, all run with `.venv`:
 

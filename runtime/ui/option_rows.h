@@ -53,6 +53,9 @@ bool opt_button(const char *id, UiTextId label, UiTextId desc, const char *value
 // label and desc are shown as they are. Returns true when the player flipped it; the caller keeps the state.
 // opt_disable_next greys it out as any row.
 bool opt_row_text(const char *id, const char *label, const char *desc, bool on);
+// A choice over a list the caller builds, not a setting (a group of cheats): names[cur] shown, names[0] first (Off).
+// id, label and desc as for opt_row_text. Returns the index the player stepped to, or -1 when unchanged.
+int opt_choice_text(const char *id, const char *label, const char *desc, const char *const *names, int n, int cur);
 // A wrapped line of text that is not from the catalog (a path).
 void opt_text_raw(const char *text);
 // lo..hi in steps of step (left and right held for a second go ten times as fast); fmt formats the value ("%.0f %%").

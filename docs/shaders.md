@@ -7,7 +7,8 @@ game needs them.
 
 ## The seed
 
-`tools/prepare_shaders.py` writes the seed beside `xcx.exe`: `seed-programs.bin` (each shader's control block and
+`tools/prepare_shaders.py` writes the seed beside `xcx.exe` (XCX Setup runs it in its Prepare step, by the player's
+choice: [installer.md](installer.md)): `seed-programs.bin` (each shader's control block and
 code) and `seed-answers.bin` (what the translator asks about each one). It takes the shaders from the census,
 `tools/shader_census.py`, which reads the game's data archive (`sts.arh` index, `sts.ard` data) and the add-on
 content (`aoc/<index>/`, an archive pair or loose files):
@@ -23,20 +24,23 @@ expand, or nests past the limit, is counted in the census line, so a game update
 small programs embedded in the game's executable are not in the archive: they are translated on first use.
 
 `xcx.exe --prepare-shaders` translates the seed and builds each variant into the GPU driver's cache, printing its
-progress once a second (`prepare-shaders: progress <done> of <total>`), and writes `shader-prepared.bin` (what was
-prepared) and `shader-prepared.id` (the translator identity and graphics card it was prepared for). `--warm-shaders`
-rebuilds the driver's cache from that list, and refuses a list made for another card or translator (exit 2). A seed
-that differs from the one already there removes `shader-prepared.bin` and `.id`, so with `--no-run` the game prepares
-the new seed at its next start; writing the same seed again keeps them.
+progress once a second (`prepare-shaders: progress <done> of <total>` while it translates, then
+`prepare-shaders: warm <done> of <total>` while it fills the driver's cache), and writes `shader-prepared.bin` (what
+was prepared) and `shader-prepared.id` (the translator identity and graphics card it was prepared for). Without
+graphics pipeline libraries (`gpl = 0`, or a driver where they are off) it translates everything but builds only the
+compute shaders, and says so; so does `--warm-shaders`, which rebuilds the driver's cache from that list, printing the
+same warm lines, and refuses a list made for another card or translator (exit 2). A seed that differs from the one
+already there removes `shader-prepared.bin` and `.id`, so with `--no-run` the game prepares the new seed at its next
+start; writing the same seed again keeps them.
 
 The shader cache is the folder `shader_cache` names in `xcx.ini` (or `XCX_SHADER_CACHE`; a relative path is taken
 from the folder of `xcx.exe`), else `shader-cache` beside `xcx.exe`.
 
 ## In the background while the game runs
 
-At start, after the prewarm, when the seed is there and `shader-prepared.bin` is not current, the game prepares the
-seed on a few threads of its own while it runs, and shows "Preparing shaders: N%" in the top left corner. Not
-current means: never prepared, the `.id` names another translator identity (another translator, or a graphics card
+At start, after the prewarm, when the seed is there (the setup's choice "Prepare while I play", or a preparation
+that failed) and `shader-prepared.bin` is not current, the game prepares the seed on a few threads of its own while
+it runs, and shows "Preparing shaders: N%" in the top left corner. Not current means: never prepared, the `.id` names another translator identity (another translator, or a graphics card
 whose answers differ), or the cache's translations are gone (of up to 64 records sampled across the list, first and
 last included, half or more without their stored inputs in the cache's `in/` folder).
 

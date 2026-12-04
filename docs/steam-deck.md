@@ -51,7 +51,7 @@ To use less power, `fps_limit = 30` (*Frame rate limit* on the *Display* tab) ho
 setting off, at 10.3 to 10.4 W of APU power in the same measurements. That points to a longer battery, but battery
 drain itself is not measured yet.
 
-The row under *GPU frame prep on its own thread*, *Snapshot GPU data at submit* (`mirror_cow`), does nothing on the
+The row under *GPU frame prep on its own thread*, *Snapshot GPU data at submit* (`mirror_cow`), is greyed out: it does nothing on the
 Deck: it snapshots the device-local mirrors a discrete GPU gets of the game's memory pools, and the Deck's integrated
 GPU gets none.
 
@@ -139,6 +139,41 @@ A separate run from the table above, so the same settings read 37.5 rather than 
 | `render_scale` 50 / 75 / 100, `fps_limit` 60 | 41.0 / 39.5 / 37.0 fps; 10.5 / 10.7 / 11.0 W | 34.4 / 34.2 / 33.2 fps; 10.3 / 10.6 / 10.8 W |
 | `crowd_distance` 4, `fps_limit` 60 | | 26.8 fps, p99 47 ms |
 
+### Graphics pipeline libraries
+
+They are on by default on the Deck. `gpl = 0` in the `[performance]` section of `xcx.ini` (or *Graphics pipeline
+library* on the Advanced tab; after a restart) makes the game build whole pipelines instead.
+
+**A first visit.** Measured on 2026-12-02 with a later development build (master with open work merged):
+`replay_async = 1`, `fps_limit` 40, the first 45 s in the world after loading a save, the caches reset before each boot.
+"Prepared" means `--prepare-shaders` had run ([shaders.md](shaders.md)), with the libraries on or off as in the boot;
+"nothing prepared" is an install without the shader seed, or before its preparation. The longest frame of those 45 s in
+each boot:
+
+| Place | Libraries off | On (the default) |
+|---|---|---|
+| Field, prepared | 1336, 1068, 1071 ms | 1892, 1286, 205 ms |
+| New Los Angeles, prepared | 1108, 1108, 1095 ms | 297, 285, 291 ms |
+| Field, nothing prepared | 614, 643 ms | 634, 619 ms |
+
+It is one frame near the start of the visit. With the libraries off and the shaders prepared, 0.8 to 1.0 s of it goes
+into building pipelines. With them on almost none does, and why the field's frame still varied from 0.2 to 1.9 s is not
+known. The average was 37 to 39 fps in every boot, on and off alike; it is under the limit because these 45 s include
+the arrival. Over the last 20 s of them every boot averaged 39.8 to 40.0 fps.
+
+**Steady play** is 2 to 3% faster with them off where the limit is not reached; both run above the profile's 40.
+Measured on 2026-12-01 with a development build of master (without the profile-guided optimization of the builds above),
+`replay_async = 1`, `fps_limit` 60, two alternating boots of each after a warm-up:
+
+| Place | Libraries off | On (the default) |
+|---|---|---|
+| Field | 53.2 fps, p99 26.3 ms, 13.25 W | 51.8 fps, p99 26.7 ms, 13.25 W |
+| New Los Angeles | 47.0 fps, p99 29.5 ms, 12.90 W | 45.9 fps, p99 29.5 ms, 12.95 W |
+
+With the libraries off, `--prepare-shaders` builds only the compute shaders into the driver's cache (3 of the 25,346
+variants). If it ran that way, run `xcx --warm-shaders` once after turning them back on, with the same
+`MESA_SHADER_CACHE_DIR` as the game if one is set.
+
 ### What this says about the Deck
 
 - **The CPU's work per frame is the limit, not the GPU.** With `replay_async` off, no limit above 40 changes the frame
@@ -162,6 +197,7 @@ A separate run from the table above, so the same settings read 37.5 rather than 
    longest frame time over a minute in other busy places (a big fight, Noctilum's forests, Oblivia), with the settings
    named.
 2. A long session on battery in Game Mode: the frame rate and temperatures after half an hour, and the battery drain.
+   The overlay's full panel shows the APU's power, temperature and graphics clock (from amdgpu's hwmon files).
 3. An LCD Deck's numbers in the places above.
 4. LCD or OLED, the SteamOS version (Settings > System, or `/etc/os-release`), and the game update.
 5. Anything that looks stretched or cut off: the game draws 16:9 only, so the profile keeps black bars above and

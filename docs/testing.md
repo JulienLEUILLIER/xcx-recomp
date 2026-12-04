@@ -30,12 +30,24 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_MENU_GEOM=1` | Log each menu row's value column as drawn (`menu: row geom <key>: ...`); the plan's `click` needs it. |
 | `XCX_TEST_GPU_NAME=<text>` | The first graphics card shows under this name, to see a long value in the menu. Read through the settings once the hooks are on, so a plan's `set` line can change it during the run. |
 | `XCX_HIDE_UI=1` | Skip the game's UI draws (HUD, minimap, prompts) and the plan's box, for clean pictures. |
+| `XCX_TIME_OF_DAY=HH:MM` | Set the game's clock (forward only: an earlier time is the next day's, as the game's own Change Time does). It is set once the clock can be used (the save loaded, the clock running and read as one: the same check as the Game tab's Day length), and only while the game's clock update runs (not on the title screen or during a load). `XCX_TIME_OF_DAY_AT=<s>` picks the moment on the run's clock, which starts at the first presented frame, the title screen included (default 2: as soon as the clock can be used), `XCX_TIME_OF_DAY_THEN=HH:MM@<s>,...` adds up to 8 jumps on the same clock (any order: the one due earliest is set first), `XCX_TIME_OF_DAY_LOG=<s>` logs the clock every that many seconds (from 0.5). Each set is logged once it holds (`tod: set 06:10 -> 18:30: clock reads 18:30`); one the game undoes is written again for up to 10 s, then logged `MISSED`. A save made afterwards keeps the new time: run on a copy of the profile. Game build 2.0.0 only; a clock the Game tab's Day length gives up on drops the sets still asked for (logged). |
+| `XCX_WEATHER=<row>\|clear\|game` | Every weather roll the game makes applies that row (1..64) of the continent's weather table instead (`clear`: row 1, clear in Primordia; `game`: the game's own). Each row the table accepts is logged (`weather: applied row 1 (the game asked for row 4)`; the same row again within 5 s is counted). A roll the game's table checks skip (no table yet, or a row outside it, such as a pinned row the continent's table lacks) is never accepted: every 5 s the log says how many rolls were asked for and how many accepted, when fewer were accepted. One path in the game applies weather without the rolls (not traced): it is neither pinned nor logged. Game build 2.0.0 only (another build logs that it has no weather patch). |
+| `XCX_CAM_LOG=<presents>`, `XCX_CAM_PROBE=1` | Log the camera (position, look, yaw, pitch, field of view) every that many presents (1 to 1000000); or capture it without the log. A plan with a `cam`, `warp`, `jump`, `turn`, `spot` or `spotsave` line turns the capture on itself. |
+| `XCX_SPOT_DIR=<folder>` | Where test spots are kept (up to 511 characters; default `<profile>/test-spots`, so give a test that copies its profile a folder of its own): `spots.jsonl`, one line per spot, and a picture each. |
+| `XCX_START_JUMP=<id>` | The game's own fast travel to that jump (skip travel) id (1 to 65535), 8 s after the field is first ready (below), with no plan: for framing a view by hand. Like any test key, it turns the test hooks on by itself. |
+| `XCX_RENDER_LIST_WATCH=1` | The slot flip does not wait for the render job; the flips that meet a running job, and lists that close in another slot than they opened in, are logged ([architecture.md](architecture.md), "Threads and cores"). |
+| `XCX_RENDER_LIST_DELAY_MS=<ms>` | Once the render thread has flipped, the first five closes of a command list on another thread wait this long (at most 1500). With `XCX_RENDER_LIST_WATCH=1` it brings out the start-up crash the flip's wait prevents. |
 
 The menu's older test switches (`XCX_MENU_TEST`, `XCX_MENU_TEST_SET`, `XCX_BUG_REPORT_TEST`, `XCX_SWKBD_TEST`) and the
 input script (`XCX_INPUT_SCRIPT`, [controls.md](controls.md#scripted-input)) work as before and do not turn the test
 hooks on. With `XCX_FAKE_PAD`, an input script's stick lines move the virtual gamepad's raw sticks, so they pass
 through the stick deadzone and calibration like a controller's. `tools/input/load_save_fast.txt` gets from the title
 into the first save as fast as the title allows (a press `every` few ticks `until world`).
+
+`XCX_HIDE_UI` (and a plan's `hideui on`) skips the draws into the presented window image, the game's interface, except
+the frame's first one when it brings the 3D scene in: the game's FXAA and scaling, or at `render_scale` 100 a
+full-screen copy. Both are recognized by their programs (game version 2.0.0). On another version the hidden picture is
+black, unless DLSS writes the window image (DLSS on, `render_scale` not 100, no supersampling).
 
 ## Test plans
 
@@ -72,6 +84,19 @@ shot result
 | `probe <label>` | Log the pad's raw and shaped sticks. |
 | `shot <label>` | This frame as `menu-shot-<step>-<name>-<label>.png` in `XCX_MENU_TEST_DIR` (characters a file name can't hold become `_`). |
 | `hideui on\|off` | As `XCX_HIDE_UI`, from this point (the plan waits 3 frames for it to reach the picture). |
+| `cam <label>`, `pos <label>` | Log the camera, or the party leader's position, zone and facing. |
+| `warp [<zone>:]<x>,<y>,<z> [@<degrees>]`, `warp +<dx>,<dy>,<dz> [@<degrees>]` | Move the party there with `runtime/dev_warp.c` (within 250 units at once, farther by the game's map jump with its load), facing as the leader faces now or the way given (0 is +z, 90 is +x). The plan waits until the leader stands within 2 units of x,z and the new place is drawn (up to 60 s), logging `arrived` or `NOT moved`, then half a second (a map jump: 1.5 s, its fade-in). A zone is needed only for a target in zones 6000 and 7000; each coordinate is at most 100000. A target the leader already stands on is no move, and its `@` facing is not applied. |
+| `jump <id>` | The game's own fast travel to a jump (skip travel) id, 1 to 65535 (fade, load, the party placed as the game does it); the plan goes on at once. The id is not checked against the game's table: 60000, past its end, put the party below the ground at (0, 0, 0) of Sylvalum. |
+| `spotsave <name> [note]`, `spot <name>` | Save the place and view as they are now, with a picture (`<name>`: letters, digits, `-` and `_`, up to 48, not a Windows device name such as `CON`; matched without regard to case; default `spot-<date>-<time>`; saved again, the last line wins); go back to a saved one (warp, 2.5 s for the world to stream in, zoom, then the camera turned to its yaw and pitch with the fake pad's right stick). |
+| `turn <degrees>\|@<yaw> [pitch]`, `turn relearn` | Turn the camera by an angle or to a yaw (pitch -90 to 90) with the fake pad's right stick; learn its stick directions again. `turn` and `spot` need `XCX_FAKE_PAD`. |
+| `time HH:MM` | Move the clock there (forward only, as `XCX_TIME_OF_DAY`). The plan goes on once the set holds and the light has followed (1.5 s after the write), or once it was logged `MISSED`, so a picture after it shows the new light; after 120 s without a usable clock the line is withdrawn (logged) and never applied later. |
+| `weather <row>\|clear\|game` | The next weather change applies that row (needs `XCX_WEATHER` set, which arms the weather patch). |
+
+The party lines (`pos`, `warp`, `jump`, `spot`) work on the 2.0.0 game only, and the moves not together with
+`XCX_DEV_WARP`, whose warp after every load would undo theirs. `warp`, `jump` and `spot` first wait, up to 60 s, until the field is ready:
+the world loaded, the party leader there for a second, the camera (when captured) drawn near them, and a `jump` asked
+for before has landed; the game drops a move asked for during a load. Moves and jumps discover landmarks as the
+game's own travel does (experience, achievements), so run them on a test profile.
 
 Other parts of the runtime add their own lines (`test_plan_op` in `runtime/test_hooks.h`); a line nobody knows is
 logged as not understood and skipped. A plan holds up to 1024 lines of up to 510 characters (line end not counted) (159 after the line's
@@ -120,25 +145,33 @@ through the deadzone).
 ## Cost when off
 
 The hooks are compiled into every build. With no test key set they cost one predicted-not-taken branch at each place
-they hook into a hot path, the same pattern as the function profiler's `FN_ENTER`:
+they hook into a hot path, the same pattern as the function profiler's `FN_ENTER`. The weather pin's patch set
+(`recomp/patches-upd.txt`, `weather`) is off unless `XCX_WEATHER` turns it on (or the set's own switch,
+`XCX_WEATHER_PATCH`, an ordinary patch set switch and not a test key: with no row pinned the game's own row applies,
+and the sites only store to the patch page); off, it is the patch sets' usual switch test at its two sites, in the
+function that applies a weather change (a few times per area, not per frame):
 
 | Where | How often | The check |
 |---|---|---|
-| `vk_exec_draw.c`, the draw setup | every draw | `TEST_HOOKS_ON()` before the hide-UI test |
+| `vk_exec_draw.c`, the draw setup | every draw | `TEST_HOOKS_ON()` before the hide-UI test, and again before the world probe's camera capture |
 | `nvn_api_obj.c`, `nvnQueuePresentTexture` | every present | before noting the presented image |
-| `boot.c`, `rt_frame_presented` | every frame | one call for all of the hooks' per-frame work |
+| `boot.c`, `rt_frame_presented` | every frame | one call for all of the hooks' per-frame work, and a hook's picture handed to the shot writer |
 | `input.c`, the gamepad read | every input poll | before the fake pad's update |
 | `ui/menu.cpp`, the overlay frame | every frame | before the test plan |
 | `ui/menu.cpp`, `ui/option_rows.cpp` | while the menu is open | before the plan's and the row log's work |
+| `boot.c`, start-up | once | before the time and weather pins and the world probe start |
 | ImGui's item code (`IMGUI_ENABLE_TEST_ENGINE`) | each menu item, while the overlay is drawn | ImGui's own `TestEngineHookItems` flag, which only a plan with `padpress` lines sets |
 
 `TEST_HOOKS_ON()` tests a global set once at start-up (`runtime/test_hooks.c`). `tests/test_hooks_gate_test.py` (run
 by the content guard workflow) fails when hook code is reached without it, so a later hook cannot add a cost
 unnoticed; ImGui's checks are its own and sit outside that test (they run only while the F1 menu or another overlay is
-drawn). They are the one part of the hooks that our switch does not gate: ImGui's item hooks are a compile-time
+drawn). Our switch does not gate them (nor the weather pin's patch sites, below): ImGui's item hooks are a compile-time
 choice, and `padpress` needs them in the same build players run, so the default build keeps them. Their cost is
 ImGui's flag test per item while the menu or an overlay is drawn. The item hooks ImGui calls are
 implemented in `runtime/ui/menu.cpp`; ImGui's separate test engine is not used.
-`tools/build_game.py --no-test-hooks` makes the test the constant 0, so the compiler drops every site, builds ImGui
-without its hooks and leaves `XCX_INI` unread; the hook functions themselves are still compiled, with nothing calling
-them. A run with a test key set then logs that the build has no test hooks.
+`tools/build_game.py --no-test-hooks` makes the test the constant 0, so the compiler drops every `TEST_HOOKS_ON()`
+site, builds ImGui without its hooks and leaves `XCX_INI` unread; the hook functions themselves are still compiled,
+with nothing calling them. A run with a test key set then logs that the build has no test hooks. The weather pin's
+patch set is not one of those sites: the generator writes it into every build, this one included, as its usual
+switch test, and `XCX_WEATHER_PATCH` can still turn it on there (the game's own row then applies, since nothing pins
+one).

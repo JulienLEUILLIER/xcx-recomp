@@ -1,5 +1,6 @@
 // The test hooks' gate and shared pieces (test_hooks.h, docs/testing.md).
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cfg.h"
@@ -114,6 +115,16 @@ TestPlanOp test_plan_find(const char *name) {
         if (!strcmp(plan_ops[i].name, name)) return plan_ops[i].run;
     return NULL;
 }
+
+// ---- a plan line's picture
+// A copy of the path, so the caller may reuse its buffer; a picture asked for again before the frame took it
+// replaces it.
+static char *volatile shot_path;
+void test_hooks_shot(const char *path) {
+    char *copy = path ? strdup(path) : NULL;
+    free(__atomic_exchange_n(&shot_path, copy, __ATOMIC_ACQ_REL));
+}
+char *test_hooks_take_shot(void) { return __atomic_exchange_n(&shot_path, NULL, __ATOMIC_ACQ_REL); }
 
 // ---- hide the game's UI
 // The images presented so far (a swapchain's few). Written on the guest render thread (nvnQueuePresentTexture), read

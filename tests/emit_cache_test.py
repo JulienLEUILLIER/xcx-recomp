@@ -106,6 +106,14 @@ def tree(d):
     return out
 
 
+class IsolatedPython(unittest.TestCase):
+    def test_gen_starts_without_the_scripts_folder_on_sys_path(self):
+        # -I leaves recomp/ off sys.path, as the embeddable Python does: an import of one of its modules above gen.py's
+        # sys.path lines stops it here, which a plain Python would not show
+        r = subprocess.run([sys.executable, '-I', str(GEN), '--help'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 class EmitCacheTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='emit-cache-'))

@@ -87,6 +87,12 @@ class MenuText(unittest.TestCase):
                     too_long.append(f'{name} {key}: {len(text)} bytes, the pane leaves {PANE - 1 - note}')
         self.assertFalse(too_long, '\n'.join(too_long))
 
+    def test_battle_music_texts(self):
+        t = tables()
+        for name in ('text_en', 'text_ru'):
+            for key in ('UI_MENU_BATTLE_MUSIC', 'UI_MENU_BATTLE_MUSIC_DESC', 'UI_MENU_BATTLE_MUSIC_BIG'):
+                self.assertIn(key, t[name], f'{name} lacks {key}')
+
     def test_day_length_texts(self):
         t = tables()
         for name in ('text_en', 'text_ru'):

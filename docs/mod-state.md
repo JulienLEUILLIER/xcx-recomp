@@ -119,6 +119,9 @@ against the instruction it expects when the code is generated:
   (main+0x561f78): for a mod row the mark comes from the mod state and the claim leaves the game's 320-bit block as
   it was.
 
+An instruction patch (a code cheat's, for example) at the mark test or the claim would drop the hook there, so the
+generator refuses it. It refuses one at the claim's store (main+0x561f7c) too, as the claim's hook works for that store.
+
 The runtime side is `runtime/mod_state.c`. `runtime/fs_host.c` tells it which slot files the game wrote and which one
 it read to the end (a load), and calls it right before each Commit. `runtime/romfs_mods.c` lists the enabled mods and
 tells from the files the game loads whether it is at the title screen or in the world (the game data stays in place

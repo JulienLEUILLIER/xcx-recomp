@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FLAG = 0xC000 + 1           # the first mod flag id used here
 REWARD = 0x8000 + 1         # a mod survey reward row's flag_index
+MAP_TRIES = 5               # sessions started per script when the harness can't map the guest addresses (run_script)
 
 
 def clang():
@@ -80,8 +81,14 @@ class ModState(unittest.TestCase):
         e = dict(os.environ, XCX_MOD_DIR=str(self.mods))
         e.pop('XCX_MOD_STATE', None)
         e.update(env or {})
-        r = subprocess.run([str(self.exe), str(self.committed), str(self.working)], input='\n'.join(lines) + '\n',
-                           capture_output=True, text=True, env=e, timeout=60)
+        # mod_state_check.c maps the guest addresses at their real values before it reads the script or touches a file.
+        # On Windows, address space layout randomization now and then puts a DLL, heap or stack there first, so a
+        # session that could not map them is started again in a new process with a new layout.
+        for _ in range(MAP_TRIES):
+            r = subprocess.run([str(self.exe), str(self.committed), str(self.working)], input='\n'.join(lines) + '\n',
+                               capture_output=True, text=True, env=e, timeout=60)
+            if not (r.returncode == 2 and r.stdout.startswith('fatal cannot map the guest addresses')):
+                break
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout.splitlines()
 

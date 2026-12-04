@@ -77,8 +77,8 @@ class ModPackaging(unittest.TestCase):
             protected = {}
             for name in ['mods/hello/main.lua', 'mods/enabled.txt', 'mod-settings/hello.ini', 'profile/sentinel', 'xcx.ini']:
                 p = dest / name; p.parent.mkdir(parents=True, exist_ok=True); p.write_text('keep ' + name); protected[name] = p.read_bytes()
-            layout = SimpleNamespace(root=package, dev=False, xlate=xlate)
-            ctx = SimpleNamespace(layout=layout, dest=dest, keys={'compile': 'test'}, reporter=SimpleNamespace(progress=lambda *a, **k: None))
+            layout = SimpleNamespace(root=package, dev=False, xlate=xlate, tools=ROOT / 'tools')
+            ctx = SimpleNamespace(layout=layout, dest=dest, keys={'compile': 'test'}, reporter=SimpleNamespace(progress=lambda *a, **k: None), options=SimpleNamespace(prepare_shaders='off', prepare_again=False))
             prepare = steps.Prepare(); key = prepare.key(ctx); record = prepare.run(ctx)
             self.assertTrue(prepare.current(ctx, record))
             self.assertEqual((dest / 'licenses/lua-LICENSE.txt').read_bytes(), (ROOT / 'deps/lua/LICENSE.txt').read_bytes())

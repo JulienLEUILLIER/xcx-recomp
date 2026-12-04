@@ -39,6 +39,27 @@ Use the issue form. Include the port version and game update from the title line
 - Commit messages are plain sentences, without `feat:` or other prefixes.
 - AI-assisted code is welcome. You are responsible for having read and run it.
 
+## Running the tests
+
+CI runs the tests below on pull requests (the shader census test only when its own files change). None of them needs
+game files, so run the ones near your change before you push:
+
+- `python tools/ci_tests.py` runs the PR checks workflow's tests for your system (`.github/workflows/pr-checks.yml` has
+  the packages they need). `--list` shows them, and the tests it leaves out with the reason: most need game files or are
+  run by another workflow.
+- The tests another workflow runs are started one at a time, for example `python tests/mods_library_test.py -v`. The
+  workflows in `.github/workflows/` (`mod-tests.yml`, `bdat-merge-tests.yml`, `content-guard.yml`,
+  `shader-census.yml`) show the commands and the packages they install.
+
+Many tests build C or C++ and need clang: on Windows MSYS2 UCRT64's, with `C:\msys64\ucrt64\bin` on PATH; on Linux the
+one on PATH (for `tools/ci_tests.py` a newer one than Ubuntu 24.04's clang 18; CI uses LLVM 23). Of the tests the
+other workflows run, those that need clang skip their clang cases without it instead of failing, so run them with `-v`
+and look for a skip that names clang. All of them but `mod_state_test.py` also take the one `XCX_CLANG` names.
+
+Some tests link one runtime file against small stand-ins for the rest of the game. When a runtime file starts calling
+a function it didn't call before, search `tests/` for that file's name (`git grep -n ui_text.c tests`): a test that
+links it needs a stand-in for the new function too, or it fails with "undefined reference" or "undefined symbol".
+
 ## Code and docs
 
 - Code, comments, commit messages and documentation are in English.

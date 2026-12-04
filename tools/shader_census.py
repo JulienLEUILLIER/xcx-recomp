@@ -397,7 +397,7 @@ AOC_FILE_MAX = 1 << 30   # a loose add-on file larger than this is not read whol
 
 
 def aoc_shaders(aoc, workers=None):
-    """The shader programs of the add-on content extracted next to the RomFS (<install>/aoc/<index>/,
+    """The shader programs of the add-on content extracted next to the RomFS (<install>/aoc/<index>/, installer/steps.py
     Dlc): an archive pair (sts.arh + sts.ard) read like the base game's, and any other file read whole for shader
     containers, the way model files hold them. key -> (stage, control, code), and the counts."""
     shaders, counts = {}, defaultdict(int)
@@ -505,7 +505,7 @@ def inventory(romfs, exefs):
               flush=True)
         # The game's own model, map and effect shaders: what play draws with, so they count as startup shaders.
         add('ard', ARCHIVE[1], ((key, *v) for key, v in found.items()), True)
-    aoc = romfs.parent / 'aoc'   # the add-on content, beside romfs/ in the install folder
+    aoc = romfs.parent / 'aoc'   # the setup's add-on content, beside romfs/ in the install folder
     if aoc.is_dir():
         found, counts = aoc_shaders(aoc)
         print(f'aoc: {len(found)} unique programs; ' + ', '.join(f'{k} {v}' for k, v in sorted(counts.items())), flush=True)

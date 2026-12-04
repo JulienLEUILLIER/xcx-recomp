@@ -7,9 +7,12 @@
 // calls into a hook without that test. The one check that is not ours: ImGui's own test-engine item hooks
 // (IMGUI_ENABLE_TEST_ENGINE, tools/build_game.py) test ImGui's TestEngineHookItems flag at each item while the overlay
 // lays out a frame; only a plan with a padpress line sets it. Built with -DXCX_NO_TEST_HOOKS (tools/build_game.py
-// --no-test-hooks), TEST_HOOKS_ON() is the constant 0 and the compiler removes every site, ImGui's hooks are not built,
-// XCX_INI is not read, and the hook functions are left with no callers. test_world_loaded stays in use: the input
-// script's "every ... until world" lines (input.c) are not a test hook and work in every build.
+// --no-test-hooks), TEST_HOOKS_ON() is the constant 0 and the compiler removes every TEST_HOOKS_ON() site, ImGui's
+// hooks are not built, XCX_INI is not read, and the hook functions are left with no callers. test_world_loaded stays in
+// use: the input script's "every ... until world" lines (input.c) are not a test hook and work in every build.
+// The weather pin's two sites (patch set "weather", recomp/patches-upd.txt) are not TEST_HOOKS_ON() sites: they are the
+// patch sets' own switch test (rt_patch_on), off by default, and the generator writes them into every build, a
+// --no-test-hooks one included.
 #pragma once
 #include <stdint.h>
 
@@ -65,6 +68,18 @@ void test_hooks_window_reset(void);   // nvnWindowInitialize: a new window, so t
 int test_hooks_ui_hidden(const void *target_mem);
 void test_hooks_set_hide_ui(int on);
 int test_hooks_hide_ui_on(void);
+
+// The hooks' start-up, from boot.c behind TEST_HOOKS_ON() (each reads its keys and adds its frame work and plan lines).
+void test_time_init(void);      // time_of_day.c: XCX_TIME_OF_DAY*, plan line "time"
+void test_weather_init(void);   // weather.c, after rt_patches_init: XCX_WEATHER, plan line "weather"
+void test_world_probe_init(void);   // world_probe.c: the camera, the party leader, warp, jump, spots, turn
+// world_probe.c, behind TEST_HOOKS_ON(): every draw's vertex c3 binding (vk_exec_draw.c, the camera)
+void world_probe_note_draw(uint64_t addr, uint64_t size, uint64_t frame);
+
+// A picture of the presented frame a hook asks for (a saved spot's): boot.c rt_frame_presented writes it, without the
+// menu's overlay.
+void test_hooks_shot(const char *path);
+char *test_hooks_take_shot(void);   // the path asked for, once (the caller frees it); NULL none
 
 #ifdef __cplusplus
 }

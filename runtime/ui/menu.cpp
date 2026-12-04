@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vector>
 
 #include "imgui.h"
 #include "imgui_internal.h"   // SetFocusID, NavCursorVisible
@@ -32,6 +33,7 @@ extern "C" {
 extern "C" {
 #include "cfg.h"
 #include "cheats.h"
+#include "ov.h"
 #include "mods.h"
 #include "mod_settings.h"
 #include "mod_menu.h"
@@ -57,6 +59,8 @@ double frame_step_limit_hz(void);
 const char *vk_dlss_mode(void);   // vk_dlss.c: "DLAA", "Quality", ... as DLSS last ran; NULL while off
 int vk_dlss_wanted(void);
 int rt_day_length_state(void);
+int rt_battle_music_available(void);
+extern int vk_mirror_on;   // vk_memory.c: pools used as buffers get a device-local mirror (discrete GPU, or XCX_MEMORY=mirror|verify)
 extern const int rt_game_version;
 extern const char rt_game_name[];   // the game version shown, "2.0.0" (tools/build_game.py)
 extern const char rt_port_version[];
@@ -216,6 +220,8 @@ static int g_failed_flag() { return g_failed.load(std::memory_order_relaxed); }
 static int g_vk_ok;               // back end initialised for g_vk_fmt
 static VkFormat g_vk_fmt;
 static float g_font_scale;        // the scale of the uploaded font atlas; 0 when none is uploaded
+static const char *g_font_lang;   // the menu language the font atlas was built for
+static int g_font_game_zh;        // the atlas includes the text entry's Chinese labels (game language)
 static float g_style_scale;       // the scale the style was last sized for
 static ImGuiStyle g_base_style;   // the menu's style at 1080 lines
 static uint64_t g_last_ns;
@@ -306,6 +312,8 @@ static const struct { const char *lang; UiTextId name; } kCjk[] = {
 
 static int fonts_up(float scale) {
     enum { N = sizeof kCjk / sizeof *kCjk };
+    const char *lang = menu_lang();
+    bool game_zh = !strcmp(ui_text_lang(ov_language()), "zh-Hans");
     ImFontAtlas *fa = ImGui::GetIO().Fonts;
     fa->Clear();
     ImFontConfig fc;
@@ -318,6 +326,7 @@ static int fonts_up(float scale) {
         char path[512];
         uint64_t size = 0;
         if (!plat_font_path(kCjk[i].lang, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
+        if (size <= 100) { free(data[i]); data[i] = NULL; continue; }   // ImGui rejects font data this small
         merged++;
         ImFontGlyphRangesBuilder b;
         b.AddText(ui_text_in("en", kCjk[i].name));
@@ -327,13 +336,56 @@ static int fonts_up(float scale) {
         mc.FontDataOwnedByAtlas = false;
         fa->AddFontFromMemoryTTF(data[i], (int)size, 26.0f * scale, &mc, ranges[i].Data);
     }
+    // A Simplified Chinese menu needs every Chinese menu string; a cheat name or the menu's text entry (game language)
+    // can need some too. When nothing does, the language names above already have their glyphs, so skip the extra load.
+    uint8_t *zdata = NULL;
+    uint64_t zsize = 0;
+    ImVector<ImWchar> zr;
+    {
+        bool need = !strcmp(lang, "zh-Hans");
+        ImFontGlyphRangesBuilder b;
+        if (need)
+            for (int id = 0; id < UI_TEXT_COUNT; id++) b.AddText(ui_text_in("zh-Hans", (UiTextId)id));
+        for (int i = 0, n = cheats_count(); i < n; i++) {
+            const char *name = cheats_row(i).name;
+            for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+                if (*p < 0x80) continue;
+                b.AddText(name);
+                need = true;
+                break;
+            }
+        }
+        // The menu's text entry draws these with the game language (ui_text), not the menu language.
+        if (game_zh) {
+            static const UiTextId kTextEntry[] = {UI_SWKBD_TITLE, UI_SWKBD_PROMPT, UI_SWKBD_OK, UI_SWKBD_CANCEL,
+                                                  UI_SWKBD_SPACE, UI_SWKBD_BACKSPACE, UI_SWKBD_SHIFT,
+                                                  UI_SWKBD_MOMENTARY_SHIFT};
+            for (UiTextId id : kTextEntry) b.AddText(ui_text(id));
+            need = true;
+        }
+        if (need) {
+            char zpath[512];
+            zdata = plat_font_path("zh-Hans", zpath, sizeof zpath) ? plat_file_read(zpath, &zsize) : NULL;
+            if (zdata && zsize <= 100) { free(zdata); zdata = NULL; }   // ImGui rejects font data this small
+        }
+        if (zdata) {
+            b.BuildRanges(&zr);
+            ImFontConfig zc;
+            zc.MergeMode = true;
+            zc.FontDataOwnedByAtlas = false;
+            fa->AddFontFromMemoryTTF(zdata, (int)zsize, 26.0f * scale, &zc, zr.Data);
+        }
+    }
     vk_queue_lock();   // the upload submits on the queue and waits for it
     int ok = ImGui_ImplVulkan_CreateFontsTexture();
     vk_queue_unlock();
     fa->ClearInputData();   // the glyphs are in the texture: the font files and the pixels are not needed again
     fa->ClearTexData();
     for (uint8_t *d : data) free(d);
+    free(zdata);
     rt_log("menu: font atlas at %.1f px, language names from %d of %d system fonts", 26.0f * scale, merged, (int)N);
+    g_font_lang = lang;
+    g_font_game_zh = game_zh;
     g_font_scale = ok ? scale : 0;
     return ok;
 }
@@ -862,20 +914,25 @@ static void tab_game(float scale) {
     opt_toggle("XCX_CHEATS", UI_MENU_CHEATS, UI_MENU_CHEATS_DESC);
     opt_group(UI_MENU_LANG_GROUP);
     row_game_lang();
-    static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU};
-    opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, 3, UI_MENU_MENU_LANG_DESC);
+    static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU,
+                                     UI_MENU_LANGNAME_ZH_HANS};
+    opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, 4, UI_MENU_MENU_LANG_DESC);
     opt_group(UI_MENU_DAY_NIGHT_GROUP);   // the in-game clock and its light: Day length, Dawn and dusk, Night darkness
     row_day_length();
     row_dawn_dusk();
     opt_end();
 }
 
-// Sound: the volume and the voices' language.
+// Sound: the volume, the voices' language and when a fight changes the music.
 static void tab_sound(float scale) {
     opt_begin("##sound", scale);
     opt_slider("XCX_VOLUME", UI_MENU_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
     static const UiTextId voice[] = {UI_MENU_GAME_LANG_AUTO, UI_MENU_VOICE_JA, UI_MENU_VOICE_EN};
     opt_choice("XCX_VOICE_LANG", UI_MENU_VOICE_LANG, voice, 3, UI_MENU_VOICE_LANG_DESC);
+    if (!rt_battle_music_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    static const char *const bm_values[] = {"original", "big_fights"};
+    const char *bm_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_BATTLE_MUSIC_BIG)};
+    opt_choice_list("XCX_BATTLE_MUSIC", UI_MENU_BATTLE_MUSIC, bm_values, bm_names, 2, UI_MENU_BATTLE_MUSIC_DESC);
     opt_end();
 }
 
@@ -1098,12 +1155,13 @@ static const char *pad_layout_note(void) {
 static void tab_controls(float scale) {
     opt_begin("##controls", scale);
     static const char *const glyph_values[] = {"auto","original","playstation","xbox","steam","keyboard"};
-    static const char *const glyph_names[] = {"Automatic","Nintendo Switch","PlayStation","Xbox","Steam Controller","Keyboard/Mouse"};
+    const char *glyph_names[] = {menu_text(UI_MENU_GLYPH_AUTOMATIC), "Nintendo Switch", "PlayStation", "Xbox",
+                                 menu_text(UI_MENU_GLYPH_STEAM), menu_text(UI_MENU_GLYPH_KEYBOARD)};
     if (!glyph_build_supported()) opt_disable_next(UI_MENU_GLYPH_UNSUPPORTED);
     opt_choice_list("XCX_GLYPH_STYLE", UI_MENU_GLYPH_STYLE, glyph_values, glyph_names, GLYPH_STYLE_COUNT,
                     UI_MENU_GLYPH_STYLE_DESC);
     static const char *const appearance_values[] = {"colored","standard"};
-    static const char *const appearance_names[] = {"Colored","Standard"};
+    const char *appearance_names[] = {menu_text(UI_MENU_GLYPH_COLORED), menu_text(UI_MENU_GLYPH_STANDARD)};
     if (!glyph_build_supported()) opt_disable_next(UI_MENU_GLYPH_UNSUPPORTED);
     opt_choice_list("XCX_GLYPH_APPEARANCE", UI_MENU_GLYPH_APPEARANCE, appearance_values, appearance_names, 2,
                     UI_MENU_GLYPH_APPEARANCE_DESC);
@@ -1128,6 +1186,135 @@ static UiTextId cheat_note(const CheatRow &c) {
     return UI_TEXT_COUNT;
 }
 
+// Built-in cheats that set one thing to different values (tools/data/cheats/EC4ED46BBC4A9EBB.txt): each group is one
+// row, Off or one of its cheats, in place of a row per cheat. They change the same game code, so only one of them acts
+// at a time (tools/cheats.py clashes; the Movement Speed cheats are combined, and the fastest acts). The row switches
+// the cheats themselves, so cheats-enabled.txt keeps its lines. tests/cheats_groups_test.py checks the names against
+// the cheat list.
+struct CheatChoice { const char *cheat, *shown; };
+struct CheatGroup {
+    const char *label;
+    UiTextId desc;
+    CheatChoice choices[12];   // ends at the first empty one
+};
+static const CheatGroup kCheatGroups[] = {
+    {"Movement Speed", UI_CHEATS_GROUP_SPEED,
+     {{"Movement Speed x2", "x2"}, {"Movement Speed x3", "x3"}, {"Movement Speed x4", "x4"}}},
+    {"Soul Voice Prompts", UI_CHEATS_GROUP_SOUL_VOICE,
+     {{"Slow Soul Voice Prompts", "Slow"}, {"Slower Soul Voice Prompts", "Slower"}}},
+    {"Affinity", UI_CHEATS_GROUP_AFFINITY,
+     {{"Affinity +250", "+250"}, {"Affinity +500", "+500"}, {"Affinity +1000", "+1000"}}},
+    {"Class Rank EXP", UI_CHEATS_GROUP_CLASS_EXP, {{"Class Rank EXP x4", "x4"}, {"Class Rank EXP x16", "x16"}}},
+    {"EXP", UI_CHEATS_GROUP_EXP,
+     {{"EXP x0 (no EXP)", "x0"}, {"EXP x5", "x5"}, {"EXP x10", "x10"}, {"EXP x40", "x40"}}},
+    {"Damage Dealt", UI_CHEATS_GROUP_DAMAGE,
+     {{"Damage Dealt x4", "x4"}, {"Damage Dealt x16", "x16"}, {"One-Hit Kill", "One-Hit Kill"}}},
+    {"Enemy Stats", UI_CHEATS_GROUP_ENEMY_STATS,
+     {{"Enemy Stats x0.5", "x0.5"}, {"Enemy Stats x2", "x2"}, {"Enemy Stats x3", "x3"}}},
+    {"Chests Always", UI_CHEATS_GROUP_CHESTS, {{"Silver Chests Always", "Silver"}, {"Gold Chests Always", "Gold"}}},
+    {"Drops Only", UI_CHEATS_GROUP_DROPS,
+     {{"Ground Weapons Only", "Ground Weapons"}, {"Ground Armor Only", "Ground Armor"},
+      {"Skell Weapons Only", "Skell Weapons"}, {"Skell Armor Only", "Skell Armor"}}},
+    {"Ground Weapon Type", UI_CHEATS_GROUP_WEAPON_TYPE,
+     {{"Weapon Type: Assault Rifles", "Assault Rifles"}, {"Weapon Type: Sniper Rifles", "Sniper Rifles"},
+      {"Weapon Type: Dual Guns", "Dual Guns"}, {"Weapon Type: Gatling Guns", "Gatling Guns"},
+      {"Weapon Type: Rayguns", "Rayguns"}, {"Weapon Type: Psycho Launchers", "Psycho Launchers"},
+      {"Weapon Type: Longswords", "Longswords"}, {"Weapon Type: Javelins", "Javelins"},
+      {"Weapon Type: Dual Swords", "Dual Swords"}, {"Weapon Type: Shields", "Shields"},
+      {"Weapon Type: Knives", "Knives"}, {"Weapon Type: Photon Sabers", "Photon Sabers"}}},
+};
+enum { CHEAT_GROUPS = sizeof kCheatGroups / sizeof *kCheatGroups, CHEAT_GROUP_MAX = 12 };
+
+static bool cheat_label(const char *name) {   // "--- Combat ---": a group label of the cheat list
+    size_t len = strlen(name);
+    return len > 8 && !strncmp(name, "--- ", 4) && !strcmp(name + len - 4, " ---");
+}
+
+// Where the groups' cheats are among the n rows: rows[g][k] the row of choice k (-1 not found), size[g] the choices,
+// and group[i] the group row i is drawn in (-1 its own row). A group with a cheat that is missing, can't run, is a
+// master code, had a write refused or waits for buttons keeps a row per cheat, so each shows its own state and note.
+struct CheatGroupRows {
+    int rows[CHEAT_GROUPS][CHEAT_GROUP_MAX], size[CHEAT_GROUPS];
+    std::vector<int> group;
+};
+
+static void cheat_group_rows(int n, CheatGroupRows &out) {
+    out.group.assign((size_t)n, -1);
+    bool ok[CHEAT_GROUPS];
+    for (int g = 0; g < CHEAT_GROUPS; g++) {
+        int k = 0;
+        while (k < CHEAT_GROUP_MAX && kCheatGroups[g].choices[k].cheat) out.rows[g][k++] = -1;
+        out.size[g] = k;
+        ok[g] = k > 1;
+    }
+    for (int i = 0; i < n; i++) {
+        CheatRow c = cheats_row(i);
+        if (strcmp(c.source, CHEATS_BUILTIN)) continue;
+        for (int g = 0; g < CHEAT_GROUPS; g++)
+            for (int k = 0; k < out.size[g]; k++)
+                if (out.rows[g][k] < 0 && !strcmp(c.name, kCheatGroups[g].choices[k].cheat)) {
+                    out.rows[g][k] = i;
+                    if (c.master || c.refused || c.buttons || (c.state != CHEAT_OK && c.state != CHEAT_PATCHED))
+                        ok[g] = false;
+                }
+    }
+    for (int g = 0; g < CHEAT_GROUPS; g++) {
+        for (int k = 0; k < out.size[g]; k++)
+            if (out.rows[g][k] < 0) ok[g] = false;
+        for (int k = 0; ok[g] && k < out.size[g]; k++) out.group[(size_t)out.rows[g][k]] = g;
+    }
+}
+
+// The cheats that change the same code as the given rows (cheats_clash_names), ending in "and N more" where they do
+// not all fit in out. Returns how many there are.
+static int cheat_clash_list(const int *rows, int nrows, char *out, size_t cap) {
+    char more[96];
+    snprintf(more, sizeof more, menu_text(UI_CHEATS_CLASH_MORE), 999);   // room for the ending, kept free below
+    size_t keep = cap > strlen(more) + 1 ? cap - strlen(more) : 0;
+    if (cap) out[0] = 0;
+    int shown = 0, n = cheats_clash_names(rows, nrows, out, keep, &shown);
+    if (n && !shown) return 0;   // not even one name fits (a name of about 1000 bytes): no note rather than an empty one
+    if (n > shown) {
+        size_t len = strlen(out);
+        snprintf(out + len, cap - len, menu_text(UI_CHEATS_CLASH_MORE), n - shown);
+    }
+    return n;
+}
+
+// The row of group g: Off, or the choice that is on. More than one can be on only where the cheats combine
+// (Movement Speed: the fastest acts, the last of the list), so the last one on is shown, and a pick switches the others
+// off. Clashing cheats are down to one at load already (cheats.c settle_clashes).
+static void cheat_group_row(int g, const CheatGroupRows &gr) {
+    const CheatGroup &grp = kCheatGroups[g];
+    const char *names[CHEAT_GROUP_MAX + 1];
+    names[0] = menu_text(UI_MENU_OFF);
+    int cur = 0, size = gr.size[g];
+    for (int k = 0; k < size; k++) {
+        names[k + 1] = grp.choices[k].shown;
+        if (cheats_row(gr.rows[g][k]).enabled) cur = k + 1;
+    }
+    char desc[2048];
+    int len = snprintf(desc, sizeof desc, "%s%s", menu_text(grp.desc), menu_text(UI_CHEATS_GROUP_NOTE));
+    CheatRow c = cheats_row(gr.rows[g][cur ? cur - 1 : 0]);   // the cheat behind the choice (Off: the first)
+    if (cur && len > 0 && len < (int)sizeof desc)   // by its name in the cheat list, which can say more
+        len += snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_GROUP_NOW), c.name);
+    UiTextId note = cheat_note(c);   // the chest note, also while Off: both chest cheats have it
+    if (note != UI_TEXT_COUNT && len > 0 && len < (int)sizeof desc)
+        len += snprintf(desc + len, sizeof desc - len, "%s", menu_text(note));
+    // Cheats outside the group on the same code (a mod's copy of one of them): a pick here switches them off, and
+    // switching one of them on leaves this row at Off (cheats_set), so the row says why.
+    char clash[1024];
+    if (cheat_clash_list(gr.rows[g], size, clash, sizeof clash) && len > 0 && len < (int)sizeof desc)
+        snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_GROUP_CLASH), clash);
+    char id[32];
+    snprintf(id, sizeof id, "##cheatgroup%d", g);
+    int nv = opt_choice_text(id, grp.label, desc, names, size + 1, cur);
+    if (nv < 0) return;
+    for (int k = 0; k < size; k++)   // off first, so the one switched on is never undone by a clash of the others
+        if (k + 1 != nv && cheats_row(gr.rows[g][k]).enabled) cheats_set(gr.rows[g][k], 0);
+    if (nv) cheats_set(gr.rows[g][nv - 1], 1);
+}
+
 // ---- Cheats: the built-in cheats or each mod folder's (cheats.c), one list at a time when there are both, so a
 // player's own cheats are not at the end of the long built-in list. Nothing here is a setting: the rows are built from
 // the cheat files and cheats-enabled.txt keeps them.
@@ -1140,10 +1327,10 @@ static void tab_cheats(float scale) {
     int counts[2] = {0, 0};   // rows a player can see: built-in, from cheat files
     for (int i = 0; i < n; i++) {
         CheatRow c = cheats_row(i);
-        size_t len_name = strlen(c.name);
-        bool label = len_name > 8 && !strncmp(c.name, "--- ", 4) && !strcmp(c.name + len_name - 4, " ---");
-        if (!label && c.state != CHEAT_HIDDEN) counts[strcmp(c.source, CHEATS_BUILTIN) != 0]++;
+        if (!cheat_label(c.name) && c.state != CHEAT_HIDDEN) counts[strcmp(c.source, CHEATS_BUILTIN) != 0]++;
     }
+    CheatGroupRows gr;
+    cheat_group_rows(n, gr);
     static int shown = -1;   // 0 built-in, 1 cheat files; first the player's own when there are any
     if (shown < 0 || !counts[shown]) shown = counts[1] ? 1 : 0;
     if (counts[0] && counts[1]) {
@@ -1161,14 +1348,29 @@ static void tab_cheats(float scale) {
             opt_text_raw(c.source);
             if (!strcmp(c.source, CHEATS_BUILTIN)) opt_text(UI_CHEATS_CREDITS);
         }
-        size_t len_name = strlen(c.name);   // "--- Combat ---": a group label of the cheat list
-        if (len_name > 8 && !strncmp(c.name, "--- ", 4) && !strcmp(c.name + len_name - 4, " ---")) {
-            snprintf(line, sizeof line, "%.*s", (int)(len_name - 8), c.name + 4);
+        if (cheat_label(c.name)) {   // "--- Combat ---": a group label of the cheat list
+            // A label over one group row alone (Force Ground Weapon Type) is left out: the row names it.
+            int only = -2;
+            for (int j = i + 1; j < n; j++) {
+                CheatRow r = cheats_row(j);
+                if (strcmp(r.source, c.source) || cheat_label(r.name)) break;
+                if (r.state == CHEAT_HIDDEN) continue;
+                int g = gr.group[(size_t)j];
+                only = g >= 0 && (only == -2 || only == g) ? g : -1;
+                if (only < 0) break;
+            }
+            if (only >= 0) continue;
+            snprintf(line, sizeof line, "%.*s", (int)(strlen(c.name) - 8), c.name + 4);
             opt_group_raw(line);
             continue;
         }
         if (c.state == CHEAT_HIDDEN) continue;   // a code cave, a restore or a note: nothing of its own to switch
-        char id[32], desc[1024];
+        int g = gr.group[(size_t)i];
+        if (g >= 0) {   // one row for the group, where its first cheat is
+            if (gr.rows[g][0] == i) cheat_group_row(g, gr);
+            continue;
+        }
+        char id[32], desc[2048];
         snprintf(id, sizeof id, "##cheat%d", i);
         int builtin = !strcmp(c.source, CHEATS_BUILTIN);
         bool runs = c.state == CHEAT_OK || c.state == CHEAT_PATCHED;
@@ -1188,7 +1390,10 @@ static void tab_cheats(float scale) {
             len += snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_BUTTONS), (unsigned)c.buttons);
         UiTextId note = cheat_note(c);
         if (note != UI_TEXT_COUNT && len > 0 && len < (int)sizeof desc)
-            snprintf(desc + len, sizeof desc - len, "%s", menu_text(note));
+            len += snprintf(desc + len, sizeof desc - len, "%s", menu_text(note));
+        char clash[1024];   // the cheats it is one choice with: switching it on switches them off (cheats_set)
+        if (runs && cheat_clash_list(&i, 1, clash, sizeof clash) && len > 0 && len < (int)sizeof desc)
+            snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_CLASH_NOTE), clash);
         if (c.state == CHEAT_WRITES_CODE || c.state == CHEAT_UNSUPPORTED) opt_disable_next(UI_CHEATS_NOTE_CODE);
         else if (c.state == CHEAT_NOT_BUILT) opt_disable_next(UI_CHEATS_NOTE_SETUP);
         else if (c.state == CHEAT_MALFORMED) opt_disable_next(UI_CHEATS_NOTE_BAD);
@@ -1197,7 +1402,10 @@ static void tab_cheats(float scale) {
             cheats_set(i, !c.enabled);
     }
     opt_group(UI_CHEATS_WHERE);
-    if (opt_button("##cheats_reload", UI_CHEATS_RELOAD, UI_CHEATS_RELOAD_DESC)) cheats_reload();
+    if (opt_button("##cheats_reload", UI_CHEATS_RELOAD, UI_CHEATS_RELOAD_DESC)) {
+        cheats_reload();
+        g_font_scale = 0;   // the atlas may need the glyphs of the reloaded names
+    }
     if (cheats_other_builds()) {
         snprintf(line, sizeof line, menu_text(UI_CHEATS_OTHER_BUILDS), cheats_other_builds());
         opt_text_raw(line);
@@ -1247,10 +1455,16 @@ static bool validation_layer_present(void) {
 
 // Every setting the menu shows back to its default (the environment's keys stay), written to xcx.ini.
 static void reset_all(void) {
-    const char *keys[128];
     int n = 0;
-    for (const CfgMeta *m; n < 128 && (m = cfg_meta_at(n)); n++) keys[n] = m->key;
+    while (cfg_meta_at(n)) n++;
+    const char **keys = (const char **)malloc((size_t)(n ? n : 1) * sizeof *keys);
+    if (!keys) {
+        rt_log("menu: out of memory, no setting was reset");
+        return;
+    }
+    for (int i = 0; i < n; i++) keys[i] = cfg_meta_at(i)->key;
     int done = cfg_reset(keys, n);
+    free(keys);
     opt_save_soon();
     rt_log("menu: reset %d settings to their defaults", done);
 }
@@ -1414,6 +1628,9 @@ static void tab_advanced(float scale) {
     opt_toggle("XCX_REPLAY_ASYNC", UI_MENU_REPLAY_ASYNC, UI_MENU_REPLAY_ASYNC_DESC);
     if (cfg_bool("XCX_REPLAY_ASYNC")) {   // a sub-row: the snapshot exists only with the replay on its own thread
         opt_indent_next();
+        // It copies mirrored pools (vk_memory.c mirror_mode). Whether pools are mirrored is this start's answer, as GPU
+        // memory mode applies after a restart too.
+        if (!vk_mirror_on) opt_disable_next(UI_MENU_MIRROR_COW_NO_MIRROR);
         opt_toggle("XCX_MIRROR_COW", UI_MENU_MIRROR_COW, UI_MENU_MIRROR_COW_DESC);
     }
     opt_toggle("XCX_FREE_CORES", UI_MENU_FREE_CORES, UI_MENU_FREE_CORES_DESC);
@@ -1429,7 +1646,8 @@ static void tab_advanced(float scale) {
     row_threads("XCX_LIB_PREBUILD_THREADS", UI_MENU_LIB_PREBUILD_THREADS, UI_MENU_LIB_PREBUILD_THREADS_DESC);
     opt_toggle("XCX_PIPE_PREBUILD", UI_MENU_PIPE_PREBUILD, UI_MENU_PIPE_PREBUILD_DESC);
     row_threads("XCX_PREWARM_XLATE", UI_MENU_PREWARM_XLATE, UI_MENU_PREWARM_XLATE_DESC);
-    opt_toggle("XCX_GPL", UI_MENU_GPL, UI_MENU_GPL_DESC);
+    static const UiTextId dyn[] = {UI_MENU_AUTO, UI_MENU_OFF, UI_MENU_ON};   // unset (the driver decides), 0, 1
+    opt_choice("XCX_GPL", UI_MENU_GPL, dyn, 3, UI_MENU_GPL_DESC);
     opt_toggle("XCX_SHADER_PREPARE", UI_MENU_SHADER_PREPARE, UI_MENU_SHADER_PREPARE_DESC);
     {
         static const char *const vals[] = {"", "1", "2", "4", "8", "16"};   // cfg.c: 1..16
@@ -1465,7 +1683,6 @@ static void tab_advanced(float scale) {
     opt_group(UI_MENU_GROUP_VULKAN);
     if (!validation_layer_present() && !cfg_bool("XCX_VK_VALIDATION")) opt_disable_next(UI_MENU_VK_VALIDATION_MISSING);
     opt_toggle("XCX_VK_VALIDATION", UI_MENU_VK_VALIDATION, UI_MENU_VK_VALIDATION_DESC);
-    static const UiTextId dyn[] = {UI_MENU_AUTO, UI_MENU_OFF, UI_MENU_ON};   // unset, 0, 1
     opt_choice("XCX_VK_DYN_VERTEX", UI_MENU_VK_DYN_VERTEX, dyn, 3, UI_MENU_VK_DYN_VERTEX_DESC);
     opt_choice("XCX_VK_DYN_A2C", UI_MENU_VK_DYN_A2C, dyn, 3, UI_MENU_VK_DYN_A2C_DESC);
     opt_toggle("XCX_VK_SUBGROUP_PIN", UI_MENU_VK_SUBGROUP_PIN, UI_MENU_VK_SUBGROUP_PIN_DESC);
@@ -2938,7 +3155,7 @@ static void perf_draw(const MenuTarget *t, float scale) {
     dl->AddText(ImVec2(p.x + pad, p.y + pad), IM_COL32(255, 255, 255, 235), g_perf_text);
 }
 
-// While the shader seed is prepared in the background (gfx_shader_prepare_start): a small line in the top
+// While the setup's shader seed is prepared in the background (gfx_shader_prepare_start): a small line in the top
 // left corner, so a player who sees objects appear late knows why and that it ends. Nothing once it is done.
 static bool prep_active(int *pct) {
     int64_t done = 0, total = 0;
@@ -3002,6 +3219,9 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     uint64_t t0 = plat_now_ns();
     if (!g_ctx_ok) make_context();
     float scale = menu_scale(t->height);
+    bool game_zh = !strcmp(ui_text_lang(ov_language()), "zh-Hans");
+    if (!g_font_lang || strcmp(g_font_lang, menu_lang()) || g_font_game_zh != game_zh)
+        g_font_scale = 0;   // the atlas is for another language
     if (!vk_up(t) || (g_font_scale != scale && !fonts_up(scale))) {
         rt_log("menu: Dear ImGui Vulkan back end set-up failed; the menu stays closed");
         g_failed.store(1);

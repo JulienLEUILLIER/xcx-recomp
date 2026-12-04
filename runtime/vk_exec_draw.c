@@ -2084,6 +2084,45 @@ static int rain_droplets_hidden(VkExec *ex) {
     return t && t->width == 32 && t->height == 32 && t->depth == 6;
 }
 
+// XCX_HIDE_UI (test_hooks.c test_hooks_ui_hidden) skips the draws into a presented window image, which are the game's
+// interface, except the one draw that brings the 3D scene into that image. Which draw that is depends on the path the
+// scene takes (2.0.0, measured at 2560x1440, 2026-12-01):
+// - Render scale "game", 50 or 75: the game's FXAA, which also scales the scene up, draws into the window image in a
+//   pass of its own (vk_dlss.c, "where DLSS runs"). With DLSS on, DLSS has already written the image and skips it.
+// - Render scale 100 (the "scenefull" patch, resolution.c scene_scale): FXAA (or DLSS) writes an image of its own, and
+//   a plain full-screen copy then draws it into the window image as the first draw of the interface's pass.
+//   (Measured with a log of the draws hide UI skipped, on a field view.)
+// In both cases it is the frame's first draw into a window image. It is recognized by its program's guest code, as
+// fx_program does, and kept only as that first draw, so an interface draw that shares one of the programs is still
+// skipped. A frame counts from the present (vk_backend.c present_image calls vk_exec_hide_ui_frame), which runs in the
+// order the draws are prepared, with or without the replay thread, as vk_dlss_frame does. A miss (another game version)
+// skips the scene too, as before: the hidden picture is black, except where DLSS writes the window image itself (DLSS on,
+// render scale game, 50 or 75, no supersampling).
+static const struct { uint64_t fs; uint32_t len; uint64_t vs; } HIDE_UI_SCENE[] = {
+    {0xa48df9b30bd5f4e7ull, 1792, 0x8759c749c4ff093bull},   // FXAA and the scaling
+    {0x6e1de8851041584full, 256, FX_BLOOM_VS},              // the copy at render scale 100
+};
+static int hide_ui_seen;   // a draw into a window image since the last present (the thread that prepares the draws)
+
+void vk_exec_hide_ui_frame(void) { hide_ui_seen = 0; }
+
+static int hide_ui_skips(VkExec *ex) {
+    int first = !hide_ui_seen;
+    hide_ui_seen = 1;
+    const uint8_t *ctl, *code, *vc;
+    uint32_t len, vl;
+    if (!first || !find_stage(ex->prog, NVN_STAGE_FS, &ctl, &code, &len)) return 1;
+    uint64_t fh = 0;
+    for (int i = 0; i < (int)(sizeof HIDE_UI_SCENE / sizeof HIDE_UI_SCENE[0]); i++) {
+        if (len != HIDE_UI_SCENE[i].len) continue;
+        if (!fh) fh = guest_fnv(code, len);
+        if (fh == HIDE_UI_SCENE[i].fs && find_stage(ex->prog, NVN_STAGE_VS, &ctl, &vc, &vl) &&
+            guest_fnv(vc, vl) == HIDE_UI_SCENE[i].vs)
+            return 0;
+    }
+    return 1;
+}
+
 // The bound fragment c3 as the draw reads it: the game sends these blocks with inline uniform updates, which op_update_ub
 // copies into the buffer's GPU copy, so guest memory may not hold it. From the latest inline update that covers it, else
 // the copy taken at the submit call (vk_usnap), else guest memory. 0: not readable.
@@ -2235,7 +2274,8 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     }
     if (!vs || (has_fs && !fs)) return 0;
     if (has_fs && rain_droplets_hidden(ex)) return 0;   // the camera rain droplets, when the setting hides them
-    if (TEST_HOOKS_ON() && __atomic_load_n(&g_test_hide_ui, __ATOMIC_RELAXED) && ex->color[0].tex && test_hooks_ui_hidden(ex->color[0].tex->mem))
+    if (TEST_HOOKS_ON() && __atomic_load_n(&g_test_hide_ui, __ATOMIC_RELAXED) && ex->color[0].tex &&
+        test_hooks_ui_hidden(ex->color[0].tex->mem) && hide_ui_skips(ex))
         return 0;   // XCX_HIDE_UI
     int fx_ovr = 0;   // the Effects rows: a c3 copy bound for this draw (Bloom's, the lighting's floor)
     VkDescriptorBufferInfo fx_info = {0};
@@ -2344,6 +2384,8 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
         B.st = s, B.st_valid = 1;
     }
     vk_bokeh_draw(ex);         // the scene projection, while far bokeh is on (vk_bokeh.c)
+    if (TEST_HOOKS_ON())       // the camera for the test hooks (world_probe.c)
+        world_probe_note_draw(ex->ubo[0][0].addr, ex->ubo[0][0].size, __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED));
     vk_dlss_draw(ex, count);   // the scene camera and the jitter (vk_dlss.c)
     vk_mvsurvey_draw(ex);
     vk_mvprev_draw(ex);

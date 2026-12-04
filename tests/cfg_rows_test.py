@@ -139,6 +139,17 @@ class CfgRows(unittest.TestCase):
                          ('env_u', 'key'), ('env_zero', 'key')):
             self.assertEqual(need.get(fn), what, fn)
 
+    def test_reset_all_has_no_row_cap(self):
+        # The menu's Reset all walks cfg_meta_at; a fixed-size key array (or a loop bound) would silently leave out
+        # every row past its size once the table grows.
+        text = (ROOT / 'runtime' / 'ui' / 'menu.cpp').read_text(encoding='utf-8', errors='replace')
+        m = re.search(r'^static void reset_all\(void\) \{(.*?)^\}', text, re.M | re.S)
+        self.assertTrue(m, 'reset_all not found in runtime/ui/menu.cpp')
+        body = m.group(1)
+        self.assertIn('cfg_meta_at', body)
+        self.assertIsNone(re.search(r'\[\s*\d+\s*\]', body), 'reset_all copies keys into a fixed-size array')
+        self.assertIsNone(re.search(r'[<>]=?\s*\d+\b', body), 'reset_all stops its walk at a fixed row count')
+
     def test_cfg_c_builds_the_listed_rows(self):
         cc = clang()
         if not cc:
