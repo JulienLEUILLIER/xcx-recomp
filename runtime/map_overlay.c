@@ -399,7 +399,6 @@ static int nlines, lines_dropped;
 static char **held;                   // log lines of a build attempt that may be redone (combine), logged once it isn't
 static int nheld, held_cap, holding;
 static struct { uint8_t used, which; } handles[NH];   // which: as which_of (0/1 header, 2/3 data, 4+ collision)
-static int handles_open;
 
 static char **grow_ptrs(char **p, int *cap, int n) {
     if (n < *cap) return p;
@@ -2038,7 +2037,6 @@ int map_overlay_open(const char *path, uint64_t *out) {
         if (!handles[j].used) {
             handles[j].used = 1;
             handles[j].which = (uint8_t)w;
-            handles_open++;
             plat_mutex_unlock(&lock);
             *out = MAP_OVERLAY_HANDLE_BASE + (uint64_t)j;
             return 1;
@@ -2135,7 +2133,6 @@ void map_overlay_close(uint64_t h) {
     if (ok) {
         ok = handles[h - MAP_OVERLAY_HANDLE_BASE].used;
         handles[h - MAP_OVERLAY_HANDLE_BASE].used = 0;
-        handles_open -= ok;
     }
     plat_mutex_unlock(&lock);
     if (!ok) rt_fatal("map pieces: close of invalid file handle %#llx", (unsigned long long)h);

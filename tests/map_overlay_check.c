@@ -151,7 +151,9 @@ int main(int argc, char **argv) {
     char line[400];
     int out = 0;
     for (int i = 0; map_overlay_line(i, line, sizeof line, &out); i++) printf("line%s %s\n", out ? "!" : "", line);
-    printf("open %d after the closes\n", handles_open);
+    int still_open = 0;
+    for (int j = 0; j < NH; j++) still_open += handles[j].used;
+    printf("open %d after the closes\n", still_open);
     printf("changed %d\n", map_overlay_changed());
     const char *touch = getenv("TOUCH");   // a pieces.txt changed while the game runs: applies at the next start
     if (touch) {
