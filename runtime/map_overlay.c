@@ -2175,8 +2175,10 @@ int map_overlay_changed(void) {
         if (k >= nmods || strcmp(mods[k].id, ids[i]) || mods[k].pieces_size != size || mods[k].pieces_time != time) return 1;
         for (int p = 0; p < mods[k].npaths; p++) {   // its pieces, replaced (or one missing put in) with pieces.txt
             const Piece *x = &mods[k].paths[p];     // left as it was
-            char found[1400];   // looked for as check_files looks (any case)
-            if (x->missing && find_ci(mods[k].dir, x->name, found, sizeof found, NULL)) return 1;
+            char found[1400];   // looked for as check_files looks (any case, a file)
+            int kind;
+            if (x->missing && find_ci(mods[k].dir, x->name, found, sizeof found, &kind) && kind == PLAT_FS_FILE)
+                return 1;
             if (x->host[0] && x->len && !same_file(x->host, (int64_t)x->len, x->time)) return 1;
         }
         k++;

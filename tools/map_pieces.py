@@ -338,7 +338,7 @@ def named_before(out):
         return set()
     if not text.startswith('xcx-map-pieces '):
         return set()
-    return {t for line in text.splitlines() for t in line.split('#')[0].split()
+    return {t for line in text.split('\n') for t in tokens(line.split('#')[0])
             if t.endswith(('.xbc1', '.bin')) and safe_path(t)}
 
 
@@ -837,9 +837,14 @@ def parse(folder, game_hash):
                 return None
             coli[s] = {'made': None, 'bodies': None}
         return coli[s]
-    txt = find_ci(folder, 'pieces.txt') or os.path.join(folder, 'pieces.txt')   # found as the runtime finds it
-    raw = readb(txt)
-    if len(raw) > MAX_PIECES_TXT or b'\0' in raw:
+    txt = find_ci(folder, 'pieces.txt')   # found as the runtime finds it
+    if not txt or not os.path.isfile(txt):
+        raise Left('no pieces.txt')
+    try:
+        raw = readb(txt) if os.path.getsize(txt) <= MAX_PIECES_TXT else None
+    except OSError:
+        raw = None
+    if raw is None or len(raw) > MAX_PIECES_TXT or b'\0' in raw:
         raise Left("pieces.txt can't be read, is over %d MB or has a NUL byte" % (MAX_PIECES_TXT >> 20))
     first = True
     for n, line in enumerate(raw.split(b'\n'), 1):
