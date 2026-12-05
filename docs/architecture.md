@@ -110,8 +110,10 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   (MacNativeGames' sites); `resolution.c` sets them from `output_res` and `render_scale` and grows the texture heap
   and the application pool to match. When the window is larger than the output, `vk_fsr.c` runs AMD FSR 1 (EASU,
   RCAS) on the present.
-- DLSS (`vk_dlss.c`, `upscaler = dlss`, read at start; ported from TotK Recomp's `vk_dlaa.c`). NVIDIA DLSS through the
-  driver's NGX core loaded at run time (no SDK code compiled in), with `nvngx_dlss.dll` next to the exe. It replaces the
+- DLSS (`upscaler = dlss`, read at start; ported from TotK Recomp's `vk_dlaa.c`). NVIDIA DLSS through the driver's
+  NGX core loaded at run time (no SDK code compiled in), with `nvngx_dlss.dll` next to the exe. `vk_upscale.c` is the
+  part any temporal upscaler shares (the frame analysis, jitter, motion vectors, bias mask, work images and output
+  pass); `vk_dlss.c` is the NGX backend behind its `VkUpscaler` interface (`vk_upscale.h`). It replaces the
   game's FXAA draw, which is also its scaling draw: DLSS reads the post-processed light target at the scene size and
   writes the output-sized picture the interface is drawn over (DLAA at render scale 100, upscaling below). The scene's
   draws get a sub-pixel Halton viewport jitter (full-screen draws excepted); camera motion vectors are reprojected from
@@ -127,7 +129,7 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   blur radius from each pixel's distance (the scene depth through the scene camera block's projection), a disc gather
   that keeps sharp near objects out of the blur and weighs bright taps more (bokeh), and a full-size blend that keeps
   the game's own pixels where the radius is under half a pixel, blitted back into the light target. Its scene
-  detection follows `vk_dlss_pass`; the interface is drawn later, so it stays sharp. The sky (depth exactly 1) stays
+  detection follows `vk_upscale_pass`; the interface is drawn later, so it stays sharp. The sky (depth exactly 1) stays
   sharp unless `bokeh_sky = 1`. The clouds, drawn over it without depth by one program (recognised by its guest code
   hash in `vk_exec_draw.c`), get their own row (`bokeh_clouds`): at their first draw the open render pass is ended and
   the light target copied, and copied again when the next pass begins; the difference is a cloud mask.

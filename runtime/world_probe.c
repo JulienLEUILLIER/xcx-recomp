@@ -2,8 +2,8 @@
 // moving the party (a warp to coordinates, the game's own fast travel by jump id, a saved test spot), for tests that
 // need a place and a view. Test plan lines drive it; with no test key set none of it runs.
 //
-// The camera. The scene's draws share one 0x300-byte vertex c3 block (vk_dlss.c "the scene camera block"): rows 0-2 the
-// view (3x4, world to view), rows 3-6 an OpenGL projection (row 6 = (0, 0, -1, 0)), rows 7-10 the view-projection.
+// The camera. The scene's draws share one 0x300-byte vertex c3 block (vk_upscale.c "the scene camera block"): rows 0-2
+// the view (3x4, world to view), rows 3-6 an OpenGL projection (row 6 = (0, 0, -1, 0)), rows 7-10 the view-projection.
 // vk_exec_draw hands every draw's c3 binding here (world_probe_note_draw, behind TEST_HOOKS_ON()) while the capture is
 // on; per frame the perspective block the most draws used is the scene camera (light shadow cameras are perspective
 // too, but draw less), and its view gives the camera position (-R^T t) and the way it looks (-row 2: the view looks

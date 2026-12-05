@@ -56,8 +56,8 @@ void vk_queue_lock(void);
 void vk_queue_unlock(void);
 void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
-const char *vk_dlss_mode(void);   // vk_dlss.c: "DLAA", "Quality", ... as DLSS last ran; NULL while off
-int vk_dlss_wanted(void);
+const char *vk_upscale_mode(void);   // vk_upscale.c: "DLAA", "Quality", ... as DLSS last ran; NULL while off
+const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss"), NULL none
 int rt_day_length_state(void);
 int rt_battle_results_available(void);
 int rt_battle_music_available(void);
@@ -2396,18 +2396,19 @@ static void perf_label(UiTextId label, const ImVec4 &c) {
 
 static float perf_gb(float mb) { return mb < 0 ? -1 : mb / 1024; }
 
-// The temporal upscaler that ran last (vk_dlss.c vk_dlss_mode): DLAA when DLSS draws at the game resolution (render
-// scale 100), DLSS with its quality mode, or off. The Scaling line is only how the present fits the picture to the
-// window, so with DLAA running it said "none (1:1)" and nothing said DLAA ran (#222). Upscaler = dlss chosen while the
-// game runs starts after a restart (vk_dlss_wanted); the line says so, as XC3's overlay does.
+// The temporal upscaler that ran last (vk_upscale.c vk_upscale_mode): DLAA when DLSS draws at the game resolution
+// (render scale 100), DLSS with its quality mode, or off. The Scaling line is only how the present fits the picture to
+// the window, so with DLAA running it said "none (1:1)" and nothing said DLAA ran (#222). Upscaler = dlss chosen while
+// the game runs starts after a restart (vk_upscale_started); the line says so, as XC3's overlay does.
 static void perf_upscaler(char *b, size_t n) {
     char run[48];
-    const char *mode = vk_dlss_mode();
+    const char *mode = vk_upscale_mode();
     if (mode && !strcmp(mode, "DLAA")) snprintf(run, sizeof run, "%s", menu_text(UI_MENU_OV_TUP_DLAA));
     else if (mode && *mode) snprintf(run, sizeof run, "%s %s", menu_text(UI_MENU_UPSCALER_DLSS), mode);
     else if (mode) snprintf(run, sizeof run, "%s", menu_text(UI_MENU_UPSCALER_DLSS));
     else snprintf(run, sizeof run, "%s", menu_text(UI_MENU_OV_TUP_OFF));
-    if (!strcmp(cfg_value("XCX_UPSCALER"), "dlss") && !vk_dlss_wanted())
+    const char *started = vk_upscale_started();
+    if (!strcmp(cfg_value("XCX_UPSCALER"), "dlss") && !(started && !strcmp(started, "dlss")))
         snprintf(b, n, menu_text(UI_MENU_OV_FMT_TUP_PENDING), run, menu_text(UI_MENU_UPSCALER_DLSS));
     else snprintf(b, n, "%s", run);
 }
