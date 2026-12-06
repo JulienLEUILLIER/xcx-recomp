@@ -28,6 +28,7 @@ KNOWN_TOP = {'bdat', 'chr', 'sound', 'movie'}
 DOC_SUFFIXES = {'.txt', '.md', '.pdf', '.rtf', '.doc', '.docx', '.htm', '.html', '.url', '.nfo', '.ini', '.json',
                 '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.mp4', '.zip', '.rar', '.7z'}
 MAP_HEADER = 'map/ma9990.wismhd'   # the game's map header, which a mod's map pieces change
+REGION_RASTER = 'zone/zone0001.atr'   # the world's region map, which a mod's region paint files paint
 SHOWN = 12   # names a note lists before "and N more"
 
 
@@ -63,9 +64,15 @@ class Plan:
         return sorted(g for g in self.files.values() if is_map_piece(g))
 
     @property
+    def paint_files(self):
+        """Region paint files (zone/zone0001/<name>.json, as tools/region_paint.py writes them): installed as they
+        come, painted onto the game's region map when the game starts, never game files of their own."""
+        return sorted(g for g in self.files.values() if is_paint_file(g))
+
+    @property
     def new_files(self):
-        """The added files that are not JSON tables or map pieces."""
-        return [g for g in self.added if not is_table_json(g) and not is_map_piece(g)]
+        """The added files that are not JSON tables, map pieces or region paint files."""
+        return [g for g in self.added if not is_table_json(g) and not is_map_piece(g) and not is_paint_file(g)]
 
 
 def is_table_json(game_path):
@@ -81,17 +88,27 @@ def is_map_piece(game_path):
     return len(parts) == 3 and parts[0] == 'map' and parts[1] == 'ma9990.pieces' and parts[2] != ''
 
 
+def is_paint_file(game_path):
+    """A region paint file, zone/zone0001/<name>.json, which the game paints onto its region map zone/zone0001.atr
+    (docs/region-paint.md). Matched in any case, as the game finds it; a file deeper in the folder is not one."""
+    parts = game_path.lower().split('/')
+    return (len(parts) == 3 and parts[0] == 'zone' and parts[1] == 'zone0001' and parts[2].endswith('.json')
+            and len(parts[2]) > 5)
+
+
 def table_target(game_path):
     """The bdat file a JSON table belongs to: 'bdat/us/common_ms/X.json' -> 'bdat/us/common_ms.bdat'."""
     return game_path.rsplit('/', 1)[0] + '.bdat'
 
 
 def in_game(game_path, game):
-    """Whether a path is a game file, a JSON table of one, or a map piece of the game's map."""
+    """Whether a path is a game file, a JSON table of one, a map piece of the game's map or a paint file of its
+    region map."""
     if not game:
         return False
     return (game_path in game or is_table_json(game_path) and table_target(game_path) in game
-            or is_map_piece(game_path) and MAP_HEADER in game)
+            or is_map_piece(game_path) and MAP_HEADER in game
+            or is_paint_file(game_path) and REGION_RASTER in game)
 
 
 def is_title_id(name):
@@ -279,6 +296,8 @@ def describe(p, cat):
         lines.append(cat('layout.bdat_json', count=len(p.tables)))
     if p.map_pieces:
         lines.append(cat('layout.map_pieces', count=len(p.map_pieces)))
+    if p.paint_files:
+        lines.append(cat('layout.region_paint', count=len(p.paint_files)))
     for reason in ('exefs', 'doc', 'outside'):
         left = [name for name, why in p.left_out if why == reason]
         if left:
@@ -289,4 +308,4 @@ def describe(p, cat):
 def needs_confirm(p):
     """Whether the player should see the plan before anything is written: anything but a plain romfs archive whose
     files are all the game's."""
-    return p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.map_pieces) or any(why == 'outside' for _, why in p.left_out)
+    return p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.map_pieces) or bool(p.paint_files) or any(why == 'outside' for _, why in p.left_out)

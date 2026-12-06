@@ -100,6 +100,9 @@ what is in `mods/`:
 - A map mod's pieces, `map/ma9990.pieces/` (`pieces.txt` and the chunk files it names), are installed as they come
   and put together with the game's map by the game at start-up. The layout check counts them as the game's when
   `map/ma9990.wismhd` is a game file, so they are named as map pieces, not as files the game lacks.
+- A region mod's paint files, `zone/zone0001/<name>.json` ([region-paint.md](region-paint.md)), are installed as they
+  come and painted onto the game's region map by the game at start-up. The layout check counts them as the game's
+  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks.
 - `python -m installer.mods --dest DIR install ID --file A --file B` installs a library entry from downloaded files
   from a console, as the window does.
 - Archives: zip through Python's `zipfile`, RAR 4 and 5 through `bin/xcx-unpack` (`installer/unpack.c` over the RAR
