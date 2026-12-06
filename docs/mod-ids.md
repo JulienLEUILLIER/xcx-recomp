@@ -156,8 +156,10 @@ exact, a local number only where the census knows the column.
 - When a moved mod's table can't be served moved (the merge fails), the game reads that mod's own numbers there while
   the mod state uses the numbers given; the log says so.
 - Only data tables are rewritten. Other files that hold these numbers (the world raster `zone/zone0001.atr`, whose
-  cells hold region ids; a zone's placement files; layouts; map files) are used as the mod has them: a moved region's
-  cells in a mod's own raster keep its old id, and two mods with the same such file still clash by priority.
+  cells hold region ids; layouts; map files) are used as the mod has them: a moved region's cells in a mod's own
+  raster keep its old id, and two mods with the same such file still clash by priority. A zone's placement files are
+  combined label by label ([placement-files.md](placement-files.md)), the numbers in a whole copy kept as they are;
+  a spawn group written as JSON names a mod's enemy row as `"@row:<name>"`.
 - One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 252 tables; past either, the
   rest get no number, with a line. A row name is one name across tables (`@row:` names no table).
 - The records file is per profile (per game folder). A save copied to another computer with another records file may
