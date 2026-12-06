@@ -5,6 +5,7 @@ the raster's edge, region names, and files that are left out. No game data: the 
     python tests/region_paint_test.py        (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
 """
 import json
+import math
 import os
 import shutil
 import struct
@@ -310,6 +311,35 @@ class AuthorTool(unittest.TestCase):
         paint, _ = self.run_tool('mask', '--region', '7', '--image', str(pgm), '--affine', '20,0,200,0,20,300')
         # land: x 240..280, z 300..340: cell centers 245..275 (cols 1024..1027), 305..335 (rows 1030..1033)
         self.assertEqual(paint['runs'], [[r, 1024, 4, 7] for r in range(1030, 1034)])
+
+    def test_mask_rotated_and_mirrored(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest('needs numpy')
+        # An L-shaped mask (8 x 8 pixels of 20 m), mirrored and turned by 28.8 degrees as a bake's land mask is placed
+        # on a chart: x = s (cos c px + sin c py) + X0, z = s (sin c px - cos c py) + Z0. That matrix is its own
+        # inverse up to s^2, so the test finds each cell's pixel without the tool's code; the L's arms tell a mirrored
+        # placement from a turned one.
+        c, sc, x0, z0 = math.radians(28.8), 20.0, 100.0, 200.0
+        land = lambda px, py: 0 <= px < 8 and 0 <= py < 8 and (px < 2 or py >= 6)
+        pgm = self.dir / 'l.pgm'
+        pgm.write_bytes(b'P5 8 8 255' + bytes([10]) + bytes(255 if land(px, py) else 0 for py in range(8) for px in range(8)))
+        affine = [sc * math.cos(c), sc * math.sin(c), x0, sc * math.sin(c), -sc * math.cos(c), z0]
+        paint, _ = self.run_tool('mask', '--region', '9', '--image', str(pgm), '--affine', ','.join(map(repr, affine)))
+        got = {(r, col) for r, col0, n, v in paint['runs'] for col in range(col0, col0 + n)}
+        g = self.rp.Grid(None)
+        want = set()
+        for r in range(g.row(z0 - 300), g.row(z0 + 300) + 1):
+            for col in range(g.col(x0 - 300), g.col(x0 + 300) + 1):
+                dx, dz = g.x_of(col) - x0, g.z_of(r) - z0
+                px = (math.cos(c) * dx + math.sin(c) * dz) / sc
+                py = (math.sin(c) * dx - math.cos(c) * dz) / sc
+                if land(math.floor(px), math.floor(py)):
+                    want.add((r, col))
+        self.assertGreater(len(want), 80)   # 28 land pixels of 400 m2: some 110 cells
+        self.assertEqual(got, want)
+        self.assertTrue(all(v == 9 for *_, v in paint['runs']))
 
     def test_bad_inputs(self):
         def refused(*args, text):

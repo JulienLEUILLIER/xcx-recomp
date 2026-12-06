@@ -93,7 +93,9 @@ python tools/region_paint.py info all.json
 - `polygon`: every cell whose center lies inside the polygon (X,Z points in world meters, or a JSON file of
   `[[x, z], ...]`).
 - `mask`: every cell whose center falls on a mask pixel of at least `--threshold` (128) in `--channel` (the last: alpha,
-  or the gray). `--affine A,B,C,D,E,F` maps a pixel (px, py) to world `x = A px + B py + C`, `z = D px + E py + F`.
+  or the gray). `--affine A,B,C,D,E,F` maps a pixel (px, py) to world `x = A px + B py + C`, `z = D px + E py + F`;
+  any invertible map works, turned or mirrored (a mask turned by angle c and mirrored is `s cos c, s sin c, X0, s sin c,
+  -s cos c, Z0` for pixels of s meters).
   Masks need numpy, and Pillow for PNG (PGM and PPM without it).
 - `--into` starts from an existing paint file, so later shapes paint over earlier ones.
 - `info`: the cells per region and their world extent.
