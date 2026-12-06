@@ -387,7 +387,7 @@ class ModState(unittest.TestCase):
 
     def test_region_ids_the_zone_table_keys_story_zones_by_are_not_handed_out(self):
         # 80, 90 and 100 key story versions of the game's zones in gimmick/world_info.bin: a region that names one
-        # moves, and a record of one from an earlier build gives it up
+        # moves, and a record of one is dropped
         prof = Path(self.tmp.name) / 'profile'
         prof.mkdir(exist_ok=True)
         (prof / 'mod-ids.txt').write_text('region - 90 story old\n')
@@ -400,6 +400,11 @@ class ModState(unittest.TestCase):
         for name in ('old', 'new', 'far'):
             self.assertNotIn(got[name], (80, 90, 100), (name, rec))
             self.assertIn(f'mod ids: story: region "{name}" moves from', '\n'.join(out))
+        self.assertIn('mod ids: story\'s region "old" gives up 90', '\n'.join(out))
+        self.assertNotIn('region - 90 story old', rec)                   # the old record is gone, not just outranked
+        out, rec2 = self.handed(f'get 1 {FLAG}')                         # the next start keeps the new numbers
+        self.assertNotIn('moves from', '\n'.join(out))
+        self.assertEqual(sorted(rec2), sorted(rec))
 
     def test_a_damaged_records_file_is_kept_and_its_bad_lines_ignored(self):
         prof = Path(self.tmp.name) / 'profile'

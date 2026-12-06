@@ -15,6 +15,8 @@
 //   region ids, so the mod that is on keeps its land; the one that is off moves when it comes back;
 // - records of a mod that is on for names its mod.json no longer declares are dropped (a renamed name takes its
 //   number back);
+// - region ids 80, 90 and 100 are never handed out (the game's zone table, gimmick/world_info.bin, keys story
+//   versions of its zones by them);
 // - the numbers are kept in <profile>/mod-ids.txt; when a kind runs out, the oldest records of mods that are off give
 //   theirs back.
 // The data table merge (runtime/bdat_merge.c) then moves each mod's numbers in its tables before they are combined,
@@ -192,12 +194,23 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
 #define SET(B, X) ((B)[(X) >> 3] |= (uint8_t)(1u << ((X) & 7)))
 #define CLR(B, X) ((B)[(X) >> 3] &= (uint8_t)~(1u << ((X) & 7)))
     // region ids the game's zone table keys story versions by (REGION_RESERVED) are never handed out: marked taken
-    // before any record holds them, so a record of one (from a build before this rule) moves
+    // before any record holds them, and a record of one, written before they were kept back, is dropped, so its name
+    // gets a free number below
     {
         uint8_t *rb;
         SPACE(BDAT_ID_REGION, 0, rb);
         for (uint32_t v = ID_RANGE[BDAT_ID_REGION][0]; rb && v <= ID_RANGE[BDAT_ID_REGION][1]; v++)
             if (REGION_RESERVED(v)) SET(rb, v);
+        for (int r = 0; r < *nrecs;) {
+            if (recs[r].kind != BDAT_ID_REGION || !REGION_RESERVED(recs[r].number)) {
+                r++;
+                continue;
+            }
+            logf_(log, ctx, 1, "mod ids: %s's region \"%s\" gives up %u (the game's zone table uses it)", recs[r].mod,
+                  recs[r].name, recs[r].number);
+            memmove(&recs[r], &recs[r + 1], (size_t)(*nrecs - r - 1) * sizeof *recs);
+            (*nrecs)--;
+        }
     }
     // who holds a number: the first record of it
     if (!(holder = malloc((size_t)(cap ? cap : 1) * sizeof *holder))) goto done;
