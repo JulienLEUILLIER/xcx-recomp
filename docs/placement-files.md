@@ -80,8 +80,8 @@ Spawn groups, for the enemy spawn file (`arrangement_enemypopdata/<any>.json`):
 - `like` (needed in a file that has groups; a group without it there leaves out its JSON file, with a line): the
   game's group the new one is a copy of, by its number in the file (from 0). Its other words (spawn and despawn
   distances, switches) are kept; pick a group that behaves as yours should. Word 30 of a group is 1 for a group that
-  waits for a story script to spawn it, and 0 for one that spawns on its own. Copy a group with word 30 at 0, or set
-  it with `"words": {"30": 0}`. A point's +0 doesn't gate spawning.
+  waits for a story script to spawn it, and 0 for one that may spawn on its own. Copy a group with word 30 at 0, or
+  set it with `"words": {"30": 0}`. A point's +0 doesn't gate spawning.
 - `enemies`: one to three `[row, rate]` pairs (the others cleared). A row is the enemy table's row number, or
   `"@row:<name>"` for a row the mod adds and names in its `mod.json` ([mod-ids.md](mod-ids.md)).
 - `count` (word 6), `level` (`[lowest, highest]`, words 12 and 13), `words` (any other word by its number:
@@ -104,8 +104,11 @@ size comes from the magic: 20 for 'GMNP' and 'GMIP', 152 for 'GMEP', 16 for the 
 any other file, but with nothing to copy a new record is the fields given on zeros, so it needs `x`, `y`, `z`, `size`
 as a list of three, `kind` and `type`; one without them is refused with the reason. A new label is its name on zeros;
 a 20-byte one then carries the zone, the number of the file's `gimmick/<zone>` folder, at +16. A spawn group in an
-enemy spawn file with no groups starts as zeros, so word 30 is 0 and it spawns on its own; it needs `enemies` and
-`count` (`like` is not given), and its points need the same fields as a new record. The same holds for the points
+enemy spawn file with no groups starts as zeros; it needs `enemies` and `count` (`like` is not given), and its points
+need the same fields as a new record. Zeros are not enough for it to appear: word 30 at 0 is needed but its other
+words matter too, and a group of zeros never spawns. Give it the words a self-spawning field group has, for example
+those of an ordinary group of Primordia's: `"words": {"7": 2, "11": 1, "15": 4, "29": 1, "36": 1}` (word 15 is 6, 8
+or 10 in many groups). What each of these words does on its own is not known yet. The same holds for the points
 of a group in an enemy spawn file that has groups but no records: with no point to copy they are the fields given on
 zeros.
 
