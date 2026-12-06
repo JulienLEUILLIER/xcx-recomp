@@ -215,7 +215,10 @@ static int valid_id(const char *id, size_t n) {
 }
 
 // Rebuilds the file map from the list file's text (NUL-terminated).
+static uint32_t generation;   // bumped at each rebuild: the enabled list changed, or a mod was updated in place
+
 static void rebuild(const char *list) {
+    __atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED);
     Walk w = {0};
     int mods = 0;
     char line[256], ids[MOD_CAP][65];
@@ -644,6 +647,13 @@ static int guest_string(uint64_t p, char *out, size_t cap) {
     return n >= 2 && n < cap - 1;
 }
 
+// The scene, from what the game loads: the title screen's scene (ev/title/) at boot and at each
+// return to the title; the world's map information and collision once a save is loaded or a new game started.
+static int at_title;            // the last of those was a title file
+static uint32_t world_loads;    // world files loaded after a title file: one per load of the world
+int romfs_mods_at_title(void) { return __atomic_load_n(&at_title, __ATOMIC_RELAXED); }
+uint32_t romfs_mods_world_loads(void) { return __atomic_load_n(&world_loads, __ATOMIC_RELAXED); }
+
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     maybe_reload();
     // One entry, then the empty string that ends the list. Thread-local: the archive walks it right away on this thread.
@@ -656,11 +666,16 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     // In the world or at the title screen, from what the game loads (a file trace of boot, a save loaded, Return to
     // Title): the world's map information and collision come only once a save is loaded or a new game started, and
     // the title's scene (ev/title/) at boot and at each return to the title.
-    if (!strncmp(one, "ev/title/", 9)) __atomic_store_n(&in_world, 0, __ATOMIC_RELAXED);
-    else if (!strcmp(one, "gimmick/world_info.bin") || !strncmp(one, "map/mapcoli/", 12))
+    if (!strncmp(one, "ev/title/", 9)) {
+        __atomic_store_n(&in_world, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&at_title, 1, __ATOMIC_RELAXED);
+    } else if (!strcmp(one, "gimmick/world_info.bin") || !strncmp(one, "map/mapcoli/", 12)) {
         __atomic_store_n(&in_world, 1, __ATOMIC_RELAXED);
+        if (__atomic_exchange_n(&at_title, 0, __ATOMIC_RELAXED)) __atomic_add_fetch(&world_loads, 1, __ATOMIC_RELAXED);
+    }
     // The world map's files, when an enabled mod has map pieces: served by runtime/map_overlay.c (map_overlay_claims),
-    // ahead of any mod's whole copy
+    // ahead of any mod's whole copy, a higher mod's too: a whole header can't be combined with pieces, and the pieces of
+    // every enabled mod (that one's included) are what the served file is built from
     if (map_overlay_claims(one)) {
         one[strlen(one) + 1] = 0;
         return (uint64_t)(uintptr_t)one;
@@ -726,7 +741,11 @@ static int read_enabled(char (*ids)[65], int cap) {
 
 const char *romfs_mods_dir(void) { return mods_root() ? root : NULL; }
 
+int romfs_mods_enabled(char (*ids)[65], int cap) { return mods_root() ? read_enabled(ids, cap) : 0; }
+uint32_t romfs_mods_generation(void) { return __atomic_load_n(&generation, __ATOMIC_RELAXED); }
+
 void romfs_mods_reload(void) {
+    __atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED);
     plat_mutex_lock(&check_lock);
     list_len_seen = -2;   // rebuilt from the list at the next check even when its bytes are the same
     plat_mutex_unlock(&check_lock);

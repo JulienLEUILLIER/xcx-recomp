@@ -308,6 +308,8 @@ EDGES = [
     ('no-file', MADE + "chunk wismhd propvd 0 0 missing.xbc1 100\n", {}, 'missing.xbc1 is missing or not a file'),
     ('no-made', "xcx-map-pieces 1\nset wismhd terrain 1 0 u32 5\n", {}, 'pieces.txt has no made-from line for wismhd'),
     ('device', MADE + "chunk wismhd propvd 0 0 aux.xbc1 100\n", {}, 'pieces.txt line 3: file aux.xbc1: not a plain path'),
+    ('tilde', MADE + "chunk wismhd propvd 0 0 con~1.bin 100\n", {}, 'pieces.txt line 3: file con~1.bin: not a plain'),
+    ('subdir', MADE + "chunk wismhd propvd 0 0 sub/c.xbc1 100\n", {}, 'pieces.txt line 3: file sub/c.xbc1: not a plain'),
     ('wrong-size', MADE + "chunk wismhd propvd 0 0 c.xbc1 999\n", {'c.xbc1': 'chunk'},
      "pieces.txt line 3: c.xbc1 is not an xbc1 chunk of the line's unpacked size"),
     ('too-big', MADE + "add wismhd texture x\nset wismhd texture 1 16 u8 @texture:+x 300\n", {},
@@ -417,11 +419,13 @@ class MapOverlayTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_check(self, mods, out, touch=None):
+    def run_check(self, mods, out, touch=None, put=None):
         out.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, GAME=str(self.game.dir), MODS=str(mods))
         if touch:
             env['TOUCH'] = str(touch)
+        if put:
+            env['PUT'] = str(put)
         r = subprocess.run([str(self.exe), str(out)], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn('FAIL', r.stdout, r.stdout + r.stderr)
@@ -477,10 +481,17 @@ class MapOverlayTest(unittest.TestCase):
         tool = [sys.executable, str(ROOT / 'tools/map_pieces.py')]
         top = mods / 'top' / 'romfs' / 'map' / 'ma9990.pieces'
         top.mkdir(parents=True)
+        # an earlier make's pieces.txt and piece, and a file make didn't write: make deletes only the earlier piece
+        (top / 'pieces.txt').write_text('xcx-map-pieces 1\nchunk wismhd terrain 1 52 stale.xbc1 10\n')
+        (top / 'stale.xbc1').write_bytes(b'old')
+        (top / 'keep.bin').write_bytes(b'not a piece of this tool')
         edits = ['--game', str(g.dir), '--map', str(edited / 'hd'), str(edited / 'da'), '--nav', str(edited / 'vh'),
                  str(edited / 'vd'), '--coli', str(edited / 'top' / 'mapcoli' / 'ma00a_grd.wihkar')]
         r = subprocess.run(tool + ['make', str(top)] + edits, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((top / 'stale.xbc1').exists())
+        self.assertTrue((top / 'keep.bin').exists())
+        (top / 'keep.bin').unlink()
         text = (top / 'pieces.txt').read_text()
         self.assertIn('add wismhd texture n0', text)
         self.assertIn('fix group-1-52.xbc1 204 u16 texture +n0 3', text)   # the texture list
@@ -613,6 +624,7 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('line! old: map pieces left out: pieces.txt line 2: made for another game version', out)
         self.assertIn('line! whole: its whole map/ma9990.wismhd is left out', out)
         self.assertIn('line low: 8 map entries (3 added), 1 lost to higher mods', out)
+        self.assertIn('open 0 after the closes', out)
         self.assertIn('changed 0', out)
         self.assertIn('changed-after 1', out)
 
@@ -652,6 +664,29 @@ class MapOverlayTest(unittest.TestCase):
         self.assertEqual((self.tmp / 'later-out' / 'ma00a_grd.wihkar').read_bytes(), built['ma00a_grd'][0])
         self.assertEqual(built['ma00a_grd'][1:], (1, 0, 1))
         self.assertIn('line second: 0 map entries (0 added), 0 lost to higher mods; 1 collision body', out)
+
+    def test_one_pair_and_a_missing_piece(self):
+        # a mod that changes only the map: the navmesh pair is not served (a whole copy of it would load); a mod left
+        # out for a missing piece: putting the piece in while the game runs asks for a restart
+        g = self.game
+        mods = self.tmp / 'pair'
+        made = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(g.hd), mp.xxh64(g.hd))
+        d = mods / 'maponly' / 'romfs' / 'map' / 'ma9990.pieces'
+        d.mkdir(parents=True)
+        (d / 'pieces.txt').write_text(made + 'set wismhd terrain 1 0 u32 5\n')
+        m = mods / 'gone' / 'romfs' / 'map' / 'ma9990.pieces'
+        m.mkdir(parents=True)
+        (m / 'pieces.txt').write_text(made + 'chunk wismhd propvd 0 0 p.xbc1 100\n')
+        (mods / 'romfs-enabled.txt').write_text('maponly\ngone\n')
+        out = self.run_check(mods, self.tmp / 'pair-out', put=m / 'p.xbc1')
+        self.assertIn('state 1', out)
+        self.assertNotIn('closed wismhd', out)
+        self.assertNotIn('closed wismda', out)
+        self.assertIn('closed winvhe', out)
+        self.assertIn('closed winvda', out)
+        self.assertIn('line! gone: map pieces left out: p.xbc1 is missing or not a file', out)
+        self.assertIn('changed 0', out)
+        self.assertIn('changed-put 1', out)
 
 
 if __name__ == '__main__':
