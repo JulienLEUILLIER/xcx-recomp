@@ -96,7 +96,7 @@ python tools/region_paint.py info all.json
   or the gray). `--affine A,B,C,D,E,F` maps a pixel (px, py) to world `x = A px + B py + C`, `z = D px + E py + F`;
   any invertible map works, turned or mirrored (a mask turned by angle c and mirrored is `s cos c, s sin c, X0, s sin c,
   -s cos c, Z0` for pixels of s meters).
-  Masks need numpy, and Pillow for PNG (PGM and PPM without it).
+  Masks need no extra packages for PGM and PPM files; other images (PNG and the like) need Pillow.
 - `--into` starts from an existing paint file, so later shapes paint over earlier ones.
 - `info`: the cells per region and their world extent.
 

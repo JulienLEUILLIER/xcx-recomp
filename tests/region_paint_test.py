@@ -301,10 +301,6 @@ class AuthorTool(unittest.TestCase):
         self.assertIn([1001, 1005, 5, '@region:reef'], paint['runs'])
 
     def test_mask(self):
-        try:
-            import numpy  # noqa: F401
-        except ImportError:
-            self.skipTest('needs numpy')
         # a 4 x 2 gray image, 20 m pixels from x 200, z 300: the right half is land
         pgm = self.dir / 'm.pgm'
         pgm.write_bytes(b'P5 4 2 255\n' + bytes([0, 0, 255, 255, 0, 0, 255, 255]))
@@ -313,10 +309,6 @@ class AuthorTool(unittest.TestCase):
         self.assertEqual(paint['runs'], [[r, 1024, 4, 7] for r in range(1030, 1034)])
 
     def test_mask_rotated_and_mirrored(self):
-        try:
-            import numpy  # noqa: F401
-        except ImportError:
-            self.skipTest('needs numpy')
         # An L-shaped mask (8 x 8 pixels of 20 m), mirrored and turned by 28.8 degrees as a bake's land mask is placed
         # on a chart: x = s (cos c px + sin c py) + X0, z = s (sin c px - cos c py) + Z0. That matrix is its own
         # inverse up to s^2, so the test finds each cell's pixel without the tool's code; the L's arms tell a mirrored
@@ -348,12 +340,6 @@ class AuthorTool(unittest.TestCase):
             self.assertIn(text, str(e.exception))
         refused('polygon', '--region', '7', '--points', '0,0 inf,0 0,10', text='finite')
         pgm = self.dir / 'short.pgm'
-        try:
-            import numpy  # noqa: F401
-        except ImportError:   # the mask needs numpy, and says so
-            pgm.write_bytes(b'P5 4 2 255' + bytes([10]) + bytes(8))
-            refused('mask', '--region', '7', '--image', str(pgm), '--affine', '20,0,0,0,20,0', text='needs numpy')
-            return
         pgm.write_bytes(b'P5 4 2 255' + bytes([10]) + bytes(5))
         refused('mask', '--region', '7', '--image', str(pgm), '--affine', '20,0,0,0,20,0', text='shorter than')
         pgm.write_bytes(b'P5 4 2')

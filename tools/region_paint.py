@@ -19,7 +19,7 @@ The grid (--grid): "world" (default), the game's world raster, 2000 x 2000 cells
 col = trunc(trunc(x) / 10) + 1000 and row = trunc(trunc(z) / 10) + 1000 (rounded toward zero, as the game's lookup
 does; the cells at 1000 are 20 m wide, from -10 to 10). Or "W,H": a raster of another size centered the same way.
 
-Masks need numpy and Pillow (PNG) or a PGM/PPM file (numpy only).
+Masks read 8-bit PGM/PPM files as they are, and other images (PNG...) through Pillow.
 """
 import argparse
 import json
@@ -131,16 +131,14 @@ def paint_polygon(cells, grid, pts, region):
     return n
 
 
-def need_numpy():
-    try:
-        import numpy
-    except ImportError:
-        raise SystemExit('mask needs numpy (pip install numpy)')
-    return numpy
+class Image8:
+    """An 8-bit image: w x h pixels of ch bytes, rows top to bottom."""
+
+    def __init__(self, w, h, ch, data):
+        self.w, self.h, self.ch, self.data = w, h, ch, data
 
 
 def read_pnm(path, data, head):
-    np = need_numpy()
     fields, pos = [], 2
     while len(fields) < 3:
         while pos < len(data) and data[pos:pos + 1].isspace():
@@ -163,11 +161,10 @@ def read_pnm(path, data, head):
     need = w * h * ch
     if pos >= len(data) or len(data) - pos - 1 < need:
         raise SystemExit('%s: the file is shorter than its header says' % path)
-    return np.frombuffer(data, np.uint8, need, pos + 1).reshape(h, w, ch)
+    return Image8(w, h, ch, data[pos + 1:pos + 1 + need])
 
 
 def read_image(path):
-    np = need_numpy()
     with open(path, 'rb') as f:
         data = f.read()
     if data[:2] in (b'P5', b'P6'):   # PGM / PPM, 8-bit
@@ -179,43 +176,40 @@ def read_image(path):
     im = Image.open(path)
     if im.mode in ('P', 'PA', 'LA', 'CMYK', 'YCbCr', '1'):
         im = im.convert('RGBA')
-    a = np.asarray(im)
-    if a.dtype != np.uint8:
-        raise SystemExit('%s: only 8-bit images (this one is %s)' % (path, a.dtype))
-    return a.reshape(a.shape[0], a.shape[1], -1)
+    ch = {'L': 1, 'RGB': 3, 'RGBA': 4}.get(im.mode)
+    if ch is None:
+        raise SystemExit('%s: only 8-bit images (this one is %s)' % (path, im.mode))
+    return Image8(im.width, im.height, ch, im.tobytes())
 
 
 def paint_mask(cells, grid, img, affine, region, channel, threshold):
-    import numpy as np
     a, b, c, d, e, f = affine
     det = a * e - b * d
     if abs(det) < 1e-12:
         raise SystemExit('the affine has no inverse')
-    h, w = img.shape[:2]
-    if not -img.shape[2] <= channel < img.shape[2]:
-        raise SystemExit('--channel %d: the image has %d channel(s)' % (channel, img.shape[2]))
-    m = img[:, :, channel] >= threshold
+    w, h, ch, data = img.w, img.h, img.ch, img.data
+    if not -ch <= channel < ch:
+        raise SystemExit('--channel %d: the image has %d channel(s)' % (channel, ch))
+    channel %= ch
     # the cells to look at: those under the mask's corners' box
     cx = [a * px + b * py + c for px in (0, w) for py in (0, h)]
     cz = [d * px + e * py + f for px in (0, w) for py in (0, h)]
     c0, c1, r0, r1 = grid.col(min(cx)), grid.col(max(cx)), grid.row(min(cz)), grid.row(max(cz))
-    cols = np.arange(c0, c1 + 1)
-    xs = np.array([grid.x_of(int(k)) for k in cols])
+    xs = [(k, grid.x_of(k) - c) for k in range(c0, c1 + 1)]
+    floor = math.floor
     n = 0
     for row in range(r0, r1 + 1):
-        z = grid.z_of(row)
-        # world -> pixel: the inverse of the affine, then the pixel the point falls in
-        px = (e * (xs - c) - b * (z - f)) / det
-        py = (-d * (xs - c) + a * (z - f)) / det
-        ix, iy = np.floor(px).astype(np.int64), np.floor(py).astype(np.int64)
-        ok = (ix >= 0) & (ix < w) & (iy >= 0) & (iy < h)
-        hit = np.zeros(len(cols), bool)
-        hit[ok] = m[iy[ok], ix[ok]]
-        if hit.any():
-            line = cells.setdefault(row, {})
-            for col in cols[hit]:
-                line[int(col)] = region
-            n += int(hit.sum())
+        dz = grid.z_of(row) - f
+        line = None
+        for col, dx in xs:
+            # world -> pixel: the inverse of the affine, then the pixel the point falls in
+            ix = floor((e * dx - b * dz) / det)
+            iy = floor((-d * dx + a * dz) / det)
+            if 0 <= ix < w and 0 <= iy < h and data[(iy * w + ix) * ch + channel] >= threshold:
+                if line is None:
+                    line = cells.setdefault(row, {})
+                line[col] = region
+                n += 1
     return n
 
 
