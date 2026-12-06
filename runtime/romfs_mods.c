@@ -20,6 +20,11 @@
 // which then stands in for the top mod's copy. When it can't be merged, the top mod's copy is served as before (or,
 // with only JSON tables, the game's own copy). The game reads them only at start-up, so a list changed later can be
 // merged ahead for the next start (romfs_mods_premerge).
+//
+// A zone's placement files (gimmick/<zone>/arrangement_*.gimk) are combined the same way (docs/placement-files.md):
+// when two or more enabled mods have the file, or any has records for it as JSON
+// (gimmick/<zone>/arrangement_<x>/<any>.json). The game opens them at map loads; the combine runs when the archive
+// asks whether a mod has the file, so one that can't be made leaves the game reading its own.
 #include "mod_ids.h"
 #include "romfs_mods.h"
 #include <ctype.h>
@@ -50,7 +55,7 @@ typedef struct {
 
 // A data table merged since the last rebuild: its key and the file served for it (NULL: none).
 typedef struct { char *key, *path; } Merged;
-#define MERGED_CAP 16
+#define MERGED_CAP 128   // data tables, and a zone's placement files for every zone with mods
 #define STARTED_CAP 64         // data table files the game reads at start-up, with or without a mod's copy
 
 static PlatMutex lock = PLAT_MUTEX_INIT;   // guards files / nfiles (shared for lookups)
@@ -119,9 +124,17 @@ static int ends(const char *s, const char *tail) {
     return n > t && !strcmp(s + n - t, tail);
 }
 
-// A data table (bdat/....bdat) or a table of one as bdat-toolset JSON (bdat/.../<table>.json).
+// A zone's placement file (gimmick/<zone>/arrangement_*.gimk), or (tail ".json") a file of its records in its folder.
+static int in_gimmick(const char *key, const char *tail) {
+    return !strncmp(key, "gimmick/", 8) && strstr(key, "/arrangement_") && ends(key, tail);
+}
+static int is_gimk(const char *key) { return in_gimmick(key, ".gimk"); }
+
+// A data table (bdat/....bdat) or a table of one as bdat-toolset JSON (bdat/.../<table>.json), a placement file or a
+// file of its records (gimmick/<zone>/arrangement_<x>/<any>.json): every mod's copy is kept, to be merged.
 static int mergeable(const char *key) {
-    return !strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"));
+    return (!strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"))) ||
+           is_gimk(key) || in_gimmick(key, ".json");
 }
 
 // The mod id of a host path <root>/<id>/romfs/..., into id.
@@ -333,7 +346,7 @@ static ModFile *find(const char *key) {
 // The entries of key's JSON tables (bdat/common.bdat: bdat/common/<table>.json), as [*lo, *hi); under lock.
 static void json_range(const char *key, size_t *lo, size_t *hi) {
     char prefix[1100];
-    size_t n = strlen(key) - 5;   // without ".bdat"
+    size_t n = strlen(key) - 5;   // without ".bdat" (or ".gimk")
     *lo = *hi = 0;
     if (n + 2 > sizeof prefix) return;
     memcpy(prefix, key, n);
@@ -561,8 +574,8 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
     plat_mutex_lock_shared(&lock);
     ModFile *f = find(key);
     size_t lo = 0, hi = 0, nj = 0;
-    int table = !strncmp(key, "bdat/", 5) && ends(key, ".bdat");
-    if (table) {
+    int gimk = is_gimk(key), table = is_table(key) || gimk;
+    if (table) {   // a data table's JSON tables, a placement file's records (<file>/<any>.json)
         json_range(key, &lo, &hi);
         for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, strlen(key) - 4);
     }
@@ -571,7 +584,7 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
         return 0;
     }
     int merge = table && (nj || f->nalts >= 2);
-    if (table && !merge && mount && out) {
+    if (table && !merge && mount && out && !gimk) {   // (no number is moved in a placement file)
         // one mod's copy: merged all the same when the numbers it was given aren't the ones its files use
         // (runtime/mod_ids.c), asked outside the map's lock (the hand-out reads the enabled mods' mod.json files)
         char one[80];
@@ -618,7 +631,8 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
     // the merge gets the caller's room for the path: one that doesn't fit is "not merged (no room for the path)" in
     // serve, which then leaves the top mod's whole copy below, instead of a merge made and then not served
     char path[ROMFS_MOD_PATH_CAP];
-    ok = ok && bdat_merge_serve(mount, key, in, nin, path, cap < sizeof path ? cap : sizeof path);
+    ok = ok && (gimk ? bdat_merge_serve_whole(mount, key, in, nin, path, cap < sizeof path ? cap : sizeof path)
+                     : bdat_merge_serve(mount, key, in, nin, path, cap < sizeof path ? cap : sizeof path));
     const char *served = ok ? path : NULL;
     for (int i = 0; !served && i < nin; i++) served = in[i].full;   // not merged: the top mod's whole copy
     if (served && strlen(served) < cap) strcpy(out, served);
@@ -626,6 +640,11 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
     plat_mutex_lock(&lock);
     int known = 0;
     for (int i = 0; i < nmerged; i++) known |= !strcmp(merged[i].key, key);
+    static int memo_full_logged;
+    if (files_gen == gen && !known && nmerged == MERGED_CAP &&
+        !__atomic_exchange_n(&memo_full_logged, 1, __ATOMIC_RELAXED))
+        rt_log("romfs mods: more than %d merged files; %s is looked up in the merge cache at each open", MERGED_CAP,
+               key);
     if (files_gen == gen && !known && nmerged < MERGED_CAP) {
         merged[nmerged].key = strdup(key);
         merged[nmerged].path = served ? strdup(served) : NULL;
@@ -689,11 +708,11 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
         if (__atomic_exchange_n(&at_title, 0, __ATOMIC_RELAXED)) __atomic_add_fetch(&world_loads, 1, __ATOMIC_RELAXED);
     }
     if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return list;
-    if (is_table(one)) {
-        // A data table is claimed only once there is a file to serve for it: the merge (or the reuse of one made
-        // before) runs here, before the game is told to open its rom:/ path. When nothing can be served (the profile
-        // can't be written, a path too long, out of memory, JSON tables before the RomFS is mounted), the game reads
-        // its own copy from the archive instead of finding no file at all.
+    if (is_table(one) || is_gimk(one)) {
+        // A data table or placement file is claimed only once there is a file to serve for it: the merge (or the
+        // reuse of one made before) runs here, before the game is told to open its rom:/ path. When nothing can be
+        // served (the profile can't be written, a path too long, out of memory, JSON before the RomFS is mounted), the
+        // game reads its own copy from the archive instead of finding no file at all.
         // the same room the open takes the path in (fs_host.c's open_file, PATH_CAP): a path that fits here but not
         // there would be claimed and then not opened
         char host[ROMFS_MOD_PATH_CAP];

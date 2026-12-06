@@ -46,6 +46,13 @@ class RomfsModsTest(unittest.TestCase):
             for mid in ('a', 'b'):
                 (mods / mid / 'romfs' / 'bdat').mkdir(parents=True)
                 (mods / mid / 'romfs' / 'bdat' / 'x.bdat').write_text(f"{mid}'s copy")
+            for zone, kind, mid, name in (('1501', 'locationdata', 'a', None), ('1501', 'npcpopdata', 'a', None),
+                                          ('1501', 'locationdata', 'b', 'r.json'), ('1501', 'npcpopdata', 'b', 'r.json'),
+                                          ('1502', 'npcpopdata', 'b', 'r.json')):
+                d = mods / mid / 'romfs' / 'gimmick' / zone
+                p = d / ('arrangement_%s' % kind) / name if name else d / ('arrangement_%s.gimk' % kind)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text('{"records": []}' if name else "%s's placement file" % mid)
             (mods / 'romfs-enabled.txt').write_text('a\nb\n')
             run = subprocess.run([str(exe)], env=dict(os.environ, XCX_MOD_DIR=str(mods)), capture_output=True,
                                  text=True, timeout=60)

@@ -79,6 +79,57 @@ typedef void (*BdatNote)(void *ctx, const char *line);
 typedef void (*BdatParallelFor)(int n, void (*fn)(void *ctx, int i), void *ctx);
 void bdat_merge_set_parallel(BdatParallelFor f);
 
+// ---- placement files (gimmick/<zone>/arrangement_*.gimk; runtime/gimk_merge.c; docs/placement-files.md)
+
+// A zone's placement file of every mod in mods (highest priority first) combined label by label onto the game's. NULL,
+// with the reason in why, when the game's file isn't one this reads, the top mod's isn't, or no mod's can be used.
+// Lines as bdat_merge's ("left out: ...").
+uint8_t *bdat_gimk_combine(const BdatInput *game, const BdatInput *mods, int n, size_t *out_n, BdatNote note, void *ctx,
+                           char *why, size_t cap);
+
+// What a mod's JSON files for one placement file ask for (romfs/gimmick/<zone>/arrangement_<x>/<any>.json):
+// records by label (files whose labels are names), and spawn groups (the enemy spawn file, whose labels are groups).
+// set bits of a record: f[0..8] (x, y, z, rx, ry, rz, the three sizes), then BDAT_GIMK_KIND and BDAT_GIMK_LIKE.
+#define BDAT_GIMK_KIND (1u << 9)
+#define BDAT_GIMK_LIKE (1u << 10)
+#define BDAT_GIMK_WORDS 38   // a spawn group's 32-bit words (152 bytes)
+typedef struct {
+    char label[17];   // a record by label; "" for a spawn group's point
+    int index;        // the record of that label it changes, from 0; -1: every one
+    int group;        // a spawn group's point: its group in BdatGimkEdits.grp; -1 otherwise
+    uint32_t set;
+    float f[9];
+    uint32_t kind, like;   // like: the file's record a new one is a copy of (default: its last)
+} BdatGimkRec;
+typedef struct {
+    char name[33];    // the author's name for it, for the lines only
+    uint32_t like;    // the game's group it is a copy of (its entry, and its first point for each point)
+    int nenemies;     // 0..3 (row, rate) pairs in words 0..5; 0: the copied group's
+    uint8_t has[BDAT_GIMK_WORDS];   // words set: the enemies, count, level, and "words"
+    uint32_t word[BDAT_GIMK_WORDS];
+} BdatGimkGroup;
+typedef struct {
+    BdatGimkRec *rec;
+    int nrec;
+    BdatGimkGroup *grp;
+    int ngrp;
+} BdatGimkEdits;
+// The records and groups of one such file added to *into (several files of one mod go into one); "@row:<name>" in an
+// enemy's row is the number ids gave that row (runtime/mod_ids.c). 0, or -1 with the reason in why (into unchanged).
+int bdat_gimk_records_json(const uint8_t *data, size_t n, const BdatId *ids, int nids, BdatGimkEdits *into, char *why,
+                           size_t cap);
+void bdat_gimk_edits_free(BdatGimkEdits *e);
+// base (the mod's whole copy, or the game's) with the edits put on: a label's records get the fields an object gives,
+// a new label is added with a record placed as given, a spawn group is added with its points. The mod's copy for
+// bdat_gimk_combine (malloc'd); NULL with the reason in why.
+uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, size_t *out_n, char *why, size_t cap);
+// The whole of it, for the serve and the test driver: each mod's edits (edits[k], none when NULL or empty) put on its
+// copy (mods[k].data, or the game's when NULL), then the copies combined. Edits that can't be put on are left out with
+// a line ("left out: <mod>: its records: ..."), the mod's whole copy still combined if it has one. NULL with the
+// reason in why when nothing can be combined.
+uint8_t *bdat_gimk_build(const BdatInput *game, const BdatInput *mods, const BdatGimkEdits *edits, int n,
+                         size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap);
+
 // base: the game's own file. mods: their copies of it, highest priority first (romfs-enabled.txt order), n >= 1.
 // Returns the merged file (malloc'd, size in *out_n), or NULL with the reason in why when nothing can be merged (the
 // game's copy can't be read, or no mod's can). A mod whose copy can't be used is left out and reported.
@@ -108,6 +159,11 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
 // files this run serves are kept. What it said goes to the next-start lines and tags (bdat_merge_next_status,
 // bdat_merge_next_mod_tag), which bdat_merge_next_clear empties. 1 when a file was made or found.
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n);
+// The same for a zone's placement file (gimmick/<zone>/arrangement_*.gimk): each mod's JSON records put on its whole
+// copy or the game's (bdat_gimk_apply), then the copies combined (bdat_gimk_combine). Kept in <profile>/bdat-merge/
+// like a merged table. 0 when it can't be made: the caller serves the top mod's whole copy, or the game reads its own.
+int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
+                           size_t cap);
 void bdat_merge_next_clear(void);
 
 // What this run's merges said about mod id, for its row in the Mods tab: "adds nothing" when it adds nothing to any

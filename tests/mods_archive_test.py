@@ -158,6 +158,26 @@ class PlanTest(unittest.TestCase):
             mod_layout.plan(members('island/map/ma9990.pieces/pieces.txt'), game('bdat/common.bdat'))
         self.assertEqual(e.exception.id, 'mods.zip_no_romfs')
 
+    def test_placement_records(self):
+        # a region mod's records as JSON (gimmick/<zone>/arrangement_<x>/<any>.json): placed by the placement file they
+        # belong to, named as placement records rather than as files the game lacks; records of a file the game does
+        # not have, or a JSON file one folder deeper, are no evidence
+        g = game('bdat/common.bdat', 'gimmick/1501/arrangement_itempopdata.gimk')
+        p = mod_layout.plan(members('frontier pack/gimmick/1501/arrangement_itempopdata/points.json',
+                                    'frontier pack/gimmick/1501/arrangement_nosuch/points.json'), g)
+        self.assertEqual((p.how, p.top, p.matched), ('matched', 'frontier pack', 1))
+        self.assertEqual(p.placements, ['gimmick/1501/arrangement_itempopdata/points.json',
+                                        'gimmick/1501/arrangement_nosuch/points.json'])
+        self.assertEqual(p.new_files, [])
+        self.assertFalse(mod_layout.in_game('gimmick/1501/arrangement_itempopdata/x/points.json', g))
+        en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        lines = mod_layout.describe(p, lambda i, **k: en[i].format(**k))
+        self.assertTrue(any('2 of these are placement records' in line for line in lines))
+        self.assertTrue(mod_layout.needs_confirm(p))
+        # without the game's files known, gimmick/ is a folder the game is known to have
+        p = mod_layout.plan(members('pack/gimmick/1501/arrangement_itempopdata/points.json'), None)
+        self.assertEqual((p.how, p.top), ('guessed', 'pack'))
+
     def test_tables_only(self):
         # the Tweaks mod's options: whole tables as JSON in bdat/<file>/, no game file at all; placed by the bdat
         # file each table belongs to, the archive's names kept as they are

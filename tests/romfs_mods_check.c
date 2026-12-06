@@ -1,6 +1,7 @@
 // runtime/romfs_mods.c's "what changed since start-up" on its own, for tests/romfs_mods_test.py, which makes a mods
 // folder (XCX_MOD_DIR) with mods a and b, each with a copy of bdat/x.bdat, both on. The game reading the table is
-// romfs_mod_file; the Mods tab looking at the files is romfs_mods_check_files. Checks that mod files are looked at
+// romfs_mod_file; the Mods tab looking at the files is romfs_mods_check_files. Placement files (gimmick/...) are
+// claimed only when the combine (a stub here) serves one, or a mod has the file whole. Checks that mod files are looked at
 // only after a list change and when the Mods tab asks (never on the game's own timer), that one look serves every
 // row, that bdat_merge_auto waits until the files have stayed put, and that a merge made ahead isn't made again and
 // again. Prints "ok <checks>" or a FAIL line per check that fails.
@@ -14,6 +15,23 @@ void rt_mods_shutdown(void) {}   // the platform file's exit path
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap) {
     (void)mount; (void)key; (void)mods; (void)n; (void)out; (void)cap;
     return 0;
+}
+// Placement files: combined (a made-up path) only for the location file, as if the others could not be; what the
+// combine was given is kept for the checks.
+static int whole_calls, whole_n, whole_full, whole_json;
+int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
+                           size_t cap) {
+    (void)mount;
+    whole_calls++;
+    whole_n = n;
+    whole_full = whole_json = 0;
+    for (int k = 0; k < n; k++) {
+        whole_full += mods[k].full != NULL;
+        whole_json += mods[k].njson;
+    }
+    if (!strstr(key, "locationdata")) return 0;
+    snprintf(out, cap, "combined/%s", key);
+    return 1;
 }
 // No mod.json hand-out here (runtime/mod_ids.c): no mod's numbers move.
 int mod_ids_moved(const char *mod) {
@@ -136,6 +154,27 @@ int main(void) {
     game_reads();
     wait_merge();
     verify(prepared == 3, "merged once it stayed put");
+
+    // placement files (a has gimmick/1501's location and npc files whole, b their records as JSON, and records for
+    // 1502's npc file that no mod has whole): claimed only with a file to serve
+    char out[ROMFS_MOD_PATH_CAP];
+    int got = romfs_mod_file("rom:/gimmick/1501/arrangement_locationdata.gimk", out, sizeof out);
+    verify(got && !strcmp(out, "combined/gimmick/1501/arrangement_locationdata.gimk"), "a placement file is combined");
+    verify(whole_n == 2 && whole_full == 1 && whole_json == 1, "from a's whole copy and b's records");
+    int calls = whole_calls;
+    romfs_mod_file("rom:/gimmick/1501/arrangement_locationdata.gimk", out, sizeof out);
+    verify(whole_calls == calls, "and served from the memo at the next open");
+    got = romfs_mod_file("rom:/gimmick/1501/arrangement_npcpopdata.gimk", out, sizeof out);
+    verify(got && strstr(out, "a/romfs/gimmick/1501/arrangement_npcpopdata.gimk"), "one not combined is a's whole copy");
+    got = romfs_mod_file("rom:/gimmick/1502/arrangement_npcpopdata.gimk", out, sizeof out);
+    verify(!got && whole_n == 1 && whole_json == 1, "records alone, not combined: not claimed (the game's own copy)");
+    static const char p1[] = "rom:/gimmick/1501/arrangement_locationdata.gimk",
+                      p2[] = "rom:/gimmick/1502/arrangement_npcpopdata.gimk";
+    uint64_t list = (uint64_t)(uintptr_t)"archive";
+    verify(romfs_mod_declines(list, (uint64_t)(uintptr_t)p1) != list, "the archive is told a combined one is a mod's");
+    verify(romfs_mod_declines(list, (uint64_t)(uintptr_t)p2) == list, "and keeps one that can't be served");
+    got = romfs_mod_file("rom:/gimmick/1501/arrangement_locationdata/r.json", out, sizeof out);
+    verify(got && strstr(out, "b/romfs/gimmick/1501/arrangement_locationdata/r.json"), "a records file is a mod's file");
 
     if (!failures) printf("ok %d\n", checks);
     return failures;

@@ -8,7 +8,9 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
   2. No romfs folder, and the install's game files are known (installer/game_paths.py): try every folder of the
      archive as the top of the game's folders and keep the one under which the most files are files of the game. A
      bdat table as JSON, bdat/<file>/<Table>.json, counts when bdat/<file>.bdat is a game file: the game merges such
-     tables into that file at start-up (runtime bdat merge), so a mod of only tables is placed as surely.
+     tables into that file at start-up (runtime bdat merge), so a mod of only tables is placed as surely. So does a
+     placement file's records as JSON, gimmick/<zone>/arrangement_<x>/<any>.json, when gimmick/<zone>/arrangement_<x>.gimk
+     is a game file (the game combines them into it when the zone loads; docs/placement-files.md).
      Sure when at least one file matched. Two folders side by side that match as well as each other are two
      versions of the mod in one archive: the player picks one (LayoutError 'layout.several' with the choices, then
      plan(..., top=choice)).
@@ -24,7 +26,7 @@ from dataclasses import dataclass, field
 TITLE_ID = '0100453019aa8000'   # Xenoblade Chronicles X: Definitive Edition (installer/mods.py uses it too)
 # Top folders of the game's files that mods are known to replace; enough to recognise a layout when the install's
 # game files cannot be read, not a list of the game's folders
-KNOWN_TOP = {'bdat', 'chr', 'sound', 'movie'}
+KNOWN_TOP = {'bdat', 'chr', 'sound', 'movie', 'gimmick'}
 DOC_SUFFIXES = {'.txt', '.md', '.pdf', '.rtf', '.doc', '.docx', '.htm', '.html', '.url', '.nfo', '.ini', '.json',
                 '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.mp4', '.zip', '.rar', '.7z'}
 MAP_HEADER = 'map/ma9990.wismhd'   # the game's map header, which a mod's map pieces change
@@ -63,15 +65,35 @@ class Plan:
         return sorted(g for g in self.files.values() if is_map_piece(g))
 
     @property
+    def placements(self):
+        """A placement file's records as JSON (gimmick/<zone>/arrangement_<x>/<any>.json): installed as they come,
+        combined into the game's placement file when the zone loads, never game files of their own."""
+        return sorted(g for g in self.files.values() if is_placement_json(g))
+
+    @property
     def new_files(self):
-        """The added files that are not JSON tables or map pieces."""
-        return [g for g in self.added if not is_table_json(g) and not is_map_piece(g)]
+        """The added files that are not JSON tables, placement records or map pieces."""
+        return [g for g in self.added if not is_table_json(g) and not is_placement_json(g) and not is_map_piece(g)]
 
 
 def is_table_json(game_path):
     """A bdat table as bdat-toolset JSON: bdat/<file>/<Table>.json, which the game merges into bdat/<file>.bdat."""
     low = game_path.lower()
     return low.startswith('bdat/') and low.endswith('.json') and low.count('/') >= 2
+
+
+def is_placement_json(game_path):
+    """A placement file's records as JSON, gimmick/<zone>/arrangement_<x>/<any>.json, which the game combines into
+    gimmick/<zone>/arrangement_<x>.gimk."""
+    parts = game_path.lower().split('/')
+    return (len(parts) == 4 and parts[0] == 'gimmick' and parts[2].startswith('arrangement_')
+            and parts[3].endswith('.json') and len(parts[3]) > 5)
+
+
+def placement_target(game_path):
+    """The placement file records belong to: 'gimmick/1501/arrangement_itempopdata/a.json' ->
+    'gimmick/1501/arrangement_itempopdata.gimk'."""
+    return game_path.rsplit('/', 1)[0] + '.gimk'
 
 
 def is_map_piece(game_path):
@@ -87,10 +109,11 @@ def table_target(game_path):
 
 
 def in_game(game_path, game):
-    """Whether a path is a game file, a JSON table of one, or a map piece of the game's map."""
+    """Whether a path is a game file, a JSON table or placement records of one, or a map piece of the game's map."""
     if not game:
         return False
     return (game_path in game or is_table_json(game_path) and table_target(game_path) in game
+            or is_placement_json(game_path) and placement_target(game_path) in game
             or is_map_piece(game_path) and MAP_HEADER in game)
 
 
@@ -277,6 +300,8 @@ def describe(p, cat):
         lines.append(cat('layout.added', files=names(p.new_files)))
     if p.tables:
         lines.append(cat('layout.bdat_json', count=len(p.tables)))
+    if p.placements:
+        lines.append(cat('layout.placement_json', count=len(p.placements)))
     if p.map_pieces:
         lines.append(cat('layout.map_pieces', count=len(p.map_pieces)))
     for reason in ('exefs', 'doc', 'outside'):
@@ -289,4 +314,5 @@ def describe(p, cat):
 def needs_confirm(p):
     """Whether the player should see the plan before anything is written: anything but a plain romfs archive whose
     files are all the game's."""
-    return p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.map_pieces) or any(why == 'outside' for _, why in p.left_out)
+    return (p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.placements)
+            or bool(p.map_pieces) or any(why == 'outside' for _, why in p.left_out))
