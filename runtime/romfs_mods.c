@@ -654,6 +654,9 @@ static uint32_t scene;
 uint32_t romfs_mods_scene(void) { return __atomic_load_n(&scene, __ATOMIC_RELAXED); }
 int romfs_mods_at_title(void) { return (int)(romfs_mods_scene() & 1); }
 uint32_t romfs_mods_world_loads(void) { return romfs_mods_scene() >> 1; }
+// (the menu's Load runs fld_continue, which loads the world's map information and collision again, as a load from the
+// title does: that ends the "at the title" this sets)
+void romfs_mods_load_started(void) { __atomic_or_fetch(&scene, 1, __ATOMIC_RELAXED); }
 
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     maybe_reload();

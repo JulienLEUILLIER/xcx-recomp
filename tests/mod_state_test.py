@@ -241,6 +241,62 @@ class ModState(unittest.TestCase):
         self.assertEqual(self.state()['save_time'], 1800)
         self.assertEqual(sum('the mod state follows' in line for line in out), 2)
 
+    def menu_load(self, slot, time, time_first=True, gap=5):
+        # the in-game menu's Load: the Load screen reads every slot to list them and the chosen one again, the game
+        # data takes the save's time (before or after the request ends), the request ends, then the world files load
+        listing = [f'read {s}' for s in ('gamedataa', 'gamedata01', 'gamedata02', 'gamedata03')] + ['present 30']
+        took = [f'time {time}', f'present {gap}']
+        return [*listing, f'read {slot}', 'present 5', *(took if time_first else []), 'menuload',
+                *([] if time_first else ['present 5', *took]), 'present 10', 'world', 'present 10']
+
+    def test_a_save_loaded_from_the_menu_without_a_state_file_starts_empty(self):
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        for time_first, gap in ((True, 5), (True, 200), (False, 5)):
+            # what the loaded save sets is then kept across a fast travel
+            out = self.run_script(*self.load(), *self.menu_load('gamedata03', 5000, time_first, gap), 'present 200',
+                                  f'get 1 {FLAG}', f'set 1 {FLAG} 3', 'time 5500', 'present 600', f'get 1 {FLAG}')
+            self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '3']], (time_first, gap))
+
+    def test_a_stale_state_file_loaded_from_the_menu_starts_empty(self):
+        # the slot's state file is from an older save in that slot: its save time never matches the loaded save's
+        self.run_script(f'set 1 {FLAG} 4', *self.save('gamedata03', 4000))
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        for time_first, gap in ((True, 5), (True, 200), (False, 5)):
+            out = self.run_script(*self.load(), *self.menu_load('gamedata03', 5000, time_first, gap), 'present 200',
+                                  f'get 1 {FLAG}')
+            self.assertEqual(self.answers(out, 'get'), [['1', '0']], (time_first, gap))
+
+    def test_a_save_loaded_from_the_menu_keeps_its_state_across_a_fast_travel(self):
+        self.run_script(f'set 1 {FLAG} 5', *self.save('gamedata02', 2000))
+        self.run_script(f'set 1 {FLAG} 7', *self.save('gamedata01', 1000))
+        for time_first, gap in ((True, 5), (True, 200), (False, 5)):
+            out = self.run_script(*self.load(), *self.menu_load('gamedata02', 2000, time_first, gap), f'get 1 {FLAG}',
+                                  'time 2500', 'present 600', f'get 1 {FLAG}')
+            self.assertEqual(self.answers(out, 'get'), [['1', '5'], ['1', '5']], (time_first, gap))
+
+    def test_loading_the_held_save_again_from_the_menu_drops_unsaved_values(self):
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        for time_first in (True, False):
+            out = self.run_script(*self.load(), f'set 1 {FLAG} 9', *self.menu_load('gamedata01', 1000, time_first),
+                                  'present 10', f'get 1 {FLAG}', 'time 1500', 'present 600', f'get 1 {FLAG}')
+            self.assertEqual(self.answers(out, 'get'), [['1', '7'], ['1', '7']], time_first)
+            # the same after a fast travel since the save (the game data then holds a newer time than the file)
+            out = self.run_script(*self.load(), f'set 1 {FLAG} 9', 'time 1500', 'present 600',
+                                  *self.menu_load('gamedata01', 1000, time_first), 'present 10', f'get 1 {FLAG}')
+            self.assertEqual(self.answers(out, 'get'), [['1', '7']], time_first)
+
+    def test_loading_the_held_save_without_a_state_file_from_the_menu_starts_empty(self):
+        self.run_script(*self.save())   # nothing of any mod: no state file
+        out = self.run_script(*self.load(), f'set 1 {FLAG} 9', *self.menu_load('gamedata01', 1000), f'get 1 {FLAG}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+
+    def test_a_cancelled_menu_load_then_a_fast_travel_keeps_the_state(self):
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        listing = [f'read {s}' for s in ('gamedataa', 'gamedata01', 'gamedata02', 'gamedata03')]
+        out = self.run_script(*self.load(), f'set 1 {FLAG} 9', *listing, 'present 300', 'time 1500', 'present 600',
+                              f'get 1 {FLAG}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '9']])
+
     def test_a_fast_travel_after_the_save_screen_keeps_the_state(self):
         # the save screen reads every slot whole; a fast travel after it is still the same play
         self.run_script(f'set 1 {FLAG} 5', *self.save('gamedata02', 2000))
