@@ -114,6 +114,31 @@ field is one the game's patch lists hold, of the same patch type, and every othe
 of the game's objects. Type numbers (of the new items and pointer fields) are taken as written: `make` takes them from
 the edited file, whose type table must be the game's.
 
+### Collision written from fields
+
+A mod's new ground should carry only the mod's own numbers and triangles, so the tools write every Havok record from
+its fields instead of copying a game record and changing it:
+
+- `tools/havok_mesh.py`: `build(triangles, tag)` makes an `hknpMeshShape` (sections of up to 4 triangles, a bounding
+  tree per section and a 4-wide top tree) with its 160-byte header written field by field (type 7, dispatch 2, flags 4,
+  the shape key bits, no tag codec, a vertex scale of 512); `decode(data, offset)` reads one back.
+- `tools/havok_tag.py`: `body_record(shape, name, position, filter_info, rotation)` writes a static body
+  (`hknpBodyCinfo` plus the extended body's `attachedBody`) with every other field at "none" (no velocity, mass -1,
+  no motion properties, any body index); `add_bodies` adds one body per shape to a collision file, which `make` then
+  turns into a bodies file. The type and pointer numbers are looked up by name in the player's own file.
+
+A rule such as "no run of 8 bytes that also occurs in the game's file" can't judge Havok records. They are mostly
+format constants (mass -1.0, ids `0xffff`, `0x00ffffff` and `0x7fffffff`, a mesh's type and flags, scale 512.0), so a
+record written from scratch shares many such runs with every game file, and slot-order lists such as (0, 1, 2, 2, 3,
+4, ...) are common to any two meshes.
+
+`map_pieces.py provenance OUT --game GAME` checks instead what matters: that no field came from a game record. Each
+added body is decoded into the fields `body_record` sets and rebuilt from them; each mesh shape's header is rebuilt
+from its key bits and its array references. Equal bytes prove the record holds nothing else (no game body's material,
+quality, user data or other fields). Shapes of any other type fail, since the writer makes mesh shapes only. The
+check counts changed game bodies, whose records are the game's own, moved or reshaped. What it doesn't judge: the
+shapes' bytes other than the mesh headers (a mesh's triangles, sections and trees: the mod's own geometry). `make` prints the same line for each collision file.
+
 ## Combining
 
 - The mods are taken in priority order (the F1 Mods tab's Mod priority, `romfs-enabled.txt`, top line first).

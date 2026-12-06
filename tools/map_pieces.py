@@ -17,6 +17,10 @@ header table and entry, with the data those entries point at as files of their o
       builds the header from the game's and the pieces (as the game will), and checks every entry against the edited
       header and every piece's bytes against the edited data, and each collision file built from the game's and the
       bodies against the edited one, byte for byte. Prints the built files' xxh64, which the game logs.
+  python tools/map_pieces.py provenance OUT --game GAME
+      checks that every body a bodies-<name>.bin adds, and every mesh shape's header, was written from its fields
+      (tools/havok_tag.py, tools/havok_mesh.py) and not copied from a game file: each record is rebuilt from its
+      decoded fields and must give the same bytes (docs/map-mods.md, "Collision written from fields").
   python tools/map_pieces.py combine --game GAME MOD... [--out DIR]
       MOD: a pieces folder, the top (winning) mod first. Prints what each mod keeps and loses, and the headers' xxh64;
       --out writes the built headers and collision files and each data file's layout (piece offsets), never the
@@ -354,6 +358,7 @@ def cmd_make(a):
         files[fn] = bodies_bytes(piece)
         lines.append('made-from mapcoli/%s %d %016x' % (name, len(game), xxh64(game)))
         lines.append('bodies mapcoli/%s %s %d' % (name, fn, len(files[fn])))
+        print(provenance_line(name, game, piece)[0])
         print('mapcoli/%s: %d bodies added, %d game bodies changed, %d items, %d pointer fields, %d bytes of shapes'
               % (name, piece['count'], len(piece['over']), len(piece['items']), len(piece['ptrs']), len(piece['tail'])))
     # each file written beside its place and moved over it: a game that has the old one open keeps reading the old one
@@ -651,6 +656,97 @@ def read_bodies(name, data):
             'over': list(zip(idx, orecs)), 'items': items, 'ptrs': ptrs, 'tail': data[at + 16 * ni + 16 * nptr:]}
 
 
+def _havok():
+    """tools/havok_tag.py and tools/havok_mesh.py (beside this file; python -I leaves its folder off the path)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import havok_mesh
+    import havok_tag
+    return havok_tag, havok_mesh
+
+
+def coli_provenance(piece, mesh_type):
+    """Whether a bodies piece's added bodies and mesh shapes were written from fields (tools/havok_tag.py,
+    tools/havok_mesh.py) rather than copied from a game file. A Havok record is mostly format constants (no velocity,
+    mass -1, ids 0xffff / 0x00ffffff / 0x7fffffff, a mesh's type 7, flags 4, scale 512), so a record written from
+    scratch shares byte runs with every game file and a "no game byte runs" rule can't tell copied from written.
+    Instead each record is decoded into its fields and rebuilt from them: equal bytes prove that nothing else (a game
+    body's material, user data, quality or other fields) came along. Mesh shapes: the 160-byte header is rebuilt from
+    its key bits; the rest of a mesh is its own triangles, sections and trees. mesh_type: the hknpMeshShape type number
+    in the game's file. Returns {'bodies', 'bodies_ok', 'meshes', 'meshes_ok', 'other_shapes', 'changed'}."""
+    havok_tag, havok_mesh = _havok()
+    es, ok = piece['esize'], 0
+    for k in range(piece['count'] if es == havok_tag.BODY_SIZE else 0):   # another record size: none rebuilds
+        r = piece['recs'][es * k:es * (k + 1)]
+        shape, cfi, name = struct.unpack_from('<Q', r, 0)[0], u32(r, 16), struct.unpack_from('<Q', r, 24)[0]
+        ok += havok_tag.body_record(
+            shape, name, struct.unpack_from('<3f', r, 48), cfi, struct.unpack_from('<4f', r, 64)) == r
+    tail, meshes, mok, other = piece['tail'], 0, 0, 0
+    for ty, region, off, _ in piece['items']:
+        if region != 1 or not (ty >> 24) & havok_tag.ITEM_OBJECT:   # the shapes: objects in the tail
+            continue
+        if ty & 0xffffff != mesh_type:
+            other += 1
+            continue
+        meshes += 1
+        if off + 160 > len(tail):
+            continue
+        h = havok_mesh._header(tail[off + 28])    # the fields, then the array references as havok_mesh.build sets them
+        ref = lambda at: struct.unpack_from('<i', tail, off + at)[0]
+        struct.pack_into('<iI', h, 112, ref(112), 2)
+        struct.pack_into('<iIII', h, 120, ref(120), 0, u32(tail, off + 128), 0)
+        struct.pack_into('<II', h, 136, 0, 1)
+        struct.pack_into('<iI', h, 144, ref(144), u32(tail, off + 148))
+        mok += tail[off:off + 160] == h
+    return {'bodies': piece['count'], 'bodies_ok': ok, 'meshes': meshes, 'meshes_ok': mok, 'other_shapes': other,
+            'changed': len(piece['over'])}
+
+
+def provenance_good(v):
+    """coli_provenance's verdict: every added record and mesh header written from fields, and no other shape type
+    (the writer makes mesh shapes only)."""
+    return v['bodies_ok'] == v['bodies'] and v['meshes_ok'] == v['meshes'] and \
+        not v['other_shapes']
+
+
+def provenance_line(name, game, piece):
+    """coli_provenance for a piece against the game's collision file, as one report line; (line, all written)."""
+    havok_tag, _ = _havok()
+    try:
+        ents = havok_tag.read_archive(game)
+        t = havok_tag.Tag(game[ents[0][0]:ents[0][0] + ents[0][1]])
+        mesh_type = t.type_index('hknpMeshShape')
+    except (KeyError, ValueError, IndexError, struct.error) as e:
+        return 'mapcoli/%s provenance: not judged (the game file has no type table this tool reads: %r)' % (name, e), False
+    v = coli_provenance(piece, mesh_type)
+    good = provenance_good(v)
+    return ('mapcoli/%s provenance: %d of %d added bodies and %d of %d mesh headers written from fields; %d other '
+            'shapes, %d game bodies changed (moved or reshaped game records)' % (
+                name, v['bodies_ok'], v['bodies'], v['meshes_ok'], v['meshes'], v['other_shapes'], v['changed']),
+            good)
+
+
+def tag_section(tag, flags, payload):
+    """A Havok tagfile section: big-endian u32 size | flags << 30, the 4-character tag, the payload."""
+    return struct.pack('>I4s', (8 + len(payload)) | (flags << 30), tag.encode()) + payload
+
+
+def coli_archive(game, ents, tag):
+    """A collision file: the game's '1RAS' archive (entries ents) with its first entry replaced by tag; entries padded
+    to 128 (sizes count the padding), the file to 2048."""
+    hdr = bytearray(game[:ents[0][0]])
+    body, pos = bytearray(), len(hdr)
+    for i, bl in enumerate([tag] + [game[o:o + s] for o, s in ents[1:]]):
+        bl = bytes(bl) + bytes(-len(bl) % 128)
+        struct.pack_into('<II', hdr, 160 + 64 * i, pos, len(bl))
+        body += bl
+        pos += len(bl)
+    body += bytes(-pos % 2048)
+    struct.pack_into('<I', hdr, 4, len(hdr) + len(body))
+    return bytes(hdr) + bytes(body)
+
+
 def coli_build(game, pieces):
     """The game's collision file with each piece's bodies, top mod first, as runtime/map_overlay.c coli_build: the
     body array grows in place, the game's data after it moves along, each tail goes to the end (16-aligned); a game
@@ -707,23 +803,12 @@ def coli_build(game, pieces):
                 lists.append([ti, []])
             lists[where[ti]][1].append(at)
 
-    def sec(tag, flags, payload):
-        return struct.pack('>I4s', (8 + len(payload)) | (flags << 30), tag.encode()) + payload
+    sec = tag_section
     item = b''.join(struct.pack('<III', *i) for i in items)
     ptch = b''.join(struct.pack('<II', ti, len(pl)) + struct.pack('<%dI' % len(pl), *sorted(pl)) for ti, pl in lists)
     tag = sec('TAG0', g['top_flags'], g['sdkv'] + sec('DATA', g['data_flags'], bytes(data)) + g['type'] +
               sec('INDX', g['indx_flags'], sec('ITEM', g['item_flags'], item) + sec('PTCH', g['ptch_flags'], ptch)))
-    ents = g['ents']
-    hdr = bytearray(game[:ents[0][0]])
-    body, pos = bytearray(), len(hdr)
-    for i, bl in enumerate([tag] + [game[o:o + s] for o, s in ents[1:]]):
-        bl = bytes(bl) + bytes(-len(bl) % 128)
-        struct.pack_into('<II', hdr, 160 + 64 * i, pos, len(bl))
-        body += bl
-        pos += len(bl)
-    body += bytes(-pos % 2048)
-    struct.pack_into('<I', hdr, 4, len(hdr) + len(body))
-    return bytes(hdr) + bytes(body), lost
+    return coli_archive(game, g['ents'], tag), lost
 
 
 def game_coli(game, name):
@@ -1311,6 +1396,29 @@ def cmd_verify(a):
     print('ok: every entry and every piece matches the edited map')
 
 
+def cmd_provenance(a):
+    bad, n = 0, 0
+    with open(os.path.join(a.out, 'pieces.txt'), encoding='ascii', errors='replace') as f:
+        for line in f:
+            w = line.split()
+            if len(w) != 4 or w[0] != 'bodies' or not w[1].startswith('mapcoli/'):
+                continue
+            name = w[1][len('mapcoli/'):]
+            game = game_coli(a.game, name)
+            if game is None:
+                sys.exit('no %s.wihkar (or map__mapcoli__%s.wihkar) in %s' % (name, name, a.game))
+            try:
+                text, good = provenance_line(name, game, read_bodies(w[2], readb(os.path.join(a.out, w[2]))))
+            except (Left, OSError) as e:
+                text, good = 'mapcoli/%s provenance: not judged (%s)' % (name, e), False
+            print(text)
+            n += 1
+            bad += not good
+    if bad:
+        sys.exit('%d bodies file(s) failed or could not be judged (see the lines above)' % bad)
+    print('ok: %d bodies file(s), every added body and mesh header written from fields' % n)
+
+
 def cmd_combine(a):
     heads, layout, report, gsize, built, map_on = combine(a.game, a.mods)
     for r in report:
@@ -1348,12 +1456,15 @@ def main():
         p.add_argument('--map', nargs=2, metavar=('HD', 'SRC'))
         p.add_argument('--nav', nargs=2, metavar=('HD', 'SRC'))
         p.add_argument('--coli', action='append', metavar='WIHKAR')
+    p = sub.add_parser('provenance')
+    p.add_argument('out')
+    p.add_argument('--game', required=True)
     p = sub.add_parser('combine')
     p.add_argument('--game', required=True)
     p.add_argument('mods', nargs='+')
     p.add_argument('--out')
     a = ap.parse_args()
-    {'make': cmd_make, 'verify': cmd_verify, 'combine': cmd_combine}[a.cmd](a)
+    {'make': cmd_make, 'verify': cmd_verify, 'provenance': cmd_provenance, 'combine': cmd_combine}[a.cmd](a)
 
 
 if __name__ == '__main__':
