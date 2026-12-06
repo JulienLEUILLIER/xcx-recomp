@@ -1,6 +1,9 @@
 // Command-line driver for runtime/bdat_merge.c, for tests/bdat_merge_test.py and for checks against real files.
 //   bdat_merge_check rewrite FILE...                  rebuild every table, print how many differ from the file's own
 //   bdat_merge_check merge BASE OUT MOD...            merge (mods highest priority first), print the notes and counts
+//   bdat_merge_check paint BASE OUT [@NAME=N...] MOD...   the world raster: mods' whole copies (name=file.atr) and
+//                                                     paint files (name=file.json) put on BASE; @NAME=N gives region
+//                                                     NAME number N for every mod (none given: no names are known)
 // Exit status: 0 done, 2 the files can't be merged (the reason printed), 1 a usage or I/O error.
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +30,32 @@ static uint8_t *slurp(const char *path, size_t *n) {
 static void print_note(void *ctx, const char *line) {
     (void)ctx;
     printf("note %s\n", line);
+}
+
+// paint: the region names given on the command line (@NAME=N), the same for every mod; each ask is printed with the
+// mod's index, so a test sees which mod asked
+static char region_names[64][80];
+static uint32_t region_numbers[64];
+static int region_count;
+static int region_name(void *ctx, int mod, const char *name, uint32_t *number) {
+    (void)ctx;
+    if (!name) {   // a number of the mod's own files: @#N=M gives N the number M
+        char own[16];
+        snprintf(own, sizeof own, "#%u", *number);
+        for (int i = 0; i < region_count; i++)
+            if (!strcmp(region_names[i], own)) {
+                *number = region_numbers[i];
+                return 1;
+            }
+        return 0;
+    }
+    printf("name %d %s\n", mod, name);
+    for (int i = 0; i < region_count; i++)
+        if (!strcmp(region_names[i], name)) {
+            *number = region_numbers[i];
+            return 1;
+        }
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -99,6 +128,63 @@ int main(int argc, char **argv) {
                s.adds_nothing, s.partly_alike, file);
         return 0;
     }
-    fprintf(stderr, "usage: bdat_merge_check rewrite FILE... | merge BASE OUT MOD...\n");
+    if (argc >= 5 && !strcmp(argv[1], "paint")) {
+        BdatInput base = {0}, mods[64] = {{0}};
+        static BdatJson json[64][256];
+        int n = 0;
+        base.name = "game";
+        if (!(base.data = slurp(argv[2], &base.size))) return 1;
+        for (int a = 4; a < argc; a++) {
+            const char *p = argv[a], *eq = strchr(p, '=');
+            if (!eq) return 1;
+            if (p[0] == '@') {
+                if (region_count == 64) return 1;
+                snprintf(region_names[region_count], sizeof region_names[0], "%.*s", (int)(eq - p - 1), p + 1);
+                region_numbers[region_count++] = (uint32_t)strtoul(eq + 1, NULL, 10);
+                continue;
+            }
+            char *name = malloc((size_t)(eq - p) + 1);
+            memcpy(name, p, (size_t)(eq - p));
+            name[eq - p] = 0;
+            p = eq + 1;
+            int k = 0;
+            while (k < n && strcmp(mods[k].name, name)) k++;
+            if (k == n) {
+                if (n == 64) return 1;
+                mods[n].name = name;
+                mods[n].json = json[n];
+                n++;
+            }
+            size_t len = strlen(p), sz;
+            const uint8_t *data = slurp(p, &sz);
+            if (!data) return 1;
+            if (len > 5 && !strcmp(p + len - 5, ".json")) {
+                if (mods[k].njson == 256) return 1;
+                const char *slash = strrchr(p, '/'), *back = strrchr(p, '\\');
+                const char *file = slash && (!back || slash > back) ? slash + 1 : back ? back + 1 : p;
+                char *stem = malloc(strlen(file) - 4);
+                memcpy(stem, file, strlen(file) - 5);
+                stem[strlen(file) - 5] = 0;
+                json[k][mods[k].njson++] = (BdatJson){stem, data, sz};
+            } else {
+                mods[k].data = data;
+                mods[k].size = sz;
+            }
+        }
+        size_t out_n = 0;
+        char why[512];
+        uint8_t *out = bdat_raster_combine(&base, mods, n, region_count ? region_name : NULL, NULL, &out_n, print_note,
+                                           NULL, why, sizeof why);
+        if (!out) {
+            printf("unmergeable %s\n", why);
+            return 2;
+        }
+        FILE *f = fopen(argv[3], "wb");
+        if (!f || fwrite(out, 1, out_n, f) != out_n) return 1;
+        fclose(f);
+        printf("done\n");
+        return 0;
+    }
+    fprintf(stderr, "usage: bdat_merge_check rewrite FILE... | merge BASE OUT MOD... | paint BASE OUT MOD...\n");
     return 1;
 }

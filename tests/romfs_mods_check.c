@@ -10,9 +10,20 @@
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_mods_shutdown(void) {}   // the platform file's exit path
 
-// No game archive: data tables two mods have are served from the top mod, as when they can't be merged.
+// No game archive: data tables two mods have are served from the top mod, as when they can't be merged. What the
+// last call was asked to merge is kept, for the raster's checks.
+static char served_key[200], served_json[4][2][300];
+static int served_n, served_full[4], served_njson[4];
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap) {
-    (void)mount; (void)key; (void)mods; (void)n; (void)out; (void)cap;
+    (void)mount; (void)out; (void)cap;
+    snprintf(served_key, sizeof served_key, "%s", key);
+    served_n = n;
+    for (int k = 0; k < n && k < 4; k++) {
+        served_full[k] = mods[k].full != NULL;
+        served_njson[k] = mods[k].njson;
+        for (int x = 0; x < mods[k].njson && x < 2; x++)
+            snprintf(served_json[k][x], sizeof served_json[k][x], "%s", mods[k].json[x]);
+    }
     return 0;
 }
 static int prepared;   // merges made ahead (bdat_merge_auto, or Merge now)
@@ -41,6 +52,10 @@ static void verify(int yes, const char *what) {
 static void put(const char *rel, const char *text) {   // a file under the mods folder, written whole
     char path[4200];
     snprintf(path, sizeof path, "%s/%s", getenv("XCX_MOD_DIR"), rel);
+    char *slash = strrchr(path, '/');   // its folder made first (the raster's paint files are in new ones)
+    *slash = 0;
+    plat_file_mkdir_p(path);
+    *slash = '/';
     plat_file_write_atomic(path, text, strlen(text));
 }
 
@@ -131,6 +146,36 @@ int main(void) {
     game_reads();
     wait_merge();
     verify(prepared == 3, "merged once it stayed put");
+
+    // the world raster (docs/region-paint.md): both mods' paint files of the same name are kept, each its own; a mod
+    // with only paint files has the raster; the raster goes to the merge with each mod's whole copy and paint files
+    auto_on = 0;
+    put("a/romfs/zone/zone0001/land.json", "{\"runs\": []}");
+    put("b/romfs/zone/zone0001/land.json", "{\"runs\": [[0, 0, 1, 24]]}");
+    put("b/romfs/zone/zone0001/sea.json", "{\"runs\": []}");
+    put("b/romfs/zone/zone0001/deeper/x.json", "{\"runs\": []}");   // not one of the raster's paint files
+    put("b/romfs/zone/zone0001.atr", "b's whole raster");
+    romfs_mods_reload();
+    game_reads();
+    plat_mutex_lock_shared(&lock);
+    verify(lookup("zone/zone0001.atr", NULL, 0, NULL) == 1, "the raster is a mod file");
+    plat_mutex_unlock_shared(&lock);
+    char out[ROMFS_MOD_PATH_CAP] = "";
+    int got = romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out);
+    verify(!strcmp(served_key, "zone/zone0001.atr") && served_n == 2, "the raster is merged from both mods");
+    verify(!served_full[0] && served_njson[0] == 1 && strstr(served_json[0][0], "/a/romfs/zone/zone0001/land.json"),
+           "a: its paint file, no whole copy");
+    verify(served_full[1] && served_njson[1] == 2 && strstr(served_json[1][0], "/b/romfs/zone/zone0001/") &&
+               strstr(served_json[1][1], "/b/romfs/zone/zone0001/"),
+           "b: its whole copy and both its paint files, its own land.json among them");
+    verify(got && strstr(out, "/b/romfs/zone/zone0001.atr"), "not merged (no game archive): b's whole copy is served");
+    // only paint files: a mod file still, and without the merge nothing is served (the game's own raster is read)
+    put("romfs-enabled.txt", "a\n");
+    game_reads();
+    plat_mutex_lock_shared(&lock);
+    verify(lookup("zone/zone0001.atr", NULL, 0, NULL) == 1, "a mod with only paint files has the raster");
+    plat_mutex_unlock_shared(&lock);
+    verify(!romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out), "unmerged paint alone serves no file");
 
     if (!failures) printf("ok %d\n", checks);
     return failures;

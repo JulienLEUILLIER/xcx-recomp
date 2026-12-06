@@ -1,5 +1,6 @@
 # The data table merge's tests on Linux and Windows: the writer's round trip and the merge rules of docs/bdat-merge.md
-# (tests/bdat_merge_test.py, through tests/bdat_merge_check.c built from runtime/bdat_merge.c), and the F1 Mods tab's
+# (tests/bdat_merge_test.py, through tests/bdat_merge_check.c built from runtime/bdat_merge.c), the world raster's
+# paint files of docs/region-paint.md (tests/region_paint_test.py, through the same driver), and the F1 Mods tab's
 # Mod priority section drawn headless (tests/mods_priority_test.py), romfs_mods.c's "what changed since start-up"
 # (tests/romfs_mods_test.py), the threads' minimum stack (tests/thread_stack_test.py), then a compile of the merge's
 # game side (runtime/bdat_merge_serve.c and the files below). The tables and mods are made up by the tests; no game
@@ -49,6 +50,7 @@ jobs:
           # The tests skip themselves without clang; here that would be a pass that tested nothing.
           "$XCX_CLANG" --version
           python tests/bdat_merge_test.py -v
+          python tests/region_paint_test.py -v
           python tests/mods_priority_test.py -v
           python tests/romfs_mods_test.py -v
           # plat_thread_new_ex's minimum stack, on the real platform file of each system (tests/thread_stack_check.c)
