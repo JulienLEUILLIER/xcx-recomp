@@ -14,6 +14,11 @@ import sys
 REC, LAB = 56, 52
 
 
+def empty_esz(magic):
+    """A label section with no entries: its entry size by its magic."""
+    return 20 if magic in (b'GMNP', b'GMIP') else 152 if magic == b'GMEP' else 16
+
+
 class Gimk:
     def __init__(self, b):
         self.b = b
@@ -21,7 +26,7 @@ class Gimk:
         s2 = 0x10 + size
         self.s2 = s2
         self.nent, size2 = struct.unpack_from('<HI', b, s2 + 6)
-        self.esz = (size2 - 16) // self.nent if self.nent else 0
+        self.esz = (size2 - 16) // self.nent if self.nent else empty_esz(b[s2:s2 + 4])
         self.top, self.h1, self.h2 = b[:16], b[0x10:0x20], b[s2:s2 + 16]
 
     def rec(self, i):
@@ -244,10 +249,12 @@ def f32(v):
 
 
 def rec_of(o, by_label):
-    known = {'x', 'y', 'z', 'rx', 'ry', 'rz', 'size', 'kind', 'like'} | ({'label', 'index'} if by_label else set())
+    known = {'x', 'y', 'z', 'rx', 'ry', 'rz', 'size', 'kind', 'type', 'like'}
+    if by_label:
+        known |= {'label', 'index'}
     if not isinstance(o, dict) or set(o) - known:
         raise Bad('record')
-    r = {'label': '', 'index': -1, 'group': -1, 'f': {}, 'kind': None, 'like': None}
+    r = {'label': '', 'index': -1, 'group': -1, 'f': {}, 'kind': None, 'type': None, 'like': None}
     if by_label:
         lab = o.get('label')
         if not isinstance(lab, str) or not 1 <= len(lab) <= 16 or any(not printable(ord(c)) for c in lab):
@@ -273,6 +280,10 @@ def rec_of(o, by_label):
         if not whole(o['kind'], 0, 0xFFFFFFFF):
             raise Bad('kind')
         r['kind'] = o['kind']
+    if 'type' in o:
+        if not whole(o['type'], 0, 0xFFFFFFFF):
+            raise Bad('type')
+        r['type'] = o['type']
     if 'like' in o:
         if not whole(o['like'], 0, 0xFFFF):
             raise Bad('like')
@@ -294,9 +305,9 @@ def records(objs, ids=None):
         for x in gs:
             if not isinstance(x, dict) or set(x) - {'name', 'like', 'enemies', 'count', 'level', 'words', 'points'}:
                 raise Bad('group')
-            if not whole(x.get('like'), 0, 0xFFFF):
+            if 'like' in x and not whole(x['like'], 0, 0xFFFF):
                 raise Bad('like')
-            gr = {'like': x['like'], 'nen': 0, 'word': {}}
+            gr = {'like': x.get('like'), 'nen': 0, 'word': {}}
             if 'enemies' in x:
                 en = x['enemies']
                 if not isinstance(en, list) or not 1 <= len(en) <= 3:
@@ -341,18 +352,25 @@ def put_fields(rec, r):
     rec = bytearray(rec)
     for i, v in r['f'].items():
         struct.pack_into('<f', rec, 8 + 4 * i, v)
+    if r['type'] is not None:
+        struct.pack_into('<I', rec, 44, r['type'])
     if r['kind'] is not None:
         struct.pack_into('<I', rec, 48, r['kind'])
     return bytes(rec)
+
+
+def complete(r):
+    """All a record with nothing to copy needs: x, y, z, the three sizes, kind and type."""
+    return all(i in r['f'] for i in (0, 1, 2, 6, 7, 8)) and r['kind'] is not None and r['type'] is not None
 
 
 def new_rec(t, k, r):
     return put_fields(bytes(8) + t[8:LAB] + struct.pack('<I', k) + t[LAB + 4:], r)
 
 
-def apply(base, e):
+def apply(base, e, zone=0):
     g = parse(base)
-    if not g or not g.nrec or not g.nent:
+    if not g:
         return None, 'unreadable'
     names = g.esz in (16, 20)
     groups = g.esz == 152 and g.h2[:4] == b'GMEP'
@@ -367,9 +385,16 @@ def apply(base, e):
     made = set()
     gk = []
     for gr in e['grp']:
-        if gr['like'] >= g.nent:
+        if gr['like'] is None:
+            if g.nent:
+                return None, 'no like'
+            if not gr['nen'] or 6 not in gr['word']:
+                return None, 'enemies and count'
+            q = bytearray(g.esz)
+        elif gr['like'] >= g.nent:
             return None, 'like'
-        q = bytearray(ents[gr['like']])
+        else:
+            q = bytearray(ents[gr['like']])
         if gr['nen']:
             q[:24] = bytes(24)
         for w, v in gr['word'].items():
@@ -384,6 +409,10 @@ def apply(base, e):
             gr = e['grp'][r['group']]
             t = g.rec(r['like']) if r['like'] is not None else next(
                 (g.rec(i) for i in range(g.nrec) if g.label(i) == gr['like']), None)
+            if t is None and gr['like'] is None:
+                if not complete(r):
+                    return None, 'needs'
+                t = bytes(REC)
             if t is None:
                 return None, 'no point'
             recs.append(new_rec(t, gk[r['group']], r))
@@ -402,26 +431,36 @@ def apply(base, e):
             if not hit:
                 return None, 'index'
             continue
+        if not g.nrec and not complete(r):
+            return None, 'needs'
         if not all(i in r['f'] for i in range(3)):
             return None, 'xyz'
         if k < 0:
             k = len(ents)
-            ents.append(want + ents[g.nent - 1][16:])
+            if g.nent:
+                ents.append(want + ents[g.nent - 1][16:])
+            else:
+                ents.append(want + (struct.pack('<I', zone) if g.esz == 20 else bytes(g.esz - 16)))
             made.add(k)
-        recs.append(new_rec(g.rec(r['like'] if r['like'] is not None else g.nrec - 1), k, r))
+        t = g.rec(r['like'] if r['like'] is not None else g.nrec - 1) if g.nrec else bytes(REC)
+        recs.append(new_rec(t, k, r))
     if len(recs) > 0xFFFF or len(ents) > 0xFFFF:
         return None, 'too many'
     return write(g, recs, ents), ''
 
 
 def main(argv):
-    """gimk GAME OUT [--ids=FILE] name=file.gimk|name=records.json ...: as bdat_merge_check's gimk command."""
+    """gimk GAME OUT [--ids=FILE] [--zone=N] name=file.gimk|name=records.json ...: as bdat_merge_check's gimk
+    command."""
     if len(argv) < 5 or argv[1] != 'gimk':
         print(main.__doc__)
         return 1
     game = open(argv[2], 'rb').read()
-    order, whole_copy, objs, ids = [], {}, {}, {}
+    order, whole_copy, objs, ids, zone = [], {}, {}, {}, 0
     for a in argv[4:]:
+        if a.startswith('--zone='):
+            zone = int(a[7:])
+            continue
         if a.startswith('--ids='):
             for mod, entries in json.load(open(a[6:], encoding='utf-8')).items():
                 ids[mod] = {'%s:%s' % (x['kind'], x['name']): x['number'] for x in entries}
@@ -450,7 +489,7 @@ def main(argv):
     for name in order:   # then each mod's records put on its copy
         data, e = whole_copy.get(name), edits[name]
         if e['rec'] or e['grp']:
-            made, why = apply(data if data is not None else game, e)
+            made, why = apply(data if data is not None else game, e, zone)
             if made is None:   # its records left out, its whole copy kept
                 notes.append('left out: %s: its records: %s' % (name, why))
             else:

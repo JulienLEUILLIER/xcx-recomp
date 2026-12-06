@@ -89,9 +89,12 @@ uint8_t *bdat_gimk_combine(const BdatInput *game, const BdatInput *mods, int n, 
 
 // What a mod's JSON files for one placement file ask for (romfs/gimmick/<zone>/arrangement_<x>/<any>.json):
 // records by label (files whose labels are names), and spawn groups (the enemy spawn file, whose labels are groups).
-// set bits of a record: f[0..8] (x, y, z, rx, ry, rz, the three sizes), then BDAT_GIMK_KIND and BDAT_GIMK_LIKE.
+// set bits of a record: f[0..8] (x, y, z, rx, ry, rz, the three sizes), then BDAT_GIMK_KIND, BDAT_GIMK_LIKE and
+// BDAT_GIMK_TYPE.
 #define BDAT_GIMK_KIND (1u << 9)
 #define BDAT_GIMK_LIKE (1u << 10)
+#define BDAT_GIMK_TYPE (1u << 11)
+#define BDAT_GIMK_NO_LIKE 0xFFFFFFFFu   // a spawn group's like when the JSON gives none
 #define BDAT_GIMK_WORDS 38   // a spawn group's 32-bit words (152 bytes)
 typedef struct {
     char label[17];   // a record by label; "" for a spawn group's point
@@ -100,10 +103,11 @@ typedef struct {
     uint32_t set;
     float f[9];
     uint32_t kind, like;   // like: the file's record a new one is a copy of (default: its last)
+    uint32_t type;         // the u32 at +44
 } BdatGimkRec;
 typedef struct {
     char name[33];    // the author's name for it, for the lines only
-    uint32_t like;    // the game's group it is a copy of (its entry, and its first point for each point)
+    uint32_t like;    // the group it is a copy of (its entry, and its first point for each point); BDAT_GIMK_NO_LIKE
     int nenemies;     // 0..3 (row, rate) pairs in words 0..5; 0: the copied group's
     uint8_t has[BDAT_GIMK_WORDS];   // words set: the enemies, count, level, and "words"
     uint32_t word[BDAT_GIMK_WORDS];
@@ -113,6 +117,7 @@ typedef struct {
     int nrec;
     BdatGimkGroup *grp;
     int ngrp;
+    uint32_t zone;    // the file's zone (gimmick/<zone>/...): a new 20-byte label's +16 in a file with no labels
 } BdatGimkEdits;
 // The records and groups of one such file added to *into (several files of one mod go into one); "@row:<name>" in an
 // enemy's row is the number ids gave that row (runtime/mod_ids.c). 0, or -1 with the reason in why (into unchanged).

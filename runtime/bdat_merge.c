@@ -3141,7 +3141,8 @@ static int gimk_float(const JNode *v, float *f) {
 // One record object (a record by label, or with label NULL a group's point) into r.
 static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, size_t cap, const char *what) {
     static const char *const FIELDS[6] = {"x", "y", "z", "rx", "ry", "rz"};
-    static const char *const KNOWN[] = {"label", "index", "x", "y", "z", "rx", "ry", "rz", "size", "kind", "like"};
+    static const char *const KNOWN[] = {"label", "index", "x",    "y",    "z",   "rx",
+                                        "ry",    "rz",    "size", "kind", "type", "like"};
     memset(r, 0, sizeof *r);
     r->index = -1;
     r->group = -1;
@@ -3193,7 +3194,15 @@ static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, siz
             return 0;
         }
     }
-    const JNode *k = jget(o, "kind", 4), *like = jget(o, "like", 4);
+    const JNode *k = jget(o, "kind", 4), *like = jget(o, "like", 4), *ty = jget(o, "type", 4);
+    if (ty) {
+        if (!whole_in(ty, 0, 0xFFFFFFFFll)) {
+            snprintf(why, cap, "%s: \"type\" is not a whole number from 0", what);
+            return 0;
+        }
+        r->type = (uint32_t)ty->i;
+        r->set |= BDAT_GIMK_TYPE;
+    }
     if (k) {
         if (!whole_in(k, 0, 0xFFFFFFFFll)) {
             snprintf(why, cap, "%s: \"kind\" is not a whole number from 0", what);
@@ -3251,11 +3260,14 @@ static int gimk_group(const JNode *o, const BdatId *ids, int nids, BdatGimkGroup
     } else {
         snprintf(gr->name, sizeof gr->name, "unnamed");
     }
-    if (!whole_in(like, 0, 0xFFFF)) {
-        snprintf(why, cap, "%s: no \"like\": the game's group it is a copy of, by its number from 0", what);
-        return 0;
+    gr->like = BDAT_GIMK_NO_LIKE;   // none: only in a file with no groups (runtime/gimk_merge.c, bdat_gimk_apply)
+    if (like) {
+        if (!whole_in(like, 0, 0xFFFF)) {
+            snprintf(why, cap, "%s: \"like\" is not a group number from 0", what);
+            return 0;
+        }
+        gr->like = (uint32_t)like->i;
     }
-    gr->like = (uint32_t)like->i;
     if (en) {
         if (en->type != J_ARR || !en->len || en->len > 3) {
             snprintf(why, cap, "%s: \"enemies\" is not a list of 1 to 3 [row, rate] pairs", what);

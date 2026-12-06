@@ -34,7 +34,7 @@
 #include "platform/platform.h"
 
 #define VERSION "bdat-merge 8"   // part of the cache name: a change to the merge rules makes new files
-#define GIMK_VERSION "gimk-merge 1"   // the same for placement files (bdat_merge_serve_whole) alone
+#define GIMK_VERSION "gimk-merge 2"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
 #define STATUS_EVENTS 8          // left-out and caveat lines per merge in the Mods tab; the report has all
@@ -1077,6 +1077,16 @@ int bdat_merge_mod_lines(const char *id, int next, char (*out)[320], int *kinds,
 // ---- a zone's placement files (gimmick/<zone>/arrangement_*.gimk): each mod's JSON records put on its copy, then
 // the copies combined (bdat_gimk_apply, bdat_gimk_combine; docs/placement-files.md)
 
+// The zone of gimmick/<zone>/...: its folder's decimal number; 0 when it is not one.
+static uint32_t zone_of(const char *key) {
+    const char *p = strncmp(key, "gimmick/", 8) ? NULL : key + 8;
+    uint64_t z = 0;
+    if (!p || *p < '0' || *p > '9') return 0;
+    for (; *p >= '0' && *p <= '9'; p++)
+        if ((z = z * 10 + (uint64_t)(*p - '0')) > 0xFFFFFFFFu) return 0;
+    return *p == '/' ? (uint32_t)z : 0;
+}
+
 int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
                            size_t cap) {
     if (n < 1 || n > 64 || !mount || !key) return 0;
@@ -1101,6 +1111,8 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
     snprintf(dir, sizeof dir, "%s/bdat-merge", cfg->profile);
     snprintf(quick, sizeof quick, "%s/%s.quick", dir, flat);
     BdatGimkEdits edits[64] = {{0}};
+    uint32_t zone = zone_of(key);
+    for (int k = 0; k < n; k++) edits[k].zone = zone;
     labels_of(mods, n, label);
     for (int k = 0; k < n; k++) ids[k] = mod_ids_of(mods[k].id, &nids[k]);   // for "@row:<name>" in a spawn group
     // the same inputs as at an earlier start (the quick key, as for the data tables): its file, unread mods

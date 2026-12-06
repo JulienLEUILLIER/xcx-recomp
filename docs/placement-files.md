@@ -22,7 +22,7 @@ section (its own magic, the same 16-byte header) of fixed-size entries.
 | +8 | x, y, z (floats) |
 | +20 | rx, ry, rz: rotation (floats, radians) |
 | +32 | three sizes (floats): a box's extent, a collection point's radius (its item appears somewhere in it), a spawn area |
-| +44 | u32, the same for every record of a file |
+| +44 | u32 type, the same for every record of a file |
 | +48 | u32 kind |
 | +52 | u32: the index of the record's label |
 
@@ -33,7 +33,7 @@ row's key is the hash of its label's name, a collection point's items are its la
 |---|---|
 | most (location, sound, treasure, door, event, effect, map object, ...) | 16 bytes: a name |
 | `npcpopdata`, `itempopdata` | 20 bytes: a name, then the zone number |
-| `enemypopdata` | 152 bytes: a spawn group (38 words): words 0 to 5 three (enemy row, rate) pairs, word 6 how many spawn, words 12 and 13 the lowest and highest level (0: the enemy row's own), the rest distances and switches |
+| `enemypopdata` | 152 bytes: a spawn group (38 words): words 0 to 5 three (enemy row, rate) pairs, word 6 how many spawn, words 12 and 13 the lowest and highest level (0: the enemy row's own), word 30 1 when a story script spawns the group, the rest distances and switches |
 
 ## Records as JSON
 
@@ -60,8 +60,9 @@ Records by label, for files whose labels are names (all but the enemy spawn file
   one with the name put in (a 20-byte entry keeps its zone). Another object with that label adds another record
   under it.
 - Fields: `x`, `y`, `z`; `rx`, `ry`, `rz`; `size` (one number: the first size; a list of three: all of them);
-  `kind`; `like`; `index`. A key it doesn't know is an error, so a typo doesn't pass unseen. Positions, rotations
-  and sizes are numbers a 32-bit float holds; a label is 1 to 16 printable ASCII characters.
+  `kind` (the u32 at +48); `type` (the u32 at +44); `like`; `index`. A key it doesn't know is an error, so a typo
+  doesn't pass unseen. Positions, rotations and sizes are numbers a 32-bit float holds; `kind` and `type` are whole
+  numbers from 0; a label is 1 to 16 printable ASCII characters.
 
 Spawn groups, for the enemy spawn file (`arrangement_enemypopdata/<any>.json`):
 
@@ -76,10 +77,11 @@ Spawn groups, for the enemy spawn file (`arrangement_enemypopdata/<any>.json`):
 }
 ```
 
-- `like` (needed): the game's group the new one is a copy of, by its number in the file (from 0). Its other words
-  (spawn and despawn distances, switches) are kept; pick a group that behaves as yours should. A group whose points
-  carry a script id (+0) spawns only when a story script asks for it, so copy an ordinary field group, whose points
-  have none.
+- `like` (needed in a file that has groups): the game's group the new one is a copy of, by its number in the file
+  (from 0). Its other words (spawn and despawn distances, switches) are kept; pick a group that behaves as yours
+  should. Word 30 of a group is 1 for a group that waits for a story script to spawn it, and 0 for one that spawns
+  on its own. Copy a group with word 30 at 0, or set it with `"words": {"30": 0}`. A point's +0 doesn't gate
+  spawning.
 - `enemies`: one to three `[row, rate]` pairs (the others cleared). A row is the enemy table's row number, or
   `"@row:<name>"` for a row the mod adds and names in its `mod.json` ([mod-ids.md](mod-ids.md)).
 - `count` (word 6), `level` (`[lowest, highest]`, words 12 and 13), `words` (any other word by its number:
@@ -93,6 +95,17 @@ can't be used (not valid JSON, a key it doesn't know) is left out, with a line t
 other files are still read. Records that can't be put on (a new label without a position, an `"index"` its label
 doesn't have, a `like` past the file's end) leave out all of that mod's records, with a line; its whole copy, if it
 ships one, is still combined, and so is every other mod's.
+
+### An empty base (mod zones)
+
+A zone a mod adds has no game files, so where no mod ships a placement file the zone's engine serves an empty one:
+the 'SPT ' header, a GIMK section with no records and a label section of the file's magic with no entries. Its entry
+size comes from the magic: 20 for 'GMNP' and 'GMIP', 152 for 'GMEP', 16 for the others. JSON records go on it as on
+any other file, but with nothing to copy a new record is the fields given on zeros, so it needs `x`, `y`, `z`, `size`
+as a list of three, `kind` and `type`; one without them is refused with the reason. A new label is its name on zeros;
+a 20-byte one then carries the zone, the number of the file's `gimmick/<zone>` folder, at +16. A spawn group in an
+enemy spawn file with no groups starts as zeros, so word 30 is 0 and it spawns on its own; it needs `enemies` and
+`count` (`like` is not given), and its points need the same fields as a new record.
 
 ## How copies combine
 

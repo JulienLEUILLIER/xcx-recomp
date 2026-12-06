@@ -56,6 +56,13 @@ static void wr32(uint8_t *p, uint32_t v) {
 }
 static void wr16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 
+// The entry size of a label section with no entries (an empty base a mod zone's engine serves), by its magic: the NPC
+// and collection point files' 20 (a name, then the zone), the enemy spawn file's 152 (a spawn group), else 16 (a name).
+static uint32_t empty_esz(const uint8_t *h2) {
+    if (!memcmp(h2, "GMNP", 4) || !memcmp(h2, "GMIP", 4)) return 20;
+    return memcmp(h2, "GMEP", 4) ? 16 : 152;
+}
+
 static int parse(const uint8_t *b, size_t n, Gimk *g) {
     memset(g, 0, sizeof *g);
     if (!b || n < 0x30 || memcmp(b, "SPT ", 4) || memcmp(b + 0x10, "GIMK", 4)) return 0;
@@ -71,7 +78,7 @@ static int parse(const uint8_t *b, size_t n, Gimk *g) {
     g->h2 = s2;
     g->ent = s2 + 16;
     g->nent = n2;
-    g->esz = n2 ? (size2 - 16) / n2 : 0;
+    g->esz = n2 ? (size2 - 16) / n2 : empty_esz(s2);
     for (uint32_t i = 0; i < cnt; i++)
         if (rd32(g->rec + (size_t)i * REC + REC_LABEL) >= n2) return 0;   // a record whose label isn't there
     return 1;
@@ -404,6 +411,7 @@ done:
 // ---- a mod's records and spawn groups put on a copy (docs/placement-files.md, "Records as JSON")
 
 #define F_AT 8          // x, y, z, rx, ry, rz, then the three sizes: floats at +8 .. +40
+#define TYPE_AT 44
 #define KIND_AT 48
 #define GROUP_ESZ 152   // the enemy spawn file's labels: spawn groups ('GMEP'), not names
 
@@ -427,8 +435,14 @@ static void set_fields(uint8_t *rec, const BdatGimkRec *r) {
             memcpy(&v, &r->f[f], 4);
             wr32(rec + F_AT + 4 * f, v);
         }
+    if (r->set & BDAT_GIMK_TYPE) wr32(rec + TYPE_AT, r->type);
     if (r->set & BDAT_GIMK_KIND) wr32(rec + KIND_AT, r->kind);
 }
+
+// A record with nothing to copy (a file with no records) is the fields given on zeros, so it must give all that places
+// it and says what it is.
+#define NEW_NEEDS (0x1C7u | BDAT_GIMK_KIND | BDAT_GIMK_TYPE)   // x, y, z, the three sizes, kind, type
+static const uint8_t ZERO_REC[REC];
 
 // A new record from template t: its script id (+0) and the u32 at +4 (an id some game records carry) cleared, so a
 // copy is never what a story script or event asks for by number; under label k, fields as r gives.
@@ -442,7 +456,7 @@ static void new_record(uint8_t *q, const uint8_t *t, uint32_t k, const BdatGimkR
 
 uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, size_t *out_n, char *why, size_t cap) {
     Gimk g;
-    if (!parse(base, n, &g) || !g.nrec || !g.nent) {
+    if (!parse(base, n, &g)) {
         snprintf(why, cap, "the placement file can't be read");
         return NULL;
     }
@@ -466,9 +480,9 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
     }
     // records and entries as arrays to grow: at most one new record per object, one new entry per object or group
     size_t nrec = g.nrec, nent = g.nent;
-    uint8_t *rec = malloc(((size_t)g.nrec + (size_t)nr) * REC);
-    uint8_t *ent = malloc(((size_t)g.nent + (size_t)nr + (size_t)ng) * g.esz);
-    uint8_t *made = calloc((size_t)g.nent + (size_t)nr + (size_t)ng, 1);   // labels these objects added
+    uint8_t *rec = malloc(((size_t)g.nrec + (size_t)nr + 1) * REC);
+    uint8_t *ent = malloc(((size_t)g.nent + (size_t)nr + (size_t)ng + 1) * g.esz);
+    uint8_t *made = calloc((size_t)g.nent + (size_t)nr + (size_t)ng + 1, 1);   // labels these objects added
     uint32_t *gk = calloc((size_t)ng + 1, sizeof *gk);                     // each group's label
     uint8_t *o = NULL;
     if (!rec || !ent || !made || !gk) {
@@ -477,15 +491,26 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
     }
     memcpy(rec, g.rec, (size_t)g.nrec * REC);
     memcpy(ent, g.ent, (size_t)g.nent * g.esz);
-    for (int x = 0; x < ng; x++) {   // the groups: a copy of the game group named, the words given set
+    for (int x = 0; x < ng; x++) {   // the groups: a copy of the group named (none: zeros), the words given set
         const BdatGimkGroup *gr = &e->grp[x];
-        if (gr->like >= g.nent) {
+        if (gr->like == BDAT_GIMK_NO_LIKE && g.nent) {
+            snprintf(why, cap, "group %d (%s): no \"like\": the group it is a copy of, by its number from 0", x + 1,
+                     gr->name);
+            goto done;
+        }
+        if (gr->like == BDAT_GIMK_NO_LIKE && (!gr->nenemies || !gr->has[6])) {
+            snprintf(why, cap, "group %d (%s): a new one in a file with no groups needs \"enemies\" and \"count\"",
+                     x + 1, gr->name);
+            goto done;
+        }
+        if (gr->like != BDAT_GIMK_NO_LIKE && gr->like >= g.nent) {
             snprintf(why, cap, "group %d (%s): \"like\" %u is past the file's %u groups", x + 1, gr->name, gr->like,
                      g.nent);
             goto done;
         }
         uint8_t *q = ent + nent * g.esz;
-        memcpy(q, ent + (size_t)gr->like * g.esz, g.esz);
+        if (gr->like == BDAT_GIMK_NO_LIKE) memset(q, 0, g.esz);
+        else memcpy(q, ent + (size_t)gr->like * g.esz, g.esz);
         if (gr->nenemies) memset(q, 0, 24);   // the three (enemy, rate) pairs: the ones given, the rest none
         for (int w = 0; w < BDAT_GIMK_WORDS; w++)
             if (gr->has[w]) wr32(q + 4 * w, gr->word[w]);
@@ -504,6 +529,16 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
             if (r->set & BDAT_GIMK_LIKE) t = g.rec + (size_t)r->like * REC;
             for (uint32_t q = 0; !t && q < g.nrec; q++)
                 if (label_of(&g, q) == gr->like) t = rec_at(&g, q);
+            if (!t && gr->like == BDAT_GIMK_NO_LIKE) {   // a group of a file with no groups: its points on zeros
+                if ((r->set & NEW_NEEDS) != NEW_NEEDS) {
+                    int pt = 1;   // its number among its group's points
+                    for (int j = 0; j < i; j++) pt += e->rec[j].group == r->group;
+                    snprintf(why, cap, "group %d (%s), point %d: a new one in a file with no records needs x, y, z, "
+                             "size (three), kind and type", r->group + 1, gr->name, pt);
+                    goto done;
+                }
+                t = ZERO_REC;
+            }
             if (!t) {
                 snprintf(why, cap, "group %d (%s): game group %u has no point to copy; give \"like\" in its points",
                          r->group + 1, gr->name, gr->like);
@@ -531,19 +566,29 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
             }
             continue;
         }
+        if (!g.nrec && (r->set & NEW_NEEDS) != NEW_NEEDS) {   // nothing to copy: the fields given are all of it
+            snprintf(why, cap, "record %d (label \"%s\"): a new one in a file with no records needs x, y, z, size "
+                     "(three), kind and type", i + 1, r->label);
+            goto done;
+        }
         if ((r->set & 7u) != 7u) {   // a record of its own needs its place
             snprintf(why, cap, "label \"%s\" is not in the file: a new one needs x, y and z", r->label);
             goto done;
         }
-        if (k < 0) {   // a new label: its entry is the last entry with this name (a 20-byte one keeps its zone)
+        if (k < 0) {   // a new label: its entry is the last entry with this name (a 20-byte one keeps its zone); in a
+                       // file with no labels the name on zeros, a 20-byte one then the file's zone
+            uint8_t *q = ent + nent * g.esz;
             k = (int64_t)nent;
-            memcpy(ent + nent * g.esz, ent + (g.nent - 1) * (size_t)g.esz, g.esz);
-            memset(ent + nent * g.esz, 0, 16);
-            memcpy(ent + nent * g.esz, r->label, strlen(r->label));
+            if (g.nent) memcpy(q, ent + (g.nent - 1) * (size_t)g.esz, g.esz);
+            else memset(q, 0, g.esz);
+            memset(q, 0, 16);
+            memcpy(q, r->label, strlen(r->label));
+            if (!g.nent && g.esz == 20) wr32(q + 16, e->zone);
             made[nent++] = 1;
         }
-        // a copy of the record named, or of the file's last one, under the label, placed as given
-        new_record(rec + nrec * REC, g.rec + (size_t)(r->set & BDAT_GIMK_LIKE ? r->like : g.nrec - 1) * REC,
+        // a copy of the record named, or of the file's last one (none: zeros), under the label, placed as given
+        new_record(rec + nrec * REC,
+                   !g.nrec ? ZERO_REC : g.rec + (size_t)(r->set & BDAT_GIMK_LIKE ? r->like : g.nrec - 1) * REC,
                    (uint32_t)k, r);
         nrec++;
     }

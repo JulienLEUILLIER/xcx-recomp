@@ -59,6 +59,11 @@ def read(b):
     return recs, [b[s2 + 16 + es * k:s2 + 16 + es * (k + 1)] for k in range(m)]
 
 
+def raw(b, i):
+    """Record i of a placement file as its 56 bytes."""
+    return b[0x20 + 56 * i:0x20 + 56 * (i + 1)]
+
+
 def group(enemy=7, rate=100, level=(5, 6), count=1):
     """A spawn group entry (152 bytes): an enemy pair, the count at word 6, levels at 12/13, a distance at 16."""
     w = [0] * 38
@@ -104,12 +109,13 @@ class GimkMerge(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_both(self, game, mods, ids=None, code=0):
+    def run_both(self, game, mods, ids=None, code=0, zone=None):
         """mods: [(name, bytes | dict | [dict, ...])]: a whole copy, or JSON files of records (put on the game's copy,
-        or on the mod's whole copy when the same name also gives one). Returns (records, labels) and the notes."""
+        or on the mod's whole copy when the same name also gives one); zone: --zone=N. Returns (records, labels) and
+        the notes; the file itself is left in self.last."""
         d = Path(tempfile.mkdtemp(dir=self.dir))
         (d / 'game.gimk').write_bytes(game)
-        args = []
+        args = [] if zone is None else ['--zone=%d' % zone]
         if ids:
             (d / 'ids.json').write_text(json.dumps(ids))
             args.append('--ids=' + str(d / 'ids.json'))
@@ -132,6 +138,7 @@ class GimkMerge(unittest.TestCase):
         self.assertEqual(got['py'][0], code, 'reference: ' + got['py'][3])
         self.assertEqual(got['c'][1], got['py'][1], 'C and reference files differ')
         self.assertEqual(got['c'][2], got['py'][2], 'C and reference lines differ')
+        self.last = got['c'][1]
         return (read(got['c'][1]) if code == 0 else None), got['c'][3]
 
     # ---- whole copies combined label by label
@@ -351,6 +358,82 @@ class GimkMerge(unittest.TestCase):
                           ({'groups': [{'like': 0, 'words': {'38': 1}, 'points': pt}]}, '"words" takes a word number')):
             _, out = self.run_both(self.spawn_game(), [('a', objs)], code=2)
             self.assertIn(why, out)
+
+    # ---- an empty base (a mod zone's file no mod ships)
+
+    def test_records_on_an_empty_16_byte_file(self):
+        # warp-like points: everything but the fields given is zero
+        a = {'records': [{'label': 'modw_warp01', 'x': 10, 'y': 20, 'z': 30, 'ry': 1.5, 'size': [4, 5, 6], 'kind': 3,
+                          'type': 12},
+                         {'label': 'modw_warp02', 'x': -1, 'y': -2, 'z': -3, 'size': [1, 1, 1], 'kind': 1, 'type': 12}]}
+        (recs, labels), out = self.run_both(gimk([], []), [('a', a)])
+        self.assertEqual(labels, [b'modw_warp01'.ljust(16, b'\0'), b'modw_warp02'.ljust(16, b'\0')])
+        self.assertEqual(raw(self.last, 0), struct.pack('<II3f3f3fIII', 0, 0, 10, 20, 30, 0, 1.5, 0, 4, 5, 6, 12, 3, 0))
+        self.assertEqual(raw(self.last, 1), struct.pack('<II3f3f3fIII', 0, 0, -1, -2, -3, 0, 0, 0, 1, 1, 1, 12, 1, 1))
+        self.assertNotIn('left out:', out)
+
+    def test_an_npc_on_an_empty_20_byte_file_carries_the_zone(self):
+        npc = {'label': 'uni9751_00', 'x': 5, 'y': 6, 'z': 7, 'size': [0.01, 0.01, 1.0], 'kind': 4, 'type': 13}
+        (recs, labels), _ = self.run_both(gimk([], [], **NPC), [('a', {'records': [npc]})], zone=9100)
+        self.assertEqual(labels, [npc_label(b'uni9751_00', 9100)])
+        self.assertEqual(raw(self.last, 0),
+                         struct.pack('<II3f3f3fIII', 0, 0, 5, 6, 7, 0, 0, 0, 0.01, 0.01, 1.0, 13, 4, 0))
+        # a collection point file ('GMIP') is 20 bytes too; no --zone: zone 0
+        pt = dict(npc, label='modc_pt01', kind=2, type=7)
+        (_, labels), _ = self.run_both(gimk([], [], esz=20, magic=b'GMIP'), [('a', {'records': [pt]})])
+        self.assertEqual(labels, [npc_label(b'modc_pt01', 0)])
+
+    def test_a_spawn_group_on_an_empty_enemy_file(self):
+        pt = {'x': 10, 'y': 1, 'z': 2, 'size': [8, 1, 8], 'kind': 2, 'type': 5}
+        g = {'groups': [{'name': 'first', 'enemies': [[2051, 100]], 'count': 2, 'level': [60, 62], 'words': {'16': 7},
+                         'points': [pt, dict(pt, x=11)]}]}
+        (recs, labels), _ = self.run_both(gimk([], [], **SPAWN), [('a', g)])
+        w = [0] * 38
+        w[0], w[1], w[6], w[12], w[13], w[16] = 2051, 100, 2, 60, 62, 7
+        self.assertEqual(labels, [struct.pack('<38I', *w)])
+        self.assertEqual(raw(self.last, 1), struct.pack('<II3f3f3fIII', 0, 0, 11, 1, 2, 0, 0, 0, 8, 1, 8, 5, 2, 0))
+        self.assertEqual([r[7] for r in recs], [0, 0])
+
+    def test_two_mods_on_one_empty_base_combine(self):
+        rec = {'x': 1, 'y': 2, 'z': 3, 'size': [1, 1, 1], 'kind': 1, 'type': 12}
+        a = {'records': [dict(rec, label='moda_pt')]}
+        b = {'records': [dict(rec, label='modb_pt', x=9), dict(rec, label='modb_pt', x=10)]}
+        (recs, labels), out = self.run_both(gimk([], [], **NPC), [('a', a), ('b', b)], zone=9100)
+        self.assertEqual(labels, [npc_label(b'moda_pt', 9100), npc_label(b'modb_pt', 9100)])
+        self.assertEqual([(r[2], r[7]) for r in recs], [(1.0, 0), (9.0, 1), (10.0, 1)])
+        self.assertNotIn('left out:', out)
+
+    def test_an_empty_base_refuses_what_it_cant_build(self):
+        rec = {'label': 'new_pt', 'x': 1, 'y': 2, 'z': 3, 'size': [1, 1, 1], 'kind': 1, 'type': 12}
+        pt = {k: v for k, v in rec.items() if k != 'label'}
+        needs = 'a new one in a file with no records needs x, y, z, size (three), kind and type'
+        for base, objs, why in (
+                (gimk([], []), {'records': [{k: v for k, v in rec.items() if k != 'type'}]}, needs),
+                (gimk([], []), {'records': [dict(rec, size=2.0)]}, needs),
+                (gimk([], [], **NPC), {'records': [{k: v for k, v in rec.items() if k != 'kind'}]}, needs),
+                (gimk([], [], **SPAWN), {'groups': [{'enemies': [[1, 100]], 'count': 1,
+                                                     'points': [{k: v for k, v in pt.items() if k != 'type'}]}]},
+                 'point 1: ' + needs),
+                (gimk([], [], **SPAWN), {'groups': [{'enemies': [[1, 100]], 'points': [pt]}]},
+                 'a new one in a file with no groups needs "enemies" and "count"'),
+                (gimk([], [], **SPAWN), {'groups': [{'like': 0, 'enemies': [[1, 100]], 'count': 1, 'points': [pt]}]},
+                 '"like" 0 is past the file\'s 0 groups'),
+                (gimk([], [], **SPAWN), {'records': [rec]}, 'its labels are not names'),
+                (gimk([], []), {'groups': [{'enemies': [[1, 100]], 'count': 1, 'points': [pt]}]},
+                 '"groups" are for the enemy spawn file only'),
+                (self.spawn_game(), {'groups': [{'enemies': [[1, 100]], 'count': 1, 'points': [pt]}]}, 'no "like"')):
+            with self.subTest(why=why, objs=objs):
+                _, out = self.run_both(base, [('a', objs)], code=2)
+                self.assertIn(why, out)
+
+    def test_type_sets_the_word_at_44(self):
+        game = gimk([(0, 1.0, 0)], [b'LOC_A'])
+        a = {'records': [{'label': 'LOC_A', 'type': 0xDEADBEEF}, {'label': 'NEW', 'x': 1, 'y': 1, 'z': 1, 'type': 9}]}
+        self.run_both(game, [('a', a)])
+        self.assertEqual([struct.unpack_from('<I', raw(self.last, i), 44)[0] for i in range(2)], [0xDEADBEEF, 9])
+        self.assertEqual(struct.unpack_from('<I', raw(self.last, 1), 48)[0], 2)   # kind from the template
+        _, out = self.run_both(game, [('a', {'records': [{'label': 'LOC_A', 'type': -1}]})], code=2)
+        self.assertIn('"type" is not a whole number from 0', out)
 
     # ---- the two implementations on random mods
 
