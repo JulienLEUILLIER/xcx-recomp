@@ -105,6 +105,7 @@ static uint32_t differ_gen;
 static int held;                // the state is the one of the save the game holds
 static int pending_title;       // the slot was read at the title screen (a load), not in the world (the save screen)
 static uint32_t applied_world;  // romfs_mods_world_loads() when a slot's state was last applied
+static uint32_t stamp_world;    // the world load stamp belongs to (stamp_world_now() when it was taken)
 static int sample_outside;      // the last sample was outside mod land, at sample_pos
 static float sample_pos[3];
 static char save_dir[1100];
@@ -121,6 +122,12 @@ static int enabled(void) {
         __atomic_store_n(&off, o, __ATOMIC_RELAXED);
     }
     return !o;
+}
+
+// The world load a stamp taken now belongs to: the current one in the world; at the title, the one about to load.
+static uint32_t stamp_world_now(void) {
+    uint32_t s = romfs_mods_scene();
+    return (s >> 1) + (s & 1);
 }
 
 static void *grow(void *p, int *cap, int need, size_t size) {
@@ -711,6 +718,7 @@ void mod_state_before_commit(const char *work_root) {
     }
     have_player = 1;
     stamp = t;
+    stamp_world = stamp_world_now();
     held = 1;
     differ_since = 0;
     // The texts under the lock, the files after it. Written plainly (no flush): this is the working copy, which the
@@ -884,6 +892,7 @@ static void apply_pending(uint64_t gd) {
     if (!ok) clear_state(load_gen);
     loads++;
     stamp = now;
+    stamp_world = stamp_world_now();
     differ_since = 0;
     int nmod = 0;
     for (int i = 0; i < nvals; i++) nmod += strcmp(vals[i].owner, "_undeclared") != 0;
@@ -1014,7 +1023,8 @@ void mod_state_update(void) {
         // A save time that differs with no save behind it: the game holds a save this state isn't for (one loaded
         // without a mod state file, or a New Game). After NEW_GAME_MS of that, without a save being
         // written, the state starts empty; what the game set since the load began (or since the difference began)
-        // stays. A save the game is writing ends the difference at its Commit.
+        // stays. A save the game is writing ends the difference at its Commit. Another save is only reached through
+        // the title screen: in the world with no title since, the difference is the game's own (a fast travel).
         uint32_t now = LD32(gd + GD_SAVE_TIME);
         // (a load at the title whose file waits for the game data to hold its save time holds this off: a slow load
         // must not clear the state the file then brings)
@@ -1023,6 +1033,14 @@ void mod_state_update(void) {
         } else if (!differ_since) {
             differ_since = now_ms ? now_ms : 1;
             differ_gen = now_ms < load_until ? load_gen : ++gen;
+        } else if (now_ms - differ_since >= NEW_GAME_MS && held && romfs_mods_scene() == stamp_world * 2) {
+            // In the world, with no title screen since the state became this save's: the game moved its own save time
+            // (a fast travel re-stamps it). The same play goes on: the state follows the new time and keeps its values.
+            static int said;
+            if (active() && said++ < 4)
+                rt_log("mods: the save time moved in the world (%u -> %u): the mod state follows", stamp, now);
+            stamp = now;
+            differ_since = 0;
         } else if (now_ms - differ_since >= NEW_GAME_MS) {
             int had = active();
             clear_state(differ_gen);
@@ -1030,6 +1048,7 @@ void mod_state_update(void) {
             if (had) rt_log("mods: the game holds another save (time %u, the state was for %u): the mod state starts empty", now,
                    stamp);
             stamp = now;
+            stamp_world = stamp_world_now();
             held = 1;
             differ_since = 0;
         }

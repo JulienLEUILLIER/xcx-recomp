@@ -648,10 +648,12 @@ static int guest_string(uint64_t p, char *out, size_t cap) {
 
 // The scene, from what the game loads: the title screen's scene (ev/title/) at boot and at each
 // return to the title; the world's map information and collision once a save is loaded or a new game started.
-static int at_title;            // the last of those was a title file
-static uint32_t world_loads;    // world files loaded after a title file: one per load of the world
-int romfs_mods_at_title(void) { return __atomic_load_n(&at_title, __ATOMIC_RELAXED); }
-uint32_t romfs_mods_world_loads(void) { return __atomic_load_n(&world_loads, __ATOMIC_RELAXED); }
+// One word, so a reader never sees one half changed without the other: bit 0 is set while the last of those was a
+// title file; the rest counts the world files loaded after a title file (one per load of the world), times two.
+static uint32_t scene;
+uint32_t romfs_mods_scene(void) { return __atomic_load_n(&scene, __ATOMIC_RELAXED); }
+int romfs_mods_at_title(void) { return (int)(romfs_mods_scene() & 1); }
+uint32_t romfs_mods_world_loads(void) { return romfs_mods_scene() >> 1; }
 
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     maybe_reload();
@@ -667,10 +669,11 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     // the title's scene (ev/title/) at boot and at each return to the title.
     if (!strncmp(one, "ev/title/", 9)) {
         __atomic_store_n(&in_world, 0, __ATOMIC_RELAXED);
-        __atomic_store_n(&at_title, 1, __ATOMIC_RELAXED);
+        __atomic_or_fetch(&scene, 1, __ATOMIC_RELAXED);
     } else if (!strcmp(one, "gimmick/world_info.bin") || !strncmp(one, "map/mapcoli/", 12)) {
         __atomic_store_n(&in_world, 1, __ATOMIC_RELAXED);
-        if (__atomic_exchange_n(&at_title, 0, __ATOMIC_RELAXED)) __atomic_add_fetch(&world_loads, 1, __ATOMIC_RELAXED);
+        uint32_t s = __atomic_load_n(&scene, __ATOMIC_RELAXED);   // at the title: off it, one world load more
+        while ((s & 1) && !__atomic_compare_exchange_n(&scene, &s, s + 1, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     }
     if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return list;
     if (is_table(one)) {

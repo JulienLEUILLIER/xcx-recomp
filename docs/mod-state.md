@@ -69,6 +69,9 @@ to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
   what wasn't saved, as the game does). A save loaded without a state file starts empty: when the game holds a save
   time the state isn't for, with no save being written and no load waiting for its file, for two seconds, the state
   is cleared. Values the game set since that load began are kept. A New Game is meant to be caught the same way.
+  Another save is only reached through the title screen (known from the files the game loads), so a save time that
+  moves in the world with no title screen since belongs to the same play (a fast travel re-stamps it): the state
+  follows the new time and keeps its values.
 - **Leaving a mod's land.** The file records the region the player saved in and the last spot outside every mod's
   `regions`, sampled twice a second while playing (a spot counts once the next sample is outside too: right after a
   warp the position changes before the region does). A save made on a mod's land and loaded with that mod off would put

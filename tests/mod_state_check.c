@@ -119,6 +119,7 @@ static int at_title = 1;
 static uint32_t world_loads;
 int romfs_mods_at_title(void) { return at_title; }
 uint32_t romfs_mods_world_loads(void) { return world_loads; }
+uint32_t romfs_mods_scene(void) { return world_loads * 2 + (at_title ? 1u : 0u); }
 
 // The guest addresses mod_state.c reads: the game data pointer, the region pointer and the leader's position, in one
 // mapping at their real addresses; the game data and the region object are host memory they point to.
