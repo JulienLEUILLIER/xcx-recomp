@@ -107,6 +107,18 @@ class Provenance(unittest.TestCase):
         self.assertFalse(map_pieces.provenance_good(v))
         self.assertTrue(map_pieces.provenance_good(self.check(self.p)))
 
+    def test_changed_bodies_as_written(self):
+        """A changed game body: version 3 (runs) passes, a version 2 whole record doesn't; make judges what it wrote."""
+        game_rec = havok_tag.body_record(7, 0, (1.0, 2.0, 3.0))
+        moved = havok_tag.body_record(7, 0, (1.0, 2.5, 3.0))
+        p = dict(self.p, array=1, ptrs=[], over=[(4, moved)])
+        v3 = map_pieces.read_bodies('b.bin', map_pieces.bodies_bytes(p, {4: game_rec}))
+        self.assertEqual(map_pieces.u32(map_pieces.bodies_bytes(p, {4: game_rec}), 4), 3)
+        v = self.check(v3)
+        self.assertEqual((v['changed'], v['changed_whole'], v['bodies_ok']), (1, 0, 2))
+        v2 = map_pieces.read_bodies('b.bin', map_pieces.bodies_bytes(p))
+        self.assertEqual(self.check(v2)['changed_whole'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

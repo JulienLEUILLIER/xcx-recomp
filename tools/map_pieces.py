@@ -355,10 +355,10 @@ def cmd_make(a):
             sys.exit('%s: %s; ship this collision file whole (a whole copy loads when no enabled mod adds or changes '
                      'bodies in it as pieces)' % (path, e))
         fn = 'bodies-%s.bin' % name
-        files[fn] = bodies_bytes(piece)
+        files[fn] = bodies_bytes(piece, game_records(game, piece))
         lines.append('made-from mapcoli/%s %d %016x' % (name, len(game), xxh64(game)))
         lines.append('bodies mapcoli/%s %s %d' % (name, fn, len(files[fn])))
-        print(provenance_line(name, game, piece)[0])
+        print(provenance_line(name, game, read_bodies(fn, files[fn]))[0])   # judged as written (version 3 runs)
         print('mapcoli/%s: %d bodies added, %d game bodies changed, %d items, %d pointer fields, %d bytes of shapes'
               % (name, piece['count'], len(piece['over']), len(piece['items']), len(piece['ptrs']), len(piece['tail'])))
     # each file written beside its place and moved over it: a game that has the old one open keeps reading the old one
@@ -613,47 +613,144 @@ def coli_split(game, mod):
     return piece
 
 
-COLI_HEAD = 36
+COLI_HEAD = 36       # version 2; version 3 adds one u32: the size of the changed bodies' runs
 
 
-def bodies_bytes(p):
-    """A bodies file (runtime/map_overlay.c, "Collision"): 'XCXB', 2, the counts, then the added body records, the
-    changed game bodies' numbers and records, the new items, the pointer fields and the tail."""
-    return (b'XCXB' + struct.pack('<8I', 2, p['array'], p['esize'], p['count'], len(p['items']), len(p['ptrs']),
-                                  len(p['tail']), len(p['over'])) + p['recs'] +
-            b''.join(struct.pack('<I', i) for i, _ in p['over']) + b''.join(r for _, r in p['over']) +
+def game_records(game, piece):
+    """{game body: the game's record} of the bodies a piece changes."""
+    v = coli_view(game)
+    boff, es = v['items'][piece['array']][1], piece['esize']
+    return {i: v['data'][boff + es * i:boff + es * (i + 1)] for i, _ in piece['over']}
+
+
+def change_runs(game_rec, rec):
+    """The bytes a changed game body changes: [(offset, bytes)], each run a maximal stretch of bytes that differ."""
+    runs, k = [], 0
+    while k < len(rec):
+        if rec[k] == game_rec[k]:
+            k += 1
+            continue
+        j = k
+        while j < len(rec) and rec[j] != game_rec[j]:
+            j += 1
+        runs.append((k, bytes(rec[k:j])))
+        k = j
+    return runs
+
+
+def runs_bytes(runs):
+    """One changed body's runs as a bodies file holds them: u32 count, then per run u16 offset, u16 length, the bytes,
+    padded to 4."""
+    out = struct.pack('<I', len(runs))
+    for o, b in runs:
+        out += struct.pack('<HH', o, len(b)) + b + bytes(-len(b) % 4)
+    return out
+
+
+def bodies_bytes(p, game_recs=None):
+    """A bodies file (runtime/map_overlay.c, "Collision"): 'XCXB', the version, the counts, then the added body records,
+    the changed game bodies' numbers and their changes, the new items, the pointer fields and the tail. Version 3
+    (written when a game body is changed and game_recs {body: the game's record} is given) holds each changed body as
+    the runs of bytes it changes, applied at load onto the player's own record, so no game record is shipped; version 2
+    holds the whole records (and is written when no game body changes, so older builds keep reading such files)."""
+    over = p['over']
+    if over and game_recs is not None:
+        runs = b''.join(runs_bytes(change_runs(game_recs[i], r)) for i, r in over)
+        head = struct.pack('<9I', 3, p['array'], p['esize'], p['count'], len(p['items']), len(p['ptrs']),
+                           len(p['tail']), len(over), len(runs))
+        changes = runs
+    else:
+        head = struct.pack('<8I', 2, p['array'], p['esize'], p['count'], len(p['items']), len(p['ptrs']),
+                           len(p['tail']), len(over))
+        changes = b''.join(r for _, r in over)
+    return (b'XCXB' + head + p['recs'] + b''.join(struct.pack('<I', i) for i, _ in over) + changes +
             b''.join(struct.pack('<4I', *i) for i in p['items']) + b''.join(struct.pack('<4I', *q) for q in p['ptrs']) +
             p['tail'])
 
 
+def read_runs(name, data, at, end, nover, esize):
+    """The changed bodies' runs of a version 3 file: [[(offset, bytes)]] per changed body; Left when a run is outside
+    its record, out of order or past the section."""
+    out = []
+    for _ in range(nover):
+        if at + 4 > end:
+            raise Left("%s: its changed bodies' runs don't fit their size" % name)
+        n, at, runs, last = u32(data, at), at + 4, [], 0
+        for _ in range(n):
+            if at + 4 > end:
+                raise Left("%s: its changed bodies' runs don't fit their size" % name)
+            o, ln = struct.unpack_from('<HH', data, at)
+            at += 4
+            if not ln or o < last or o + ln > esize or at + ln + (-ln % 4) > end:
+                raise Left('%s: a changed body run outside its record' % name)
+            runs.append((o, data[at:at + ln]))
+            at += ln + (-ln % 4)
+            last = o + ln
+        out.append(runs)
+    if at != end:
+        raise Left("%s: its changed bodies' runs don't fill their size" % name)
+    return out
+
+
+def apply_runs(game_rec, runs):
+    """A changed game body's record: the player's own record with the mod's runs written over it."""
+    r = bytearray(game_rec)
+    for o, b in runs:
+        r[o:o + len(b)] = b
+    return bytes(r)
+
+
 def read_bodies(name, data):
-    """A bodies file read and checked as runtime/map_overlay.c coli_bodies does; Left otherwise."""
+    """A bodies file read and checked as runtime/map_overlay.c coli_bodies does; Left otherwise. A version 3 file's
+    changed bodies come as 'over' [(game body, None)] with 'runs' [[(offset, bytes)]]; expand_over makes the records
+    once the game's collision file is at hand."""
     if len(data) > MAX_COLI_FILE:
         raise Left("%s is too big or can't be read" % name)
     if len(data) < COLI_HEAD or data[:4] != b'XCXB':
         raise Left('%s: not a collision bodies file' % name)
-    if u32(data, 4) < 2:
-        raise Left('%s: made by an older tools/map_pieces.py (bodies version %d); make it again' % (name, u32(data, 4)))
-    if u32(data, 4) > 2:
-        raise Left('%s: a newer bodies format (version %d); this build reads version 2' % (name, u32(data, 4)))
+    ver = u32(data, 4)
+    if ver < 2:
+        raise Left('%s: made by an older tools/map_pieces.py (bodies version %d); make it again' % (name, ver))
+    if ver > 3:
+        raise Left('%s: a newer bodies format (version %d); this build reads versions 2 and 3' % (name, ver))
+    head = COLI_HEAD + 4 * (ver == 3)
+    if len(data) < head:
+        raise Left('%s: not a collision bodies file' % name)
     array, esize, count, ni, nptr, tail, nover = struct.unpack_from('<7I', data, 8)
     recs = esize * count
-    if COLI_HEAD + recs + nover * (4 + esize) + 16 * ni + 16 * nptr + tail != len(data):
+    csize = u32(data, 36) if ver == 3 else esize * nover
+    if head + recs + 4 * nover + csize + 16 * ni + 16 * nptr + tail != len(data):
         raise Left("%s: its counts don't add up to its length" % name)
     if not esize or not (count or nover) or esize % 16 or esize > 4096:
         raise Left('%s: its element size or count is out of range' % name)
-    at = COLI_HEAD + recs
+    at = head + recs
     idx = list(struct.unpack_from('<%dI' % nover, data, at))
-    orecs = [data[at + 4 * nover + esize * k:at + 4 * nover + esize * (k + 1)] for k in range(nover)]
-    at += nover * (4 + esize)
+    at += 4 * nover
+    if ver == 3:
+        runs = read_runs(name, data, at, at + csize, nover, esize)
+        over = [(i, None) for i in idx]
+    else:
+        runs = None
+        over = list(zip(idx, [data[at + esize * k:at + esize * (k + 1)] for k in range(nover)]))
+    at += csize
     items = [struct.unpack_from('<4I', data, at + 16 * k) for k in range(ni)]
     ptrs = [struct.unpack_from('<4I', data, at + 16 * ni + 16 * k) for k in range(nptr)]
     size = (recs, tail, esize * nover)
     if any(r > 1 or o > size[r] for _, r, o, _ in items) or \
             any(r > 2 or o % 8 or o + 8 > size[r] or (v >> 31 and v & 0x7fffffff >= ni) for _, r, o, v in ptrs):
         raise Left('%s: an item or pointer outside its bodies' % name)
-    return {'array': array, 'esize': esize, 'count': count, 'recs': data[COLI_HEAD:COLI_HEAD + recs],
-            'over': list(zip(idx, orecs)), 'items': items, 'ptrs': ptrs, 'tail': data[at + 16 * ni + 16 * nptr:]}
+    return {'array': array, 'esize': esize, 'count': count, 'recs': data[head:head + recs], 'over': over,
+            'runs': runs, 'items': items, 'ptrs': ptrs, 'tail': data[at + 16 * ni + 16 * nptr:]}
+
+
+def expand_over(b, data, boff):
+    """A version 3 bodies' changed records, from the game's body array (data at boff) and the runs."""
+    if b.get('runs') is not None:
+        es = b['esize']
+        b['over'] = [(i, apply_runs(data[boff + es * i:boff + es * (i + 1)], r)) for (i, _), r in zip(b['over'],
+                                                                                                    b['runs'])]
+        b['runs'] = None
+    return b
 
 
 def _havok():
@@ -672,7 +769,8 @@ def coli_provenance(piece, mesh_type):
     mass -1, ids 0xffff / 0x00ffffff / 0x7fffffff, a mesh's type 7, flags 4, scale 512), so a record written from
     scratch shares byte runs with every game file and a "no game byte runs" rule can't tell copied from written.
     Instead each record is decoded into its fields and rebuilt from them: equal bytes prove that nothing else (a game
-    body's material, user data, quality or other fields) came along. Mesh shapes: the 160-byte header is rebuilt from
+    body's material, user data, quality or other fields) came along. A changed game body passes as the runs of bytes it
+    changes (bodies version 3); a whole game record (version 2) doesn't. Mesh shapes: the 160-byte header is rebuilt from
     its key bits; the rest of a mesh is its own triangles, sections and trees. mesh_type: the hknpMeshShape type number
     in the game's file. Returns {'bodies', 'bodies_ok', 'meshes', 'meshes_ok', 'other_shapes', 'changed'}."""
     havok_tag, havok_mesh = _havok()
@@ -699,14 +797,15 @@ def coli_provenance(piece, mesh_type):
         struct.pack_into('<II', h, 136, 0, 1)
         struct.pack_into('<iI', h, 144, ref(144), u32(tail, off + 148))
         mok += tail[off:off + 160] == h
+    whole = sum(r is not None for _, r in piece['over']) if piece.get('runs') is None else 0
     return {'bodies': piece['count'], 'bodies_ok': ok, 'meshes': meshes, 'meshes_ok': mok, 'other_shapes': other,
-            'changed': len(piece['over'])}
+            'changed': len(piece['over']), 'changed_whole': whole}
 
 
 def provenance_good(v):
-    """coli_provenance's verdict: every added record and mesh header written from fields, and no other shape type
-    (the writer makes mesh shapes only)."""
-    return v['bodies_ok'] == v['bodies'] and v['meshes_ok'] == v['meshes'] and \
+    """coli_provenance's verdict: every added record and mesh header written from fields, no other shape type (the
+    writer makes mesh shapes only) and no changed game body as a whole record."""
+    return v['bodies_ok'] == v['bodies'] and v['meshes_ok'] == v['meshes'] and not v['changed_whole'] and \
         not v['other_shapes']
 
 
@@ -722,9 +821,10 @@ def provenance_line(name, game, piece):
     v = coli_provenance(piece, mesh_type)
     good = provenance_good(v)
     return ('mapcoli/%s provenance: %d of %d added bodies and %d of %d mesh headers written from fields; %d other '
-            'shapes, %d game bodies changed (moved or reshaped game records)' % (
-                name, v['bodies_ok'], v['bodies'], v['meshes_ok'], v['meshes'], v['other_shapes'], v['changed']),
-            good)
+            'shapes; %d game bodies changed%s' % (
+                name, v['bodies_ok'], v['bodies'], v['meshes_ok'], v['meshes'], v['other_shapes'], v['changed'],
+                ', %d of them as whole game records (bodies version 2: make it again)' % v['changed_whole']
+                if v['changed_whole'] else ' (as runs of the bytes they change)' if v['changed'] else ''), good)
 
 
 def tag_section(tag, flags, payload):
@@ -1221,9 +1321,10 @@ def combine(game, mods):
                 fits = 0 < b['array'] < len(gi) and gi[b['array']][2] > 0 and \
                     gi[b['array']][1] + es * gi[b['array']][2] <= len(c['view']['data']) and \
                     all(v >> 31 or v < len(gi) for _, _, _, v in b['ptrs']) and \
-                    all(i < gi[b['array']][2] for i, _ in b['over'])
+                    len(b['over']) <= gi[b['array']][2] and all(i < gi[b['array']][2] for i, _ in b['over'])
                 if not fits:
                     raise Left(k, "%s: its bodies don't fit this game's mapcoli/%s" % (fn, name))
+                expand_over(b, c['view']['data'], gi[b['array']][1])
                 if b['over']:
                     # each game body changed once; a changed body's pointer fields are the game's: a region 2 field is
                     # in the game's patch list of its type at its place, and the others hold a game item's number

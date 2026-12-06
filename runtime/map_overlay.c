@@ -55,9 +55,12 @@
 // one that reshapes land changes the game's; its pieces name them with
 //   made-from mapcoli/<name> <size> <xxh64>                the game's collision file they were made against
 //   bodies mapcoli/<name> <file> <size>                    the bodies the mod adds to it or changes in it
-// <file> (written by tools/map_pieces.py from the mod's whole collision file): 'XCXB', 2, then u32s: the body array's
-// item, its element size, the added bodies' count, the new items' count, the pointer fields' count, the tail's size,
-// the changed game bodies' count; then the added body records, the changed game bodies' numbers and their records,
+// <file> (written by tools/map_pieces.py from the mod's whole collision file): 'XCXB', 2 or 3, then u32s: the body
+// array's item, its element size, the added bodies' count, the new items' count, the pointer fields' count, the tail's
+// size, the changed game bodies' count (version 3: and the size of their runs); then the added body records, the
+// changed game bodies' numbers and their records (version 3: per changed body the runs of bytes it changes, u32 count,
+// then u16 offset, u16 length and the bytes padded to 4, written over the player's own record at load, so no game
+// record is shipped),
 // the new items (type | flags << 24, region 0 or 1, offset, count), the pointer fields (patch type, region, offset,
 // item: bit 31 set for one of the file's new items), and the tail (the bodies' shapes, whose pointer fields name game
 // items or the file's new items). Region 0 is the added records, 1 the tail, 2 the changed game bodies' records (a
@@ -340,6 +343,8 @@ typedef struct {
     uint32_t array, esize, count, nitems, nptrs, tail, nover;
     int over_kept;                    // changed game bodies it keeps (coli_build)
     const uint8_t *recs, *over_idx, *over_recs, *items, *ptrs, *tailp;
+    const uint8_t *runs;              // version 3: the changed bodies' runs (over_recs is built from them: over_buf)
+    uint8_t *over_buf;
 } ColiUse;
 typedef struct {
     char id[65];
@@ -743,6 +748,49 @@ static uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1)
 // The index entry e of mod m names in table t.
 static uint32_t index_of(const Mod *m, int64_t e) { return e >= 0 ? (uint32_t)e : m->adds[-1 - e].index; }
 
+// A version 3 bodies file's changed-body runs (per changed body: u32 count, then per run u16 offset, u16 length, the
+// bytes, padded to 4): each run inside its record, in order, and the runs filling exactly their size.
+static int runs_ok(const uint8_t *p, uint64_t size, uint32_t nover, uint32_t esize) {
+    uint64_t at = 0;
+    for (uint32_t j = 0; j < nover; j++) {
+        if (at + 4 > size) return 0;
+        uint32_t n = rd32(p + at), last = 0;
+        at += 4;
+        for (uint32_t k = 0; k < n; k++) {
+            if (at + 4 > size) return 0;
+            uint32_t o = p[at] | p[at + 1] << 8, len = p[at + 2] | p[at + 3] << 8;
+            at += 4;
+            if (!len || o < last || o + len > esize || at + ((len + 3) & ~3u) > size) return 0;
+            at += (len + 3) & ~3u;
+            last = o + len;
+        }
+    }
+    return at == size;
+}
+
+// The changed records of a version 3 bodies file: the player's own record of each changed game body (from the game's
+// body array at boff) with the mod's runs written over it. 0 when out of memory.
+static int runs_apply(ColiUse *u, const uint8_t *game_data, uint64_t boff) {
+    if (!u->runs || u->over_buf) return 1;
+    uint8_t *buf = malloc((size_t)u->esize * u->nover + 1);   // + 1: never a 0-byte malloc
+    if (!buf) return 0;
+    const uint8_t *p = u->runs;
+    for (uint32_t j = 0; j < u->nover; j++) {
+        uint8_t *rec = buf + (uint64_t)u->esize * j;
+        memcpy(rec, game_data + boff + (uint64_t)u->esize * rd32(u->over_idx + 4ull * j), u->esize);
+        uint32_t n = rd32(p);
+        p += 4;
+        for (uint32_t k = 0; k < n; k++) {
+            uint32_t o = p[0] | p[1] << 8, len = p[2] | p[3] << 8;
+            memcpy(rec + o, p + 4, len);
+            p += 4 + ((len + 3) & ~3u);
+        }
+    }
+    u->over_buf = buf;
+    u->over_recs = buf;
+    return 1;
+}
+
 // Reads bodies file x of use u whole and checks that its parts are where its header says (see "Collision"); 0 with
 // m->why set.
 static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
@@ -762,13 +810,14 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
         snprintf(m->why, sizeof m->why, "%s: not a collision bodies file", x->name);
         return 0;
     }
-    if (rd32(r + 4) != 2) {
-        if (rd32(r + 4) < 2)
+    uint32_t ver = rd32(r + 4);
+    if (ver != 2 && ver != 3) {
+        if (ver < 2)
             snprintf(m->why, sizeof m->why,
                      "%s: made by an older tools/map_pieces.py (bodies version %u); make it again", x->name,
                      rd32(r + 4));
         else
-            snprintf(m->why, sizeof m->why, "%s: a newer bodies format (version %u); this build reads version 2",
+            snprintf(m->why, sizeof m->why, "%s: a newer bodies format (version %u); this build reads versions 2 and 3",
                      x->name, rd32(r + 4));
         return 0;
     }
@@ -779,8 +828,15 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
     u->nptrs = rd32(r + 24);
     u->tail = rd32(r + 28);
     u->nover = rd32(r + 32);
+    uint64_t head = COLI_HEAD + 4ull * (ver == 3);
+    if (x->len < head) {
+        snprintf(m->why, sizeof m->why, "%s: not a collision bodies file", x->name);
+        return 0;
+    }
+    // version 2: each changed game body's whole record; 3: the runs of bytes it changes (their size in the header)
     uint64_t recs = (uint64_t)u->esize * u->count, orecs = (uint64_t)u->esize * u->nover;
-    if (COLI_HEAD + recs + 4ull * u->nover + orecs + 16ull * u->nitems + 16ull * u->nptrs + u->tail != x->len) {
+    uint64_t csize = ver == 3 ? rd32(r + 36) : orecs;
+    if (head + recs + 4ull * u->nover + csize + 16ull * u->nitems + 16ull * u->nptrs + u->tail != x->len) {
         snprintf(m->why, sizeof m->why, "%s: its counts don't add up to its length", x->name);
         return 0;
     }
@@ -789,10 +845,15 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
         snprintf(m->why, sizeof m->why, "%s: its element size or count is out of range", x->name);
         return 0;
     }
-    u->recs = r + COLI_HEAD;
+    u->recs = r + head;
     u->over_idx = u->recs + recs;
-    u->over_recs = u->over_idx + 4ull * u->nover;
-    u->items = u->over_recs + orecs;
+    u->over_recs = ver == 3 ? NULL : u->over_idx + 4ull * u->nover;
+    u->runs = ver == 3 ? u->over_idx + 4ull * u->nover : NULL;
+    u->items = u->over_idx + 4ull * u->nover + csize;
+    if (u->runs && !runs_ok(u->runs, csize, u->nover, u->esize)) {
+        snprintf(m->why, sizeof m->why, "%s: a changed body run outside its record", x->name);
+        return 0;
+    }
     u->ptrs = u->items + 16ull * u->nitems;
     u->tailp = u->ptrs + 16ull * u->nptrs;
     int bad = 0;   // (each game body changed once: coli_check, against the game's body count)
@@ -889,7 +950,9 @@ static void mod_release(Mod *m) {   // closes the mod's files and drops its patc
     }
     for (int c = 0; c < m->ncoli; c++) {
         free(m->coli[c].raw);
+        free(m->coli[c].over_buf);
         m->coli[c].raw = NULL;
+        m->coli[c].over_buf = NULL;
     }
 }
 
@@ -1390,7 +1453,7 @@ static int coli_check(void) {
             if (!coli_load(c)) return PLAN_NOMEM;
         }
         for (int k = 0; k < m->ncoli; k++) {
-            const ColiUse *u = &m->coli[k];
+            ColiUse *u = &m->coli[k];
             if (!u->has) continue;
             Coli *c = coli_named(u->name);
             const char *file = m->paths[u->path].name;
@@ -1408,8 +1471,12 @@ static int coli_check(void) {
                 uint32_t target = rd32(u->ptrs + 16ull * p + 12);
                 fits = target >> 31 || target < ng;
             }
+            // no more changed bodies than the game has (each is changed once, checked below), which also bounds the
+            // changed records runs_apply makes: a version 3 change costs the file only a few bytes
+            fits = fits && u->nover <= bcnt;
             for (uint32_t j = 0; j < u->nover && fits; j++) fits = rd32(u->over_idx + 4ull * j) < bcnt;
             if (!fits) WHY("%s: its bodies don't fit this game's mapcoli/%s", file, u->name);
+            if (!runs_apply(u, c->game + c->data_at, boff)) return PLAN_NOMEM;
             if (u->nover) {
                 // each game body changed once, and a changed body's pointer fields are the game's: a region 2 field
                 // is in the game's patch list of its type at its place, and the others hold a game item's number
@@ -1880,7 +1947,9 @@ static void build(void) {
         for (int i = 0; i < nmods; i++)   // the bodies are in the built files
             for (int k = 0; k < mods[i].ncoli; k++) {
                 free(mods[i].coli[k].raw);
+                free(mods[i].coli[k].over_buf);
                 mods[i].coli[k].raw = NULL;
+                mods[i].coli[k].over_buf = NULL;
             }
         __atomic_store_n(&state, 1, __ATOMIC_RELEASE);
     } else {
