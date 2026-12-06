@@ -34,7 +34,7 @@
 #include "platform/platform.h"
 
 #define VERSION "bdat-merge 8"   // part of the cache name: a change to the merge rules makes new files
-#define GIMK_VERSION "gimk-merge 2"   // the same for placement files (bdat_merge_serve_whole) alone
+#define GIMK_VERSION "gimk-merge 3"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
 #define STATUS_EVENTS 8          // left-out and caveat lines per merge in the Mods tab; the report has all
@@ -1081,14 +1081,18 @@ int bdat_merge_mod_lines(const char *id, int next, char (*out)[320], int *kinds,
 // ---- a zone's placement files (gimmick/<zone>/arrangement_*.gimk): each mod's JSON records put on its copy, then
 // the copies combined (bdat_gimk_apply, bdat_gimk_combine; docs/placement-files.md)
 
-// The zone of gimmick/<zone>/...: its folder's decimal number; 0 when it is not one.
+// The zone of gimmick/<zone>/...: its folder's decimal number; 0 when it is not one (a line in the log then: the
+// game's zones are numbers, so only a mod zone's folder can be another name).
 static uint32_t zone_of(const char *key) {
     const char *p = strncmp(key, "gimmick/", 8) ? NULL : key + 8;
     uint64_t z = 0;
-    if (!p || *p < '0' || *p > '9') return 0;
-    for (; *p >= '0' && *p <= '9'; p++)
-        if ((z = z * 10 + (uint64_t)(*p - '0')) > 0xFFFFFFFFu) return 0;
-    return *p == '/' ? (uint32_t)z : 0;
+    int ok = p && *p >= '0' && *p <= '9';
+    for (; ok && *p >= '0' && *p <= '9'; p++)
+        ok = (z = z * 10 + (uint64_t)(*p - '0')) <= 0xFFFFFFFFu;
+    if (ok && *p == '/') return (uint32_t)z;
+    if (!strncmp(key, "gimmick/", 8))
+        rt_log("bdat merge: %s: the zone folder is not a number; a new 20-byte label gets zone 0", key);
+    return 0;
 }
 
 int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
@@ -1163,7 +1167,12 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
         }
     }
     // a mod's records and spawn groups (its JSON files in the file's folder), for bdat_gimk_build; a file that can't be
-    // read stops the combine (as a data table's), one that can't be used is left out with a line (its other files kept)
+    // read stops the combine (as a data table's), one that can't be used is left out with a line (its other files
+    // kept). A group may leave out "like" only on a copy with no groups (the JSON goes on the mod's copy, else the
+    // game's); elsewhere one without it leaves out its JSON file alone, not all of the mod's records.
+    for (int k = 0; k < n; k++)
+        edits[k].no_groups = data[k] ? bdat_gimk_group_count(data[k], (size_t)size[k]) <= 0
+                                     : bdat_gimk_group_count(game, game_n) <= 0;
     for (int k = 0; k < n; k++)
         for (int x = 0; x < mods[k].njson; x++) {
             uint64_t jn = 0;

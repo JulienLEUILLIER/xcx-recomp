@@ -77,11 +77,11 @@ Spawn groups, for the enemy spawn file (`arrangement_enemypopdata/<any>.json`):
 }
 ```
 
-- `like` (needed in a file that has groups): the game's group the new one is a copy of, by its number in the file
-  (from 0). Its other words (spawn and despawn distances, switches) are kept; pick a group that behaves as yours
-  should. Word 30 of a group is 1 for a group that waits for a story script to spawn it, and 0 for one that spawns
-  on its own. Copy a group with word 30 at 0, or set it with `"words": {"30": 0}`. A point's +0 doesn't gate
-  spawning.
+- `like` (needed in a file that has groups; a group without it there leaves out its JSON file, with a line): the
+  game's group the new one is a copy of, by its number in the file (from 0). Its other words (spawn and despawn
+  distances, switches) are kept; pick a group that behaves as yours should. Word 30 of a group is 1 for a group that
+  waits for a story script to spawn it, and 0 for one that spawns on its own. Copy a group with word 30 at 0, or set
+  it with `"words": {"30": 0}`. A point's +0 doesn't gate spawning.
 - `enemies`: one to three `[row, rate]` pairs (the others cleared). A row is the enemy table's row number, or
   `"@row:<name>"` for a row the mod adds and names in its `mod.json` ([mod-ids.md](mod-ids.md)).
 - `count` (word 6), `level` (`[lowest, highest]`, words 12 and 13), `words` (any other word by its number:
@@ -105,7 +105,13 @@ any other file, but with nothing to copy a new record is the fields given on zer
 as a list of three, `kind` and `type`; one without them is refused with the reason. A new label is its name on zeros;
 a 20-byte one then carries the zone, the number of the file's `gimmick/<zone>` folder, at +16. A spawn group in an
 enemy spawn file with no groups starts as zeros, so word 30 is 0 and it spawns on its own; it needs `enemies` and
-`count` (`like` is not given), and its points need the same fields as a new record.
+`count` (`like` is not given), and its points need the same fields as a new record. The same holds for the points
+of a group in an enemy spawn file that has groups but no records: with no point to copy they are the fields given on
+zeros.
+
+A base with no records is not numbered (see "How copies combine"), so the instance ids (+0) of a mod zone's sound
+file are kept as given, never renumbered: a whole copy gives each of its records an id of its own, or none (0) in
+all of them. JSON records clear +0, so on an empty base they all get 0.
 
 A file the game doesn't have (a new mod zone's) is combined onto the base the zone's maker gives for it
 (`bdat_merge_set_gimk_base`): an empty file of the kind's layout, its labels' magic giving their size. With no such
@@ -129,7 +135,8 @@ data tables are row by row:
   whole, with a line.
 - The game's records stay in the game's order. Where a mod removes some of a label's records, that label keeps fewer
   and the records after them move up; records mods add come after the game's. In a file whose records are all
-  numbered (the sound file), an added record whose number another has gets a free one, in the records' order.
+  numbered (the sound file), an added record whose number another has gets a free one, in the records' order. A file
+  with no records (an empty base) is not numbered: a mod zone's sound file keeps the ids its copies give.
 
 A single mod's whole copy, with no JSON, is used as it is. When nothing can be combined (the game's file can't be
 read, a mod's file can't be read, no copy is left, the profile can't be written), the highest mod's whole copy is

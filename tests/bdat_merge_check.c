@@ -51,8 +51,15 @@ static int gimk_main(int argc, char **argv) {
             if (!(ids = slurp(p + 6, &ids_n))) return 1;
             continue;
         }
-        if (!strncmp(p, "--zone=", 7)) {
-            zone = (uint32_t)strtoul(p + 7, NULL, 10);
+        if (!strncmp(p, "--zone=", 7)) {   // a decimal number as a folder name has it, else refused
+            uint64_t z = 0;
+            const char *c = p + 7;
+            for (; *c >= '0' && *c <= '9' && z <= 0xFFFFFFFFu; c++) z = z * 10 + (uint64_t)(*c - '0');
+            if (c == p + 7 || *c || z > 0xFFFFFFFFu) {
+                printf("bad --zone: %s\n", p + 7);
+                return 1;
+            }
+            zone = (uint32_t)z;
             continue;
         }
         if (!eq) return 1;
@@ -83,7 +90,11 @@ static int gimk_main(int argc, char **argv) {
     // what the serve does (bdat_merge_serve_whole): each mod's JSON files read into its edits (one that can't be used
     // left out with a line), then bdat_gimk_build
     static BdatGimkEdits edits[64];
-    for (int k = 0; k < n; k++) edits[k].zone = zone;
+    for (int k = 0; k < n; k++) {
+        edits[k].zone = zone;
+        edits[k].no_groups = mods[k].data ? bdat_gimk_group_count(mods[k].data, mods[k].size) <= 0
+                                          : bdat_gimk_group_count(game.data, game.size) <= 0;
+    }
     for (int k = 0; k < n; k++)
         for (int x = 0; x < njson[k]; x++) {
             char w[400] = "";

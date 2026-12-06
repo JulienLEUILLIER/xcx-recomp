@@ -118,7 +118,11 @@ typedef struct {
     BdatGimkGroup *grp;
     int ngrp;
     uint32_t zone;    // the file's zone (gimmick/<zone>/...): a new 20-byte label's +16 in a file with no labels
+    int no_groups;    // set before reading: 1 when the copy the edits go on has no spawn groups (an empty enemy base,
+                      // bdat_gimk_group_count <= 0), so a group may leave out "like"; 0: one without it is refused
 } BdatGimkEdits;
+// The spawn groups (labels) of an enemy spawn file ('GMEP'); -1 when b is not one this reads.
+int bdat_gimk_group_count(const uint8_t *b, size_t n);
 // The records and groups of one such file added to *into (several files of one mod go into one); "@row:<name>" in an
 // enemy's row is the number ids gave that row (runtime/mod_ids.c). 0, or -1 with the reason in why (into unchanged).
 int bdat_gimk_records_json(const uint8_t *data, size_t n, const BdatId *ids, int nids, BdatGimkEdits *into, char *why,

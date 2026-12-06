@@ -2,12 +2,13 @@
 (bdat_gimk_records_json), written from docs/placement-files.md, for tests/gimk_merge_test.py to compare with.
 
 combine(game, mods) -> (bytes or None, notes, why); mods: [(name, bytes)], highest priority first.
-records(objs, ids) -> edits; apply(base, edits) -> (bytes or None, why).
+records(objs, ids, no_groups) -> edits; apply(base, edits) -> (bytes or None, why).
 Also a command line like tests/bdat_merge_check.c's gimk command (python gimk_ref.py gimk GAME OUT name=file ...),
 which prints the same "note ..." lines, to run on real files.
 """
 import json
 import os
+import re
 import struct
 import sys
 
@@ -291,8 +292,15 @@ def rec_of(o, by_label):
     return r
 
 
-def records(objs, ids=None):
-    """objs: the parsed JSON files of one mod, in order. ids: {"row:<name>": number} for "@row:<name>"."""
+def group_count(b):
+    """The spawn groups of an enemy spawn file ('GMEP'); -1 when b is not one."""
+    g = parse(b)
+    return g.nent if g and g.esz == 152 and g.h2[:4] == b'GMEP' else -1
+
+
+def records(objs, ids=None, no_groups=False):
+    """objs: the parsed JSON files of one mod, in order. ids: {"row:<name>": number} for "@row:<name>". no_groups: the
+    copy they go on has no spawn groups, so a group may leave out "like"."""
     e = {'rec': [], 'grp': []}
     for o in objs:
         if not isinstance(o, dict) or set(o) - {'records', 'groups'}:
@@ -305,6 +313,8 @@ def records(objs, ids=None):
         for x in gs:
             if not isinstance(x, dict) or set(x) - {'name', 'like', 'enemies', 'count', 'level', 'words', 'points'}:
                 raise Bad('group')
+            if 'like' not in x and not no_groups:
+                raise Bad('no "like"')
             if 'like' in x and not whole(x['like'], 0, 0xFFFF):
                 raise Bad('like')
             gr = {'like': x.get('like'), 'nen': 0, 'word': {}}
@@ -409,7 +419,7 @@ def apply(base, e, zone=0):
             gr = e['grp'][r['group']]
             t = g.rec(r['like']) if r['like'] is not None else next(
                 (g.rec(i) for i in range(g.nrec) if g.label(i) == gr['like']), None)
-            if t is None and gr['like'] is None:
+            if t is None and (gr['like'] is None or not g.nrec):
                 if not complete(r):
                     return None, 'needs'
                 t = bytes(REC)
@@ -458,7 +468,10 @@ def main(argv):
     game = open(argv[2], 'rb').read()
     order, whole_copy, objs, ids, zone = [], {}, {}, {}, 0
     for a in argv[4:]:
-        if a.startswith('--zone='):
+        if a.startswith('--zone='):   # a decimal number as a folder name has it, else refused
+            if not re.fullmatch('[0-9]+', a[7:]) or int(a[7:]) > 0xFFFFFFFF:
+                print('bad --zone: ' + a[7:])
+                return 1
             zone = int(a[7:])
             continue
         if a.startswith('--ids='):
@@ -475,9 +488,10 @@ def main(argv):
     mods, notes, edits = [], [], {}
     for name in order:   # every mod's JSON files read first, as the serve does; a file that can't be used left out
         e = edits[name] = {'rec': [], 'grp': []}
+        no_groups = group_count(whole_copy.get(name, game)) <= 0
         for fname, obj in objs.get(name, []):
             try:
-                one = records([obj], ids.get(name))
+                one = records([obj], ids.get(name), no_groups)
             except Bad as ex:
                 notes.append('left out: %s: its %s: %s' % (name, fname, ex))
                 continue

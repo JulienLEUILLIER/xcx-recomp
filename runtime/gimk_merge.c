@@ -419,6 +419,11 @@ done:
 static int names_labels(const Gimk *g) { return g->esz == 16 || g->esz == 20; }
 static int groups_labels(const Gimk *g) { return g->esz == GROUP_ESZ && !memcmp(g->h2, "GMEP", 4); }
 
+int bdat_gimk_group_count(const uint8_t *b, size_t n) {
+    Gimk g;
+    return parse(b, n, &g) && groups_labels(&g) ? (int)g.nent : -1;
+}
+
 // The entry whose name (its first 16 bytes, zero-padded) is label, or -1.
 static int64_t find_label(const uint8_t *ent, uint32_t nent, uint32_t esz, const char *label) {
     uint8_t want[16] = {0};
@@ -529,7 +534,8 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
             if (r->set & BDAT_GIMK_LIKE) t = g.rec + (size_t)r->like * REC;
             for (uint32_t q = 0; !t && q < g.nrec; q++)
                 if (label_of(&g, q) == gr->like) t = rec_at(&g, q);
-            if (!t && gr->like == BDAT_GIMK_NO_LIKE) {   // a group of a file with no groups: its points on zeros
+            if (!t && (gr->like == BDAT_GIMK_NO_LIKE || !g.nrec)) {   // no record to copy (a file with no groups,
+                                                                      // or none with records): its points on zeros
                 if ((r->set & NEW_NEEDS) != NEW_NEEDS) {
                     int pt = 1;   // its number among its group's points
                     for (int j = 0; j < i; j++) pt += e->rec[j].group == r->group;

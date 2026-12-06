@@ -3240,8 +3240,9 @@ static int gimk_enemy_row(const JNode *v, const BdatId *ids, int nids, uint32_t 
     return 0;
 }
 
-static int gimk_group(const JNode *o, const BdatId *ids, int nids, BdatGimkGroup *gr, char *why, size_t cap,
-                      const char *what) {
+// no_groups: the copy the group goes on has no groups, so "like" may be left out (it then starts as zeros).
+static int gimk_group(const JNode *o, const BdatId *ids, int nids, int no_groups, BdatGimkGroup *gr, char *why,
+                      size_t cap, const char *what) {
     static const char *const KNOWN[] = {"name", "like", "enemies", "count", "level", "words", "points"};
     memset(gr, 0, sizeof *gr);
     if (!o || o->type != J_OBJ) {
@@ -3261,6 +3262,10 @@ static int gimk_group(const JNode *o, const BdatId *ids, int nids, BdatGimkGroup
         snprintf(gr->name, sizeof gr->name, "unnamed");
     }
     gr->like = BDAT_GIMK_NO_LIKE;   // none: only in a file with no groups (runtime/gimk_merge.c, bdat_gimk_apply)
+    if (!like && !no_groups) {   // here, so only this JSON file is left out, not all of the mod's records
+        snprintf(why, cap, "%s: no \"like\": the game's group it is a copy of, by its number from 0", what);
+        return 0;
+    }
     if (like) {
         if (!whole_in(like, 0, 0xFFFF)) {
             snprintf(why, cap, "%s: \"like\" is not a group number from 0", what);
@@ -3372,7 +3377,7 @@ int bdat_gimk_records_json(const uint8_t *data, size_t size, const BdatId *ids, 
         }
         for (size_t i = 0; ok && i < ng; i++) {
             snprintf(what, sizeof what, "group %zu", i + 1);
-            if (!(ok = gimk_group(grps->items[i], ids, nids, &g[ngrp], why, cap, what))) break;
+            if (!(ok = gimk_group(grps->items[i], ids, nids, into->no_groups, &g[ngrp], why, cap, what))) break;
             const JNode *p = jget(grps->items[i], "points", 6);
             if (!p || p->type != J_ARR || !p->len) {
                 snprintf(why, cap, "%s: no \"points\" list", what);

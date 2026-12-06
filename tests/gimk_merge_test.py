@@ -435,6 +435,42 @@ class GimkMerge(unittest.TestCase):
         _, out = self.run_both(game, [('a', {'records': [{'label': 'LOC_A', 'type': -1}]})], code=2)
         self.assertIn('"type" is not a whole number from 0', out)
 
+    def test_a_group_without_like_leaves_out_only_its_file(self):
+        # in a file with groups, "like" is refused while reading: that JSON file is left out, the mod's others kept
+        pt = {'x': 10, 'y': 1, 'z': 2}
+        a = {'groups': [{'name': 'nolike', 'enemies': [[1, 100]], 'count': 1, 'points': [pt]}]}
+        b = {'groups': [{'name': 'kept', 'like': 0, 'enemies': [[2051, 100]], 'count': 2, 'points': [pt]}]}
+        (recs, labels), out = self.run_both(self.spawn_game(), [('m', [a, b])])
+        self.assertIn('left out: m: its m_0_0.json: group 1: no "like"', out)
+        self.assertNotIn('m_0_1.json', out)
+        self.assertNotIn('its records', out)
+        self.assertEqual(len(labels), 3)
+        self.assertEqual(struct.unpack_from('<I', labels[2], 0)[0], 2051)
+        self.assertEqual(struct.unpack_from('<I', labels[2], 24)[0], 2)
+        self.assertEqual((recs[-1][2], recs[-1][7]), (10.0, 2))
+
+    def test_points_of_a_group_in_a_file_with_groups_but_no_records(self):
+        game = gimk([], [group(7)], **SPAWN)
+        pt = {'x': 10, 'y': 1, 'z': 2, 'size': [8, 1, 8], 'kind': 2, 'type': 5}
+        g = {'groups': [{'like': 0, 'enemies': [[2051, 100]], 'points': [pt]}]}
+        (recs, labels), _ = self.run_both(game, [('a', g)])
+        self.assertEqual(labels[1][24:], group(7)[24:])   # a copy of group 0 but its enemies
+        self.assertEqual(raw(self.last, 0), struct.pack('<II3f3f3fIII', 0, 0, 10, 1, 2, 0, 0, 0, 8, 1, 8, 5, 2, 1))
+        part = {'groups': [{'like': 0, 'points': [pt, {k: v for k, v in pt.items() if k != 'kind'}]}]}
+        _, out = self.run_both(game, [('a', part)], code=2)
+        self.assertIn('point 2: a new one in a file with no records needs x, y, z, size (three), kind and type', out)
+
+    def test_a_zone_that_is_not_a_number_is_refused(self):
+        d = Path(tempfile.mkdtemp(dir=self.dir))
+        (d / 'game.gimk').write_bytes(gimk([], []))
+        for z in ('abc', '12x', '', '-1', '4294967296'):
+            for side, cmd in (('c', self.c), ('py', self.py)):
+                with self.subTest(zone=z, side=side):
+                    r = subprocess.run(cmd + ['gimk', str(d / 'game.gimk'), str(d / 'out.gimk'), '--zone=' + z],
+                                       capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn('bad --zone', r.stdout)
+
     # ---- the two implementations on random mods
 
     def test_c_and_reference_agree_on_random_mods(self):
