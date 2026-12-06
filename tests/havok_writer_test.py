@@ -119,6 +119,25 @@ class Provenance(unittest.TestCase):
         v2 = map_pieces.read_bodies('b.bin', map_pieces.bodies_bytes(p))
         self.assertEqual(self.check(v2)['changed_whole'], 1)
 
+    def test_command_reads_pieces_txt_as_parse_does(self):
+        """provenance finds pieces.txt and its bodies lines as parse() does (any case, # comments), and a folder with
+        no bodies line fails rather than passing with nothing judged."""
+        import argparse
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            out, game = os.path.join(d, 'out'), os.path.join(d, 'game')
+            os.makedirs(out)
+            os.makedirs(game)
+            run = lambda: map_pieces.cmd_provenance(argparse.Namespace(out=out, game=game))   # noqa: E731
+            with open(os.path.join(out, 'PIECES.TXT'), 'w') as f:
+                f.write('xcx-map-pieces 1\n# no bodies here\n')
+            with self.assertRaisesRegex(SystemExit, 'no bodies line'):
+                run()
+            with open(os.path.join(out, 'PIECES.TXT'), 'a') as f:
+                f.write('bodies mapcoli/abc bodies-abc.bin 64   # a note\n')
+            with self.assertRaisesRegex(SystemExit, r'no abc\.wihkar'):   # the line was read: it looked for the game's
+                run()
+
 
 if __name__ == '__main__':
     unittest.main()

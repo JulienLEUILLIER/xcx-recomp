@@ -1529,22 +1529,29 @@ def cmd_verify(a):
 
 def cmd_provenance(a):
     bad, n = 0, 0
-    with open(os.path.join(a.out, 'pieces.txt'), encoding='ascii', errors='replace') as f:
-        for line in f:
-            w = line.split()
-            if len(w) != 4 or w[0] != 'bodies' or not w[1].startswith('mapcoli/'):
-                continue
-            name = w[1][len('mapcoli/'):]
-            game = game_coli(a.game, name)
-            if game is None:
-                sys.exit('no %s.wihkar (or map__mapcoli__%s.wihkar) in %s' % (name, name, a.game))
-            try:
-                text, good = provenance_line(name, game, read_bodies(w[2], readb(os.path.join(a.out, w[2]))))
-            except (Left, OSError) as e:
-                text, good = 'mapcoli/%s provenance: not judged (%s)' % (name, e), False
-            print(text)
-            n += 1
-            bad += not good
+    txt = find_ci(a.out, 'pieces.txt')   # found and read as parse() reads it
+    if not txt or not os.path.isfile(txt):
+        sys.exit('%s: no pieces.txt' % a.out)
+    for line in readb(txt).decode('latin-1').splitlines():
+        w = [t for t in tokens(line.split('#')[0]) if t]
+        if len(w) != 4 or w[0] != 'bodies' or not w[1].startswith('mapcoli/'):
+            continue
+        name = w[1][len('mapcoli/'):]
+        game = game_coli(a.game, name)
+        if game is None:
+            sys.exit('no %s.wihkar (or map__mapcoli__%s.wihkar) in %s' % (name, name, a.game))
+        n += 1
+        fn = find_ci(a.out, w[2]) if safe_path(w[2]) else None
+        try:
+            if not fn or not os.path.isfile(fn):
+                raise Left('%s: not a plain file in the pieces folder, or not there' % w[2][:60])
+            text, good = provenance_line(name, game, read_bodies(w[2], readb(fn)))
+        except (Left, OSError) as e:
+            text, good = 'mapcoli/%s provenance: not judged (%s)' % (name, e), False
+        print(text)
+        bad += not good
+    if not n:
+        sys.exit('%s: pieces.txt has no bodies line, so nothing to judge' % a.out)
     if bad:
         sys.exit('%d bodies file(s) failed or could not be judged (see the lines above)' % bad)
     print('ok: %d bodies file(s), every added body and mesh header written from fields' % n)
