@@ -36,6 +36,9 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
   region-named tables (`SEG_TerminalZone<id>` and the others below). Every author may write 24. A bare number
   (`"regions": [24, 25]`, also accepted) is a region named after its number (`#24`). A region under 24 (a row of the
   game's region list a mod takes over, [regions.md](regions.md)) is the mod's land as it is: never handed out or moved.
+  Ids 80, 90 and 100 are never handed out: the game's zone table (`gimmick/world_info.bin`) keys story versions of its
+  zones by them, so a region with one of those ids would load that version's placement files. A region whose own id is
+  one of them moves.
 - **Flags** (0xC000 to 0xFFFE) and **rewards** (0x8000 to 0xFFFF): `id` / `index` is optional. Without one, the name
   is used only through `@flag:` / `@reward:` cells (below). The hand-out gives flags from 0xC000 to 0xFDFF: 0xFE00 to
   0xFEFF are the mod regions' own discovery flags (0xFE00 + the region id, [regions.md](regions.md)).

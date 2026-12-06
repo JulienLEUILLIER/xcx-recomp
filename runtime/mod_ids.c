@@ -38,6 +38,9 @@ static const uint32_t ID_RANGE[BDAT_ID_KINDS][2] = {
     {0, 0xFFFF},         // rows: from the row's own number up (they come after the game's)
     {MOD_SITE_FIRST, MOD_SITE_LAST},       // FrontierNav sites: the FrontierNav manager's rows past the game's
 };
+// Region ids in that range that the game's zone table (gimmick/world_info.bin) keys story versions of its zones by: a
+// mod region given one would load that version's placement files, so none is handed out.
+#define REGION_RESERVED(v) ((v) == 80u || (v) == 90u || (v) == 100u)
 
 static int id_kind_of(const char *s, size_t n) {
     for (int k = 0; k < BDAT_ID_KINDS; k++)
@@ -188,6 +191,14 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
 #define HAS(B, X) ((B)[(X) >> 3] >> ((X) & 7) & 1)
 #define SET(B, X) ((B)[(X) >> 3] |= (uint8_t)(1u << ((X) & 7)))
 #define CLR(B, X) ((B)[(X) >> 3] &= (uint8_t)~(1u << ((X) & 7)))
+    // region ids the game's zone table keys story versions by (REGION_RESERVED) are never handed out: marked taken
+    // before any record holds them, so a record of one (from a build before this rule) moves
+    {
+        uint8_t *rb;
+        SPACE(BDAT_ID_REGION, 0, rb);
+        for (uint32_t v = ID_RANGE[BDAT_ID_REGION][0]; rb && v <= ID_RANGE[BDAT_ID_REGION][1]; v++)
+            if (REGION_RESERVED(v)) SET(rb, v);
+    }
     // who holds a number: the first record of it
     if (!(holder = malloc((size_t)(cap ? cap : 1) * sizeof *holder))) goto done;
     for (int r = 0; r < *nrecs; r++) {
