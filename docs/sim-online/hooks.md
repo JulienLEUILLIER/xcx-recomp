@@ -13,8 +13,9 @@ adrp x16, <patch page>; ldr x16, [x16, #slot]; br x16
 
 and at boot the slot gets the synthetic address of a host function (`hostfn_register`). The host function does the
 work and returns straight to the game function's caller (x30 is untouched by `br`). A code patch's replacement may end
-in a `br` for this (`recomp/patches.py`). Every host function first asks the owner table (`sim_owns`,
-[coop.md](coop.md)); an option that isn't ours gets the game's offline answer.
+in a `br` for this (`recomp/patches.py`). A host function that answers an Online option first asks the owner table
+(`sim_owns`, [coop.md](coop.md)); an option that isn't ours gets the game's offline answer. The functions for options
+this build doesn't serve (Play with Friends and the private squads) give those offline answers in every mode.
 
 Two sites share entry points with the native UI hook catalog of jmars125/xcx-recomp#142. They sit on the second
 instruction, after the game's frame push, so a checked entry hook at the function start runs first; the host function
@@ -30,13 +31,13 @@ pops the frame itself. `tests/sim_online_hooks_test.py` checks that our sites an
 
 | Site | What the game does there | What we do (host function, `runtime/sim_online.c`) |
 |---|---|---|
-| 0xc8864 | "is the online manager up?" (the online page waits on it) | yes (inline, second instruction) |
+| 0xc8880 | "is the online manager up?" (the online page waits on it): its call to the manager | yes when there is a manager (inline, in place of the call) |
 | 0x4e3ae8 | "logged in?" (network, client library, a game session) | yes while ours (`sim_logged_in`, second instruction) |
 | 0x4de270 | Quick Assignment's matchmaking request | join our squad (`sim_quick_assignment`) |
-| 0x4dd310, 0x4dd3b8 | "connected?", "connected as the same user?" | yes once joined (`sim_connected`, `sim_user_ok`) |
+| 0x4dd310, 0x4dd3b8 | "connected?", "connected as the same user?" | yes while in a squad, ours or an add-on's (`sim_connected`, `sim_user_ok`, [coop.md](coop.md#the-session-who-holds-the-squad)) |
 | 0x4dee90 | Accept and Recruit's recruiting request from server matchmaking data | branch to the function's own "not connected" path (no server data to read) |
 | 0x4ef090, 0x4f69d4, 0x4f7210 | open a named session; its ready check; its per-frame update | a stand-in session; not ready; nothing to do |
-| 0x4dd3f8 | the squad session's seconds left (drives disband warnings) | a week, so the squad never disbands while you play |
+| 0x4dd3f8 | the squad session's seconds left (drives disband warnings) | a week while in a squad, ours or an add-on's, so it never disbands while you play |
 | 0x4dfc7c, 0x4deba0 | Play with Friends' join request; joining a session | the game's offline answers: the request times out, the join fails (`sim_join_friend`, `sim_join_session`) |
 | 0x4de770 | Create Private Squad's request | a request that fails (`sim_create_private`) |
 | 0x4dd368 | the squad's passcode | none (`sim_squad_passcode`) |

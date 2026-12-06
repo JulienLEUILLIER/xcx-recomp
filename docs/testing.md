@@ -37,6 +37,9 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_START_JUMP=<id>` | The game's own fast travel to that jump (skip travel) id (1 to 65535), 8 s after the field is first ready (below), with no plan: for framing a view by hand. Like any test key, it turns the test hooks on by itself. |
 | `XCX_RENDER_LIST_WATCH=1` | The slot flip does not wait for the render job; the flips that meet a running job, and lists that close in another slot than they opened in, are logged ([architecture.md](architecture.md), "Threads and cores"). |
 | `XCX_RENDER_LIST_DELAY_MS=<ms>` | Once the render thread has flipped, the first five closes of a command list on another thread wait this long (at most 1500). With `XCX_RENDER_LIST_WATCH=1` it brings out the start-up crash the flip's wait prevents. |
+| `XCX_SIM_JOINED=1` | Simulated online: in a squad as soon as the world loads, without Connect to Server ([sim-online/README.md](sim-online/README.md)). |
+| `XCX_SIM_LEAVE_AFTER=<s>` | Simulated online: leave the squad that many seconds after joining. |
+| `XCX_ONLINE_OWNERS=<option>:<owner>,...` | Simulated online: override single Online options' owners after the Online mode's routing, `game`, `sim` or `ext` (for example `friends:game,create:ext`; [sim-online/coop.md](sim-online/coop.md#the-routing-table)). |
 
 The menu's older test switches (`XCX_MENU_TEST`, `XCX_MENU_TEST_SET`, `XCX_BUG_REPORT_TEST`, `XCX_SWKBD_TEST`) and the
 input script (`XCX_INPUT_SCRIPT`, [controls.md](controls.md#scripted-input)) work as before and do not turn the test

@@ -18,4 +18,3 @@ In the F1 menu, **Game** tab, **Online** group, and in `xcx.ini`, section `[game
   your division's squad simulated while friends and private squads go to the add-on.
 - The mode is read once at start: switching mid-session would leave the game's text and its online state half one way
   and half the other.
-- An older `xcx.ini` with only `sim_online = 0` or `1` still works: 0 means Off, 1 Simulated.

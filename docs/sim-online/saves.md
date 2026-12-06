@@ -19,3 +19,18 @@ simulated online writes nothing of its own into the game's save data. Paths are 
 | File | Holds | Why per player |
 |---|---|---|
 | `common_ms.bdat` | the game's English text with our sentences in, made at every start from the player's own copy | rebuilt each start, never read by a build without simulated online |
+
+## How the rules are checked
+
+`tests/sim_online_saves_test.py` checks them without game files:
+
+- A C check (`tests/sim_online_saves_check.c`) runs the one part that writes a file, `runtime/sim_text.c`, with every
+  file call recorded. With Online mode on it writes one file, `<profile>/sim-online/common_ms.bdat`, and nothing under
+  the save data; with Online mode Off it is never asked for the text and writes nothing.
+- A scan of simulated online's source files (`runtime/sim_*.c`, `runtime/online_route.c`) keeps file writes to the files
+  the test lists, and refuses any call into the save file system or any path naming the save data. A later part that
+  writes a file has to be listed there, so the new file shows up in review.
+
+```text
+python tests/sim_online_saves_test.py
+```
