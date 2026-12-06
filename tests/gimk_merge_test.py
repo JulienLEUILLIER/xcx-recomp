@@ -1,0 +1,422 @@
+"""A zone's placement files combined and mods' records put on them (runtime/gimk_merge.c, the JSON reader in
+runtime/bdat_merge.c; docs/placement-files.md), on made-up files: no game files needed.
+
+Each case runs through tests/bdat_merge_check.c's gimk command (built with clang as tests/bdat_merge_test.py finds
+it) and through tests/gimk_ref.py, a second implementation of the same rules, and the two must agree byte for byte
+and line for line; the cases then check the result against the rules. Random cases at the end compare the two on
+mods made by random edits.
+
+    python tests/gimk_merge_test.py      (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>;
+                                          XCX_REQUIRE_CLANG=1, as on CI, makes a missing one a failure)
+"""
+import json
+import os
+import random
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REF = ROOT / 'tests' / 'gimk_ref.py'
+
+
+def clang():
+    found = shutil.which(os.environ.get('XCX_CLANG', '')) or os.environ.get('XCX_CLANG') or shutil.which('clang') or \
+        ('C:/msys64/ucrt64/bin/clang.exe' if os.name == 'nt' else None)
+    return found if found and Path(found).is_file() else None
+
+
+def gimk(recs, labels, esz=16, magic=b'GMLD'):
+    """A placement file: recs = [(script or instance id, x, label index)] or full (id, x, label, y, z, sizes, kind)
+    tuples; labels = [entry bytes], padded to esz."""
+    body = b''
+    for r in recs:
+        i, x, lab = r[:3]
+        y, z, sz, kind = (r[3:] + (0.0, 0.0, (1.0, 2.0, 3.0), 2)[len(r) - 3:])[:4]
+        body += struct.pack('<II3f3f3fII', i, 0x11, x, y, z, 0.0, 0.5, 0.0, *sz, 4, kind) + struct.pack('<I', lab)
+    ents = b''.join(e.ljust(esz, b'\0')[:esz] for e in labels)
+    return (b'SPT ' + struct.pack('<III', 1, 2, 0) + b'GIMK' + struct.pack('<HHII', 1, len(recs), 16 + len(body), 0) +
+            body + magic + struct.pack('<HHII', 1, len(labels), 16 + len(ents), 0) + ents)
+
+
+def read(b):
+    """(records as (id, +4, x, y, z, sizes, kind, label), labels as bytes)."""
+    n, size = struct.unpack_from('<HI', b, 0x16)
+    recs = []
+    for i in range(n):
+        v = struct.unpack_from('<II9fIII', b, 0x20 + 56 * i)
+        recs.append((v[0], v[1], round(v[2], 3), round(v[3], 3), round(v[4], 3), tuple(round(s, 3) for s in v[8:11]),
+                     v[12], v[13]))
+    s2 = 0x10 + size
+    m, size2 = struct.unpack_from('<HI', b, s2 + 6)
+    es = (size2 - 16) // m if m else 0
+    assert s2 + size2 == len(b)
+    return recs, [b[s2 + 16 + es * k:s2 + 16 + es * (k + 1)] for k in range(m)]
+
+
+def group(enemy=7, rate=100, level=(5, 6), count=1):
+    """A spawn group entry (152 bytes): an enemy pair, the count at word 6, levels at 12/13, a distance at 16."""
+    w = [0] * 38
+    w[0], w[1], w[6], w[12], w[13], w[16] = enemy, rate, count, level[0], level[1], 0x447A0000
+    return struct.pack('<38I', *w)
+
+
+def cut(line):
+    """A note with the reason a mod's records were left out cut off: C and the reference word their reasons each
+    their own way."""
+    m = re.match(r'(left out: .+?: its [^:]+):', line)
+    return m.group(1) if m else line
+
+
+NPC = dict(esz=20, magic=b'GMNP')
+SPAWN = dict(esz=152, magic=b'GMEP')
+
+
+def npc_label(name, zone=1501):
+    return name.ljust(16, b'\0') + struct.pack('<I', zone)
+
+
+class Clang(unittest.TestCase):
+    def test_clang_is_there_when_required(self):
+        if os.environ.get('XCX_REQUIRE_CLANG') and not clang():   # CI: a skip would be a pass that tested nothing
+            self.fail('no clang (XCX_CLANG or MSYS2 UCRT64), and XCX_REQUIRE_CLANG is set')
+
+
+@unittest.skipUnless(clang(), 'needs clang (MSYS2 UCRT64, or XCX_CLANG)')
+class GimkMerge(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls.tmp.name)
+        exe = cls.dir / ('bdat_merge_check' + ('.exe' if os.name == 'nt' else ''))
+        rt = ROOT / 'runtime'
+        subprocess.run([clang(), '-O1', '-Wall', '-Werror', f'-I{rt}', str(ROOT / 'tests/bdat_merge_check.c'),
+                        str(rt / 'bdat_merge.c'), str(rt / 'gimk_merge.c'), '-o', str(exe)], check=True)
+        cls.c = [str(exe)]
+        cls.py = [sys.executable, '-I', str(REF)]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_both(self, game, mods, ids=None, code=0):
+        """mods: [(name, bytes | dict | [dict, ...])]: a whole copy, or JSON files of records (put on the game's copy,
+        or on the mod's whole copy when the same name also gives one). Returns (records, labels) and the notes."""
+        d = Path(tempfile.mkdtemp(dir=self.dir))
+        (d / 'game.gimk').write_bytes(game)
+        args = []
+        if ids:
+            (d / 'ids.json').write_text(json.dumps(ids))
+            args.append('--ids=' + str(d / 'ids.json'))
+        for k, (nm, data) in enumerate(mods):
+            for j, part in enumerate(data if isinstance(data, list) else [data]):
+                if isinstance(part, (dict, str)):   # a str: JSON text as written (1e999 has no json.dumps form)
+                    p = d / ('%s_%d_%d.json' % (nm, k, j))
+                    p.write_text(part if isinstance(part, str) else json.dumps(part))
+                else:
+                    p = d / ('%s_%d_%d.gimk' % (nm, k, j))
+                    p.write_bytes(part)
+                args.append(nm + '=' + str(p))
+        got = {}
+        for side, cmd in (('c', self.c), ('py', self.py)):
+            out = d / ('out_%s.gimk' % side)
+            r = subprocess.run(cmd + ['gimk', str(d / 'game.gimk'), str(out)] + args, capture_output=True, text=True)
+            notes = [cut(ln[5:]) for ln in r.stdout.splitlines() if ln.startswith('note ')]
+            got[side] = (r.returncode, out.read_bytes() if r.returncode == 0 else None, notes, r.stdout)
+        self.assertEqual(got['c'][0], code, got['c'][3])
+        self.assertEqual(got['py'][0], code, 'reference: ' + got['py'][3])
+        self.assertEqual(got['c'][1], got['py'][1], 'C and reference files differ')
+        self.assertEqual(got['c'][2], got['py'][2], 'C and reference lines differ')
+        return (read(got['c'][1]) if code == 0 else None), got['c'][3]
+
+    # ---- whole copies combined label by label
+
+    def test_two_mods_combine_label_by_label(self):
+        labs = [b'LOC_A', b'LOC_B', b'CAMP_07']
+        game = gimk([(0, 1.0, 0), (0, 2.0, 1), (0, 3.0, 2), (0, 3.5, 2)], labs)
+        # a: moves LOC_A, adds SITE_A (two boxes); b: moves LOC_A too (left out), removes CAMP_07's boxes, adds SITE_B
+        a = gimk([(0, 10.0, 0), (0, 2.0, 1), (0, 3.0, 2), (0, 3.5, 2), (0, 50.0, 3), (0, 51.0, 3)], labs + [b'SITE_A'])
+        b = gimk([(0, 11.0, 0), (0, 2.0, 1), (0, 60.0, 3)], labs + [b'SITE_B'])
+        (recs, labels), out = self.run_both(game, [('a', a), ('b', b)])
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], labs + [b'SITE_A', b'SITE_B'])
+        self.assertEqual([(r[2], r[7]) for r in recs], [(10.0, 0), (2.0, 1), (50.0, 3), (51.0, 3), (60.0, 4)])
+        self.assertIn('left out: b: its changes to label "LOC_A" 0: a changes it too', out)
+        self.assertIn("gimmick: a: 1 label(s) changed, 1 added, 0 record(s) added to the game's labels, 0 left out", out)
+        self.assertIn("gimmick: b: 1 label(s) changed, 1 added, 0 record(s) added to the game's labels, 1 left out", out)
+
+    def test_added_records_get_instance_ids_of_their_own(self):
+        labs = [b'Se_1501_02', b'Se_FN_01']
+        game = gimk([(100001, 1.0, 0), (100002, 2.0, 1)], labs)
+        a = gimk([(100001, 1.0, 0), (100002, 2.0, 1), (100003, 70.0, 1)], labs)   # each adds an FN sound
+        b = gimk([(100001, 1.0, 0), (100002, 2.0, 1), (100003, 80.0, 1)], labs)   # with the same next id
+        (recs, _), out = self.run_both(game, [('a', a), ('b', b)])
+        self.assertEqual([(r[0], r[2], r[7]) for r in recs],
+                         [(100001, 1.0, 0), (100002, 2.0, 1), (100003, 70.0, 1), (100004, 80.0, 1)])
+        self.assertNotIn('left out:', out)
+        # a mod that moves the game's record under that label owns it; a lower one's edit there is left out, the
+        # records it adds there kept
+        c = gimk([(100001, 1.0, 0), (100002, 9.0, 1)], labs)
+        d = gimk([(100001, 1.0, 0), (100002, 7.0, 1), (100003, 90.0, 1)], labs)
+        (recs, _), out = self.run_both(game, [('c', c), ('d', d)])
+        self.assertEqual([(r[0], r[2]) for r in recs], [(100001, 1.0), (100002, 9.0), (100003, 90.0)])
+        self.assertIn('left out: d: its changes to label "Se_FN_01" 1: c changes it too', out)
+
+    def test_the_top_mods_file_not_the_games_layout_is_not_combined(self):
+        labs = [b'A1', b'B1']
+        game = gimk([(0, 1.0, 0), (0, 2.0, 1)], labs)
+        _, out = self.run_both(game, [('bad', gimk([(0, 1.0, 0)], labs[:1])), ('d', game)], code=2)
+        self.assertIn("the top mod's file is not the game's layout", out)
+
+    def test_the_same_label_added_alike_is_one_copy(self):
+        game = gimk([(0, 1.0, 0)], [b'LOC_A'])
+        a = gimk([(0, 1.0, 0), (0, 5.0, 1)], [b'LOC_A', b'SHARED'])
+        c = gimk([(0, 1.0, 0), (0, 6.0, 1)], [b'LOC_A', b'SHARED'])
+        (recs, labels), out = self.run_both(game, [('a', a), ('b', a), ('c', c)])
+        self.assertEqual(len(labels), 2)
+        self.assertEqual([r[2] for r in recs], [1.0, 5.0])
+        self.assertIn('left out: c: its added label "SHARED": a adds it too, with other records', out)
+        self.assertNotIn('left out: b', out)
+
+    def test_twenty_byte_labels_are_names_too(self):
+        # the NPC and collection point files: a 16-byte name, then the zone; two mods adding one name: one kept
+        labs = [npc_label(b'uni0124_00'), npc_label(b'uni0142_00')]
+        game = gimk([(0, 1.0, 0), (0, 2.0, 1)], labs, **NPC)
+        a = gimk([(0, 1.0, 0), (0, 2.0, 1), (0, 5.0, 2)], labs + [npc_label(b'modnpc_01')], **NPC)
+        b = gimk([(0, 1.0, 0), (0, 2.0, 1), (0, 6.0, 2)], labs + [npc_label(b'modnpc_01')], **NPC)
+        (recs, labels), out = self.run_both(game, [('a', a), ('b', b)])
+        self.assertEqual(labels, labs + [npc_label(b'modnpc_01')])
+        self.assertEqual([r[2] for r in recs], [1.0, 2.0, 5.0])
+        self.assertIn('left out: b: its added label "modnpc_01": a adds it too, with other records', out)
+
+    def test_spawn_groups_alike_but_with_other_points_are_both_kept(self):
+        game = gimk([(0, 1.0, 0)], [group()], **SPAWN)
+        a = gimk([(0, 1.0, 0), (0, 5.0, 1)], [group(), group(9)], **SPAWN)
+        c = gimk([(0, 1.0, 0), (0, 6.0, 1)], [group(), group(9)], **SPAWN)
+        (recs, labels), out = self.run_both(game, [('a', a), ('c', c)])
+        self.assertEqual([(r[2], r[7]) for r in recs], [(1.0, 0), (5.0, 1), (6.0, 2)])
+        self.assertNotIn('left out:', out)
+
+    # ---- records by label as JSON
+
+    def test_records_by_label_from_two_mods_combine(self):
+        labs = [b'', b'LI_A001', b'LI_A002']
+        game = gimk([(0, 1.0, 1), (0, 2.0, 2)], labs)
+        a = {'records': [{'label': 'LI_A002', 'size': 4.0},                       # a game point: only its size
+                         {'label': 'moda_pt1', 'x': 50.0, 'y': 2.0, 'z': 3.0, 'kind': 1, 'size': [5, 0.1, 0]}]}
+        b = {'records': [{'label': 'modb_pt1', 'x': 60.0, 'y': 4.0, 'z': 5.0},
+                         {'label': 'modb_pt1', 'x': 61.0, 'y': 4.0, 'z': 5.0}]}   # a second record under it
+        (recs, labels), out = self.run_both(game, [('a', a), ('b', b)])
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], labs + [b'moda_pt1', b'modb_pt1'])
+        self.assertEqual([(r[2], r[7]) for r in recs], [(1.0, 1), (2.0, 2), (50.0, 3), (60.0, 4), (61.0, 4)])
+        self.assertNotIn('left out:', out)
+        self.assertEqual(recs[1][5], (4.0, 2.0, 3.0))                 # LI_A002: the first size only
+        self.assertEqual(recs[2][2:7], (50.0, 2.0, 3.0, (5.0, 0.1, 0.0), 1))
+        # a new record is a copy of the file's last one, its script id and the word after it cleared
+        self.assertEqual(recs[3][:2], (0, 0))
+        self.assertEqual(recs[3][5], (1.0, 2.0, 3.0))
+        # the same new label from two mods with other records: the higher one's, and a line
+        c = {'records': [{'label': 'moda_pt1', 'x': 70.0, 'y': 2.0, 'z': 3.0}]}
+        _, out = self.run_both(game, [('a', a), ('c', c)])
+        self.assertIn('left out: c: its added label "moda_pt1": a adds it too, with other records', out)
+
+    def test_records_on_the_mods_whole_copy_and_like(self):
+        labs = [b'LOC_A', b'LOC_B']
+        game = gimk([(0, 1.0, 0, 0.0, 0.0, (1.0, 1.0, 1.0), 1), (0, 2.0, 1, 0.0, 0.0, (9.0, 9.0, 9.0), 2)], labs)
+        whole = gimk([(0, 1.0, 0, 0.0, 0.0, (1.0, 1.0, 1.0), 1), (0, 2.0, 1, 0.0, 0.0, (9.0, 9.0, 9.0), 2),
+                      (0, 3.0, 2, 0.0, 0.0, (3.0, 3.0, 3.0), 1)], labs + [b'MINE'])
+        recs_json = {'records': [{'label': 'MINE', 'y': 7.0}, {'label': 'NEXT', 'x': 4, 'y': 0, 'z': 0, 'like': 0}]}
+        (recs, labels), _ = self.run_both(game, [('a', [whole, recs_json])])
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], labs + [b'MINE', b'NEXT'])
+        self.assertEqual(recs[2][3], 7.0)                              # on the mod's copy: its own label's record
+        self.assertEqual((recs[3][5], recs[3][6]), ((1.0, 1.0, 1.0), 1))   # like 0: record 0's sizes and kind
+
+    def test_npc_records_keep_the_zone_word(self):
+        labs = [npc_label(b'uni0124_00'), npc_label(b'uni0142_00')]
+        game = gimk([(0, 1.0, 0), (0, 2.0, 1)], labs, **NPC)
+        a = {'records': [{'label': 'uni0142_00', 'x': -900.5}, {'label': 'glacier_npc01', 'x': 1, 'y': 2, 'z': 3}]}
+        (recs, labels), _ = self.run_both(game, [('a', a)])
+        self.assertEqual(labels[2], npc_label(b'glacier_npc01'))
+        self.assertEqual([r[2] for r in recs], [1.0, -900.5, 1.0])
+
+    def test_records_that_cant_be_put_on_say_why(self):
+        # alone, a mod whose records are left out leaves nothing to combine (the game reads its own copy)
+        game = gimk([(0, 1.0, 1)], [b'', b'LI_A001'])
+        for recs, why in (({'records': [{'label': 'new_pt', 'x': 1.0}]}, 'a new one needs x, y and z'),
+                          ({'records': [{'label': 'LI_A001', 'index': 3, 'size': 1.0}]}, 'has no record 3'),
+                          ({'records': [{'label': 'LI_A001', 'colour': 1}]}, 'unknown key "colour"'),
+                          ({'records': [{'label': 'LI_A001', 'like': 9, 'x': 1, 'y': 1, 'z': 1}]}, '"like" 9 is past'),
+                          ({'records': [{'label': 'LI_A001', 'size': [1, 2]}]}, '"size" is not a number or a list'),
+                          ({'rows': []}, 'unknown key "rows"'),
+                          ({'records': []}, 'no "records" or "groups" list'),
+                          ({'records': [{'label': 'LI_A001', 'x': 1e39}]}, '"x" is not a number a float holds'),
+                          ('{"records": [{"label": "LI_A001", "y": 20000000000000000000}]}', '"y" is not a number'),
+                          ('{"records": [{"label": "LI_A001", "size": [1, 1e999, 1]}]}', '"size" is not a number'),
+                          ({'groups': [{'like': 0, 'points': [{'x': 1, 'y': 1, 'z': 1}]}]},
+                           '"groups" are for the enemy spawn file only')):
+            _, out = self.run_both(game, [('a', recs)], code=2)
+            self.assertIn(why, out)
+
+    # ---- spawn groups as JSON
+
+    def spawn_game(self):
+        # script ids as the game's spawn files have them: most points none (so not a numbered file)
+        return gimk([(1, 1.0, 0, 0.0, 0.0, (5.0, 0.01, 1.0), 2), (0, 2.0, 1, 0.0, 0.0, (3.0, 1.0, 3.0), 2),
+                     (3, 2.5, 1)], [group(7), group(8, level=(10, 12), count=2)], **SPAWN)
+
+    def test_a_spawn_group_is_added_with_its_points(self):
+        g = {'groups': [{'name': 'shelf', 'like': 1, 'enemies': [[2051, 100], [2052, 50]], 'count': 3,
+                         'level': [60, 62], 'words': {'7': 2},
+                         'points': [{'x': 10, 'y': 1, 'z': 2, 'ry': 1.5}, {'x': 11, 'y': 1, 'z': 2, 'size': [8, 1, 8]}]}]}
+        (recs, labels), _ = self.run_both(self.spawn_game(), [('a', g)])
+        self.assertEqual(len(labels), 3)
+        w = struct.unpack('<38I', labels[2])
+        self.assertEqual(w[:8], (2051, 100, 2052, 50, 0, 0, 3, 2))
+        self.assertEqual((w[12], w[13], w[16]), (60, 62, 0x447A0000))   # the like group's other words kept
+        self.assertEqual([(r[0], r[1], r[2], r[7]) for r in recs[3:]], [(0, 0, 10.0, 2), (0, 0, 11.0, 2)])
+        self.assertEqual(recs[3][5], (3.0, 1.0, 3.0))                   # group 1's first point's sizes
+        self.assertEqual(recs[4][5], (8.0, 1.0, 8.0))
+
+    def test_two_mods_spawn_groups_are_all_kept(self):
+        a = {'groups': [{'like': 0, 'enemies': [[100, 100]], 'points': [{'x': 20, 'y': 0, 'z': 0}]}]}
+        b = {'groups': [{'like': 0, 'enemies': [[200, 100]], 'points': [{'x': 30, 'y': 0, 'z': 0}]},
+                        {'like': 1, 'level': [90, 92], 'points': [{'x': 31, 'y': 0, 'z': 0}]}]}
+        (recs, labels), out = self.run_both(self.spawn_game(), [('a', a), ('b', b)])
+        self.assertEqual([struct.unpack_from('<I', e)[0] for e in labels], [7, 8, 100, 200, 8])
+        self.assertEqual([(r[2], r[7]) for r in recs[3:]], [(20.0, 2), (30.0, 3), (31.0, 4)])
+        self.assertNotIn('left out:', out)
+        self.assertIn("gimmick: b: 0 label(s) changed, 2 added", out)
+        # the same group from both: one copy
+        _, out = self.run_both(self.spawn_game(), [('a', a), ('c', a)])
+        self.assertIn('(some added as another mod adds them)', out)
+
+    def test_added_records_get_new_ids_in_their_order(self):
+        # a numbered file (every id its own, none 0): added records whose ids are taken get the next free ids, in the
+        # records' order, not their ids' order
+        labs = [b'S0', b'S1']
+        game = gimk([(10, 1.0, 0), (20, 2.0, 1)], labs)
+        a = gimk([(10, 1.0, 0), (20, 2.0, 1), (20, 5.0, 2), (0, 6.0, 2), (10, 7.0, 2), (30, 8.0, 2)], labs + [b'NEW'])
+        (recs, labels), out = self.run_both(game, [('a', a)])
+        self.assertEqual([(r[0], r[2]) for r in recs], [(10, 1.0), (20, 2.0), (31, 5.0), (32, 6.0), (33, 7.0), (30, 8.0)])
+        self.assertIn('3 added record(s) given instance ids of their own', out)
+
+    def test_one_mods_bad_records_leave_out_only_its_own(self):
+        # mod a's typo, or a label its file doesn't have: a's records left out with a line, b's still combined, and a's
+        # whole copy (when it ships one) still combined too
+        game = gimk([(0, 1.0, 1)], [b'', b'LI_A001'])
+        b = {'records': [{'label': 'modb_pt1', 'x': 60.0, 'y': 4.0, 'z': 5.0}]}
+        for bad, line in (({'records': [{'label': 'LI_A001', 'colour': 1}]}, 'left out: a: its a_0_0.json'),
+                          ({'records': [{'label': 'new_pt', 'x': 1.0}]}, 'left out: a: its records: label "new_pt"')):
+            (recs, labels), out = self.run_both(game, [('a', bad), ('b', b)])
+            self.assertIn(line, out)
+            self.assertEqual([lab.rstrip(b'\0') for lab in labels], [b'', b'LI_A001', b'modb_pt1'])
+        whole = gimk([(0, 1.0, 1), (0, 9.0, 2)], [b'', b'LI_A001', b'MINE'])
+        (recs, labels), out = self.run_both(game, [('a', [whole, {'records': [{'label': 'x', 'q': 1}]}]), ('b', b)])
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], [b'', b'LI_A001', b'MINE', b'modb_pt1'])
+        # a's records can't be put on, b's JSON has a typo: the JSON lines first, then the records lines, both sides
+        (recs, labels), out = self.run_both(game, [('a', {'records': [{'label': 'new_pt', 'x': 1.0}]}),
+                                                   ('b', [{'records': [{'label': 'x', 'q': 1}]}, b])])
+        self.assertLess(out.index('left out: b: its b_1_0.json'), out.index('left out: a: its records'))
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], [b'', b'LI_A001', b'modb_pt1'])
+        # two files of one mod: the bad one left out, the good one kept
+        good = {'records': [{'label': 'moda_ok', 'x': 2, 'y': 2, 'z': 2}]}
+        (recs, labels), out = self.run_both(game, [('a', [{'records': 5}, good])])
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], [b'', b'LI_A001', b'moda_ok'])
+        self.assertIn('left out: a: its a_0_0.json: no "records" or "groups" list', out)
+
+    def test_a_spawn_groups_enemy_by_row_name(self):
+        g = {'groups': [{'like': 0, 'enemies': [['@row:yeti', 100]], 'points': [{'x': 1, 'y': 1, 'z': 1}]}]}
+        ids = {'a': [{'kind': 'row', 'name': 'yeti', 'number': 4300, 'table': '00000001'}]}
+        (_, labels), _ = self.run_both(self.spawn_game(), [('a', g)], ids=ids)
+        self.assertEqual(struct.unpack_from('<2I', labels[2]), (4300, 100))
+        _, out = self.run_both(self.spawn_game(), [('a', g)], code=2)   # no ids: it names a row nobody declared
+        self.assertIn('@row:yeti, which its mod.json does not declare', out)
+
+    def test_spawn_groups_that_cant_be_put_on_say_why(self):
+        pt = [{'x': 1, 'y': 1, 'z': 1}]
+        for objs, why in (({'records': [{'label': 'x', 'x': 1, 'y': 1, 'z': 1}]},
+                           'its labels are not names, so it takes no records by label (its labels are spawn groups'),
+                          ({'groups': [{'like': 5, 'points': pt}]}, '"like" 5 is past the file\'s 2 groups'),
+                          ({'groups': [{'points': pt}]}, 'no "like"'),
+                          ({'groups': [{'like': 0}]}, 'no "points" list'),
+                          ({'groups': [{'like': 0, 'points': [{'x': 1}]}]}, 'point 1: needs x, y and z'),
+                          ({'groups': [{'like': 0, 'points': [{'label': 'x', 'x': 1, 'y': 1, 'z': 1}]}]},
+                           'unknown key "label"'),
+                          ({'groups': [{'like': 0, 'enemies': [[1, 1]] * 4, 'points': pt}]}, '1 to 3 [row, rate]'),
+                          ({'groups': [{'like': 0, 'level': [5, 4], 'points': pt}]}, '"level" is not [lowest, highest]'),
+                          ({'groups': [{'like': 0, 'words': {'38': 1}, 'points': pt}]}, '"words" takes a word number')):
+            _, out = self.run_both(self.spawn_game(), [('a', objs)], code=2)
+            self.assertIn(why, out)
+
+    # ---- the two implementations on random mods
+
+    def test_c_and_reference_agree_on_random_mods(self):
+        rnd = random.Random(11)
+        for case in range(60):
+            esz, magic = rnd.choice(((16, b'GMLD'), (20, b'GMNP'), (152, b'GMEP')))
+            nl = rnd.randint(2, 6)
+            labels = [(group(rnd.randint(1, 9)) if esz == 152 else
+                       npc_label(b'L%02d' % k) if esz == 20 else b'L%02d' % k) for k in range(nl)]
+            numbered = rnd.random() < 0.3
+            recs = [((1000 + i) if numbered else 0, float(i), rnd.randrange(nl)) for i in range(rnd.randint(1, 9))]
+            game = gimk(recs, labels, esz=esz, magic=magic)
+            mods = []
+            for k in range(rnd.randint(1, 3)):
+                if rnd.random() < 0.5:   # a whole copy with random edits
+                    r2, l2 = list(recs), list(labels)
+                    for _ in range(rnd.randint(1, 4)):
+                        op = rnd.randrange(4)
+                        if op == 0 and r2:
+                            i = rnd.randrange(len(r2))
+                            r2[i] = (r2[i][0], float(rnd.randint(50, 60)), r2[i][2])
+                        elif op == 1 and r2:
+                            del r2[rnd.randrange(len(r2))]
+                        elif op == 2:
+                            r2.append((rnd.choice((0, 1001, 1100)), float(rnd.randint(70, 72)), rnd.randrange(len(l2))))
+                        else:
+                            l2.append(group(rnd.randint(1, 3)) if esz == 152 else
+                                      npc_label(b'M%d' % rnd.randint(0, 2)) if esz == 20 else b'M%d' % rnd.randint(0, 2))
+                            r2.append((0, float(rnd.randint(80, 82)), len(l2) - 1))
+                    mods.append(('m%d' % k, gimk(r2, l2, esz=esz, magic=magic)))
+                elif esz == 152:   # spawn groups
+                    mods.append(('m%d' % k, {'groups': [
+                        {'like': rnd.randrange(nl), 'level': [rnd.randint(1, 5), 9],
+                         'enemies': [[rnd.randint(1, 4), 100]] * rnd.randint(0, 1) or [[5, 50]],
+                         'points': [{'x': rnd.randint(1, 3), 'y': 0, 'z': 0, 'ry': 0.25}] * rnd.randint(1, 2)}
+                        for _ in range(rnd.randint(1, 2))]}))
+                else:   # records by label: a game label's fields, new labels
+                    objs = []
+                    for _ in range(rnd.randint(1, 3)):
+                        if rnd.random() < 0.4:
+                            objs.append({'label': 'L%02d' % rnd.randrange(nl), 'size': rnd.choice((2.5, [1, 2, 3]))})
+                        else:
+                            objs.append({'label': 'N%d' % rnd.randint(0, 2), 'x': rnd.randint(90, 92), 'y': 1.5,
+                                         'z': -2, 'kind': rnd.randint(1, 2)})
+                    mods.append(('m%d' % k, {'records': objs}))
+            with self.subTest(case=case):
+                d = Path(tempfile.mkdtemp(dir=self.dir))
+                (d / 'game.gimk').write_bytes(game)
+                args = []
+                for nm, data in mods:
+                    p = d / (nm + ('.json' if isinstance(data, dict) else '.gimk'))
+                    if isinstance(data, dict):
+                        p.write_text(json.dumps(data))
+                    else:
+                        p.write_bytes(data)
+                    args.append(nm + '=' + str(p))
+                res = []
+                for cmd, out in ((self.c, d / 'c.gimk'), (self.py, d / 'p.gimk')):
+                    r = subprocess.run(cmd + ['gimk', str(d / 'game.gimk'), str(out)] + args, capture_output=True,
+                                       text=True)
+                    lines = [cut(ln[5:]) for ln in r.stdout.splitlines() if ln.startswith('note ')]
+                    res.append((r.returncode, out.read_bytes() if r.returncode == 0 else None,
+                                lines if r.returncode == 0 else None))
+                self.assertEqual(res[0], res[1], (mods, res[0][2], res[1][2]))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,6 +1,8 @@
 // Command-line driver for runtime/bdat_merge.c, for tests/bdat_merge_test.py and for checks against real files.
 //   bdat_merge_check rewrite FILE...                  rebuild every table, print how many differ from the file's own
 //   bdat_merge_check merge BASE OUT MOD...            merge (mods highest priority first), print the notes and counts
+//   bdat_merge_check gimk GAME OUT MOD...             a zone's placement files: each mod's JSON records put on its
+//                                                     copy (or the game's), then combined (runtime/gimk_merge.c)
 // Exit status: 0 done, 2 the files can't be merged (the reason printed), 1 a usage or I/O error.
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +31,73 @@ static void print_note(void *ctx, const char *line) {
     printf("note %s\n", line);
 }
 
+// gimk GAME OUT [--ids=FILE] name=file.gimk|name=records.json ...: a mod's priority is where its name first appears;
+// its .json files are put on its .gimk copy if it has one, else on the game's.
+static int gimk_main(int argc, char **argv) {
+    BdatInput game = {0}, mods[64] = {{0}};
+    static const uint8_t *json[64][32];
+    static size_t json_n[64][32];
+    static const char *json_name[64][32];
+    int njson[64] = {0}, n = 0;
+    const uint8_t *ids = NULL;
+    size_t ids_n = 0;
+    game.name = "game";
+    if (!(game.data = slurp(argv[2], &game.size))) return 1;
+    for (int a = 4; a < argc; a++) {
+        const char *p = argv[a], *eq = strchr(p, '=');
+        if (!strncmp(p, "--ids=", 6)) {
+            if (!(ids = slurp(p + 6, &ids_n))) return 1;
+            continue;
+        }
+        if (!eq) return 1;
+        int k = 0;
+        while (k < n && (strlen(mods[k].name) != (size_t)(eq - p) || strncmp(mods[k].name, p, (size_t)(eq - p)))) k++;
+        if (k == n) {
+            if (n == 64) return 1;
+            char *name = malloc((size_t)(eq - p) + 1);
+            memcpy(name, p, (size_t)(eq - p));
+            name[eq - p] = 0;
+            mods[n++].name = name;
+        }
+        size_t pl = strlen(eq + 1), sz = 0;
+        const uint8_t *d = slurp(eq + 1, &sz);
+        if (!d) return 1;
+        if (pl > 5 && !strcmp(eq + 1 + pl - 5, ".json")) {
+            if (njson[k] == 32) return 1;
+            const char *slash = strrchr(eq + 1, '/'), *bs = strrchr(eq + 1, '\\');
+            json_name[k][njson[k]] = slash > bs ? slash + 1 : bs ? bs + 1 : eq + 1;
+            json[k][njson[k]] = d;
+            json_n[k][njson[k]++] = sz;
+        } else {
+            mods[k].data = d;
+            mods[k].size = sz;
+        }
+    }
+    for (int k = 0; ids && k < n; k++) mods[k].ids = bdat_merge_ids_from_json(ids, ids_n, mods[k].name, &mods[k].nids);
+    // what the serve does (bdat_merge_serve_whole): each mod's JSON files read into its edits (one that can't be used
+    // left out with a line), then bdat_gimk_build
+    static BdatGimkEdits edits[64];
+    for (int k = 0; k < n; k++)
+        for (int x = 0; x < njson[k]; x++) {
+            char w[400] = "";
+            if (bdat_gimk_records_json(json[k][x], json_n[k][x], mods[k].ids, mods[k].nids, &edits[k], w, sizeof w) < 0)
+                printf("note left out: %s: its %s: %s\n", mods[k].name, json_name[k][x], w);
+        }
+    size_t out_n = 0;
+    char why[512];
+    uint8_t *out = bdat_gimk_build(&game, mods, edits, n, &out_n, print_note, NULL, why, sizeof why);
+    if (!out) {
+        printf("unmergeable %s\n", why);
+        return 2;
+    }
+    FILE *f = fopen(argv[3], "wb");
+    if (!f || fwrite(out, 1, out_n, f) != out_n) return 1;
+    fclose(f);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 5 && !strcmp(argv[1], "gimk")) return gimk_main(argc, argv);
     if (argc >= 3 && !strcmp(argv[1], "rewrite")) {
         for (int i = 2; i < argc; i++) {
             size_t n;
