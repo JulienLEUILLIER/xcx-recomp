@@ -85,7 +85,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_PRIORITY] = "Mod priority",
     [UI_MODS_PRIORITY_NOTE] = "Game-file mods that are on, highest priority first. Where two have the same file, the "
                               "higher one's copy is used. Data tables (bdat) that several of them change are merged, "
-                              "and where two set the same value the higher one's is kept.",
+                              "and where two set the same value the higher one's is kept. The world's region map is "
+                              "painted the same way: every mod's cells, the higher one's where two paint the same cell.",
     [UI_MODS_UP] = "Up",
     [UI_MODS_DOWN] = "Down",
     [UI_MODS_MERGES] = "Data tables as merged when the game started (every line is in the report next to the merged file, in the profile folder's bdat-merge)",
@@ -635,7 +636,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_PRIORITY_NOTE] = "Включённые моды файлов игры, сначала с наивысшим приоритетом. Если у двух модов есть "
                               "один и тот же файл, используется копия того, что выше. Таблицы данных (bdat), которые "
                               "меняют несколько модов, объединяются, а если два мода задают одно значение, остаётся "
-                              "значение того, что выше.",
+                              "значение того, что выше. Карта регионов мира раскрашивается так же: клетки всех модов, "
+                              "а если два мода красят одну клетку, остаётся клетка того, что выше.",
     [UI_MODS_UP] = "Выше",
     [UI_MODS_DOWN] = "Ниже",
     [UI_MODS_MERGES] = "Таблицы данных, объединённые при запуске игры (все строки есть в отчёте рядом с объединённым файлом, в папке bdat-merge профиля)",

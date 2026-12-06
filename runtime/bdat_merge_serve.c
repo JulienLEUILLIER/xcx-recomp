@@ -162,10 +162,11 @@ static uint8_t *game_unpack(uint8_t *p, size_t got, const char *key, size_t *n, 
 // ---- status lines and events
 
 // What each merge said, for the F1 Mods tab: its status lines and, per mod and file, its changes left out, its
-// caveats, whether it adds nothing and how many of its tables are alike (the tag on the mod's row). Report 0 is of
+// caveats, whether it adds nothing, how many of its tables are alike and how many raster cells it painted (the tag
+// on the mod's row; a tag is also the button that opens the mod's lines). Report 0 is of
 // the merges this run serves, report 1 of those made ahead for the next start. Guarded by text_lock, held only to
 // copy lines in or out, so the menu never waits for a merge.
-typedef struct { char id[65], key[64]; int left, caveats, nothing, alike, changed; } ModTag;
+typedef struct { char id[65], key[64]; int left, caveats, nothing, alike, changed, raster; unsigned painted; } ModTag;
 #define TAG_CAP 128
 typedef struct {
     char status[STATUS_CAP][320];
@@ -239,10 +240,10 @@ static ModTag *tag_of(const char *id, const char *key) {
 static void tag_events(const char *key, const char *text, const BdatModFiles *mods, char (*label)[160], int n) {
     plat_mutex_lock(&text_lock);
     for (int k = 0; k < n; k++) tag_of(mods[k].id, key);
-    static const char *const kinds[] = {"left out: ", "caveat: ", "adds nothing: ", "partly alike: "};
+    static const char *const kinds[] = {"left out: ", "caveat: ", "adds nothing: ", "partly alike: ", "raster: "};
     for (const char *p = text; p && *p;) {
         const char *e = strchr(p, '\n');
-        for (int x = 0; x < 4; x++) {
+        for (int x = 0; x < (int)(sizeof kinds / sizeof *kinds); x++) {
             size_t kl = strlen(kinds[x]);
             if (strncmp(p, kinds[x], kl)) continue;
             const char *rest = p + kl;
@@ -260,7 +261,9 @@ static void tag_events(const char *key, const char *text, const BdatModFiles *mo
             if (x == 0) t->left++;
             else if (x == 1) t->caveats++;
             else if (x == 2) t->nothing = 1;
-            else sscanf(rest + best + 2, "%d of the %d", &t->alike, &t->changed);
+            else if (x == 3) sscanf(rest + best + 2, "%d of the %d", &t->alike, &t->changed);
+            // "raster: <mod>: N cell(s) painted"
+            else if (sscanf(rest + best + 2, "%u cell", &t->painted) == 1) t->raster = 1;
             break;
         }
         p = e ? e + 1 : NULL;
@@ -285,10 +288,10 @@ static int report_tag(const Report *r, const char *id, char *out, size_t cap, in
     } else {
         int said = 0;   // files with something to say about it: their names go in front once there are several
         for (int i = 0; i < ntags; i++)
-            said += !strcmp(tags[i].id, id) && (tags[i].left || tags[i].caveats || tags[i].alike);
+            said += !strcmp(tags[i].id, id) && (tags[i].left || tags[i].caveats || tags[i].alike || tags[i].raster);
         for (int i = 0; i < ntags && w < cap; i++) {
             const ModTag *t = &tags[i];
-            if (strcmp(t->id, id) || !(t->left || t->caveats || t->alike)) continue;
+            if (strcmp(t->id, id) || !(t->left || t->caveats || t->alike || t->raster)) continue;
             char part[160];
             int pn = 0;
             if (t->left) pn += snprintf(part + pn, sizeof part - (size_t)pn, "%s%d left out", pn ? ", " : "", t->left);
@@ -298,6 +301,9 @@ static int report_tag(const Report *r, const char *id, char *out, size_t cap, in
             if (t->alike)
                 pn += snprintf(part + pn, sizeof part - (size_t)pn, "%s%d/%d tables alike", pn ? ", " : "", t->alike,
                                t->changed);
+            if (t->raster)   // also 0: a mod whose cells all went to higher mods, or whose copy is the game's
+                pn += snprintf(part + pn, sizeof part - (size_t)pn, "%s%u cell%s painted", pn ? ", " : "", t->painted,
+                               t->painted == 1 ? "" : "s");
             const char *base = strrchr(t->key, '/');
             base = base ? base + 1 : t->key;
             int bl = (int)strcspn(base, ".");
@@ -677,7 +683,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     // only other caller. A finer lock would be needed if that changed.
     plat_mutex_lock(&lock);
     target = next;
-    int ok = 0, full = -1;
+    int ok = 0, full = -1, raster = !strcmp(key, BDAT_RASTER_KEY);
     char why[400] = "";
     uint8_t *game = NULL, *merged = NULL, *stored = NULL;
     Reads *reads = NULL;
@@ -751,7 +757,8 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
         for (int x = 0; x < mods[k].njson; x++)
             if (reads->json_bad[k][x]) {
                 char line[400];
-                snprintf(line, sizeof line, "left out: %s: its table %s.json can't be read", label[k], reads->stems[k][x]);
+                snprintf(line, sizeof line, "left out: %s: its %s %s.json can't be read", label[k],
+                         raster ? "paint file" : "table", reads->stems[k][x]);
                 on_note(&notes, line);
             }
     }
@@ -794,15 +801,24 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     BdatInput base = {game, game_n, "game", NULL, 0}, in[64];
     for (int k = 0; k < n; k++) in[k] = (BdatInput){data[k], (size_t)size[k], label[k], json[k], njson[k]};
     BdatSummary sum;
-    bdat_merge_set_parallel(parallel_for);
-    if (!(merged = bdat_merge(&base, in, n, &merged_n, &sum, on_note, &notes, why, sizeof why))) goto done;
+    char line[400];
+    if (raster) {   // the world raster: whole copies' changed cells and paint files (docs/region-paint.md)
+        if (!(merged = bdat_raster_combine(&base, in, n, NULL, NULL, &merged_n, on_note, &notes, why, sizeof why)))
+            goto done;
+        int used = 0;   // the mods with a "raster: " line: those whose copy or paint was used
+        for (const char *p = notes.text; p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL)
+            used += !strncmp(p, "raster: ", 8);
+        snprintf(line, sizeof line, "%d mod%s painted on the game's raster", used, used == 1 ? "" : "s");
+    } else {
+        bdat_merge_set_parallel(parallel_for);
+        if (!(merged = bdat_merge(&base, in, n, &merged_n, &sum, on_note, &notes, why, sizeof why))) goto done;
+        summary_line(line, sizeof line, n, &sum, label);
+    }
     plat_file_mkdir_p(pr.dir);
     if (!plat_file_write_atomic(file, merged, merged_n) || !write_sum(file, merged, merged_n)) {
         snprintf(why, sizeof why, "%s can't be written", file);
         goto done;
     }
-    char line[400];
-    summary_line(line, sizeof line, n, &sum, label);
     add_line(&notes, line);
     plat_file_write_atomic(report, notes.text, notes.n);
     note_report(report);
@@ -821,6 +837,14 @@ quick_note:
         if (w > 0 && (size_t)w < sizeof line) plat_file_write_atomic(quick, line, (size_t)w);
     }
 done:
+    // (not when the raster was made but couldn't be written: its lines would claim cells for a file not served, so
+    // its left-out lines go too; the status line then says it couldn't be written, and the next start tries again)
+    if (!ok && raster && !merged && notes.text && strchr(notes.text, '\n')) {
+        // no mod's raster or paint could be used: why each was left out, in the Mods tab's lines and the mods' tags
+        // (there is no report file, as nothing was made)
+        status_events(key, strchr(notes.text, '\n') + 1);
+        tag_events(key, strchr(notes.text, '\n') + 1, mods, label, n);
+    }
     if (!ok && full >= 0) {
         rt_log("bdat merge: %s: not merged (%s); %s's whole file is used", key, why[0] ? why : "no room for the path",
                label[full]);
@@ -870,8 +894,10 @@ int bdat_merge_mod_lines(const char *id, int next, char (*out)[320], int *kinds,
     memcpy(files, r->files, sizeof files);
     plat_mutex_unlock_shared(&text_lock);
     label_of(id, mine, sizeof mine);
-    static const char *const kind_names[] = {"priority: ", "left out: ", "caveat: ", "adds nothing: ", "partly alike: "};
-    static const int kind_of[] = {0, 1, 2, 3, 4};
+    // ("raster: <mod>: N cell(s) painted", the raster's count per mod, listed as plain information)
+    static const char *const kind_names[] = {"priority: ", "left out: ", "caveat: ", "adds nothing: ", "partly alike: ",
+                                             "raster: "};
+    static const int kind_of[] = {0, 1, 2, 3, 4, 0};
     int got = 0;
     for (int f = 0; f < nf && got < cap; f++) {
         uint64_t n = 0;
@@ -924,7 +950,7 @@ int bdat_merge_mod_lines(const char *id, int next, char (*out)[320], int *kinds,
             char *e = strchr(p, '\n');
             if (e) *e = 0;
             if (e && e > p && e[-1] == '\r') e[-1] = 0;
-            for (int k = 0; k < 5; k++) {
+            for (int k = 0; k < (int)(sizeof kind_names / sizeof *kind_names); k++) {
                 size_t kl = strlen(kind_names[k]);
                 if (strncmp(p, kind_names[k], kl)) continue;
                 // its mod: the longest label the rest starts with, as in tag_events (a label may hold ": ")

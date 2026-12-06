@@ -2127,3 +2127,268 @@ int bdat_rewrite_check(const uint8_t *data, size_t size) {
     file_free(&f);
     return bad;
 }
+
+// ---- the world raster and region paint files (docs/region-paint.md)
+//
+// zone/zone0001.atr says which map region each 10 m cell of Mira is: a 32-byte header, then one byte per cell (the
+// region id), row by row. A region mod paints its land with its region's number. A whole copy of the raster would make
+// two region mods exclusive (only the higher one's land would have its region) and would ship the game's file, so a
+// mod paints with runs instead, and the runs of every mod are put on the game's raster, lowest priority first, so a
+// higher mod's cell wins.
+
+// A run's region: a number, or "@region:<name>" through names.
+static int paint_region(const JNode *v, BdatRegionName names, void *nctx, int mod, uint32_t *out, char *why,
+                        size_t cap) {
+    if (v->type == J_NUM && v->isint) {
+        if (v->i < 0 || v->i > 255) {
+            snprintf(why, cap, "region %lld is not 0..255", (long long)v->i);
+            return 0;
+        }
+        *out = (uint32_t)v->i;
+        // the number as the mod's own files use it, to the one it was given (mod ids); unchanged when it has none
+        uint32_t got = *out;
+        if (names && names(nctx, mod, NULL, &got) && got <= 255) *out = got;
+        return 1;
+    }
+    if (v->type != J_STR || v->len < 9 || strncmp(v->s, "@region:", 8) || strlen(v->s) != v->len) {
+        snprintf(why, cap, "a region is neither a number nor \"@region:<name>\"");
+        return 0;
+    }
+    if (!names) {
+        snprintf(why, cap, "it names region %.80s, and region names need mod ids", v->s + 8);
+        return 0;
+    }
+    uint32_t got = 0;
+    if (!names(nctx, mod, v->s + 8, &got) || got > 255) {
+        snprintf(why, cap, "region %.80s has no number%s", v->s + 8, got > 255 ? " a raster can hold" : "");
+        return 0;
+    }
+    *out = got;
+    return 1;
+}
+
+static int paint_uint(const JNode *v, uint32_t *out) {
+    if (v->type != J_NUM || !v->isint || v->i < 0 || v->i > 0x7fffffff) return 0;
+    *out = (uint32_t)v->i;
+    return 1;
+}
+
+int bdat_raster_paint(uint8_t *cells, uint32_t width, uint32_t height, const uint8_t *json, size_t size,
+                      BdatRegionName names, void *nctx, int mod, uint8_t *owner, uint8_t mark, uint32_t *lost,
+                      BdatPaintCount *count, char *why, size_t cap) {
+    Arena arena = {0};
+    uint32_t *val = NULL;
+    int ok = 0;
+    *count = (BdatPaintCount){0};
+    // a paint file of the whole 2000 x 2000 raster, one run per row, is about 50 KB; the parse takes some 40 times a
+    // file's size, so a bound keeps the parse of a broken or hostile file from taking gigabytes while the game waits on
+    // the raster (the file itself has been read whole by then)
+    if (size > BDAT_PAINT_MAX) {
+        snprintf(why, cap, "it is bigger than %u MiB", (unsigned)(BDAT_PAINT_MAX >> 20));
+        return 0;
+    }
+    if (!utf8_ok(json, size)) {
+        snprintf(why, cap, "it is not JSON");
+        return 0;
+    }
+    JParse jp = {(const char *)json, (const char *)json + size, 0, 0, &arena};
+    const JNode *root = jvalue(&jp);
+    jws(&jp);
+    if (!root || jp.p != jp.end || root->type != J_OBJ) {
+        snprintf(why, cap, "it is not a JSON object");
+        goto done;
+    }
+    // every key known: a key this build doesn't know (a check a later format adds) leaves the file out rather than
+    // painting where its author didn't mean
+    // (keys compared with their length, as jget does: a key with a NUL in it is no known key), each at most once
+    for (size_t i = 0; i < root->len; i++) {
+        size_t kl = root->klen[i];
+        if (!(kl == 4 && (!memcmp(root->keys[i], "runs", 4) || !memcmp(root->keys[i], "size", 4)))) {
+            snprintf(why, cap, "it has a key this build doesn't know: \"%.60s\"", root->keys[i]);
+            goto done;
+        }
+        for (size_t j = 0; j < i; j++)
+            if (root->klen[j] == kl && !memcmp(root->keys[j], root->keys[i], kl)) {
+                snprintf(why, cap, "it has \"%.60s\" twice", root->keys[i]);
+                goto done;
+            }
+    }
+    const JNode *runs = jget(root, "runs", 4), *sz = jget(root, "size", 4);
+    if (sz) {   // the raster its author painted for, checked: [width, height]
+        uint32_t w = 0, h = 0;
+        if (sz->type != J_ARR || sz->len != 2 || !paint_uint(sz->items[0], &w) || !paint_uint(sz->items[1], &h)) {
+            snprintf(why, cap, "its \"size\" is not [width, height]");
+            goto done;
+        }
+        if (w != width || h != height) {
+            snprintf(why, cap, "it is for a %ux%u raster, and this one is %ux%u", w, h, width, height);
+            goto done;
+        }
+    }
+    if (!runs || runs->type != J_ARR) {
+        snprintf(why, cap, "it has no \"runs\" list");
+        goto done;
+    }
+    // every run checked and its region found before a cell is painted: a file with a mistake paints nothing
+    if (runs->len && !(val = malloc(runs->len * sizeof *val))) {
+        snprintf(why, cap, "out of memory");
+        goto done;
+    }
+    for (size_t r = 0; r < runs->len; r++) {
+        const JNode *run = runs->items[r];
+        uint32_t row, col, len;
+        char w[200] = "";
+        if (run->type != J_ARR || run->len != 4 || !paint_uint(run->items[0], &row) ||
+            !paint_uint(run->items[1], &col) || !paint_uint(run->items[2], &len) || !len) {
+            snprintf(why, cap, "run %zu is not [row, col, len, region] with len 1 or more", r + 1);
+            goto done;
+        }
+        if (!paint_region(run->items[3], names, nctx, mod, &val[r], w, sizeof w)) {
+            snprintf(why, cap, "run %zu: %s", r + 1, w);
+            goto done;
+        }
+    }
+    for (size_t r = 0; r < runs->len; r++) {
+        const JNode *run = runs->items[r];
+        uint64_t row = (uint64_t)run->items[0]->i, col = (uint64_t)run->items[1]->i, len = (uint64_t)run->items[2]->i;
+        if (row >= height || col >= width) {
+            count->outside++;
+            continue;
+        }
+        if (col + len > width) {   // past the row's end: cut there (a run never wraps onto the next row)
+            count->outside++;
+            len = width - col;
+        }
+        uint8_t v = (uint8_t)val[r];
+        // a cell another input painted with the same region becomes this one's, and is no loss to the other: its
+        // "cell(s) painted" count is of the cells it painted last
+        for (size_t i = (size_t)(row * width + col), e = i + (size_t)len; i < e; i++) {
+            if (owner) {
+                if (owner[i] && owner[i] != mark && cells[i] != v && lost) lost[owner[i] - 1]++;
+                owner[i] = mark;
+            }
+            cells[i] = v;
+        }
+        count->cells += (uint32_t)len;
+    }
+    ok = 1;
+done:
+    free(val);
+    afree(&arena);
+    return ok;
+}
+
+// A mod's paint files in the order of their names, letter case aside (the folder's case differs between systems).
+static int paint_by_stem(const void *a, const void *b) {
+    const unsigned char *x = (const unsigned char *)((const BdatJson *const *)a)[0]->stem,
+                        *y = (const unsigned char *)((const BdatJson *const *)b)[0]->stem;
+    for (;; x++, y++) {
+        int cx = *x >= 'A' && *x <= 'Z' ? *x + 32 : *x, cy = *y >= 'A' && *y <= 'Z' ? *y + 32 : *y;
+        if (cx != cy || !cx) return cx - cy;
+    }
+}
+
+uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
+                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+    const size_t head = BDAT_RASTER_HEAD;
+    uint32_t w = 0, h = 0;
+    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
+        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
+        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
+    }
+    if (!w || !h || head + (size_t)w * h > base->size) {
+        snprintf(why, cap, "the game's raster is not one this reads");
+        return NULL;
+    }
+    if (n < 1 || n > MAX_MODS) {
+        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
+        return NULL;
+    }
+    uint8_t *out = malloc(base->size), *owner = calloc((size_t)w * h, 1);
+    if (!out || !owner) {
+        free(out);
+        free(owner);
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
+    memcpy(out, base->data, base->size);
+    uint8_t *cells = out + head, *owned = owner;
+    const uint8_t *game = base->data + head;
+    uint32_t lost[MAX_MODS] = {0}, outside[MAX_MODS] = {0};
+    int used[MAX_MODS] = {0}, nused = 0;
+    char line[600];
+    for (int k = n - 1; k >= 0; k--) {   // lowest priority first: a higher mod's cell wins
+        const BdatInput *m = &mods[k];
+        uint8_t mark = (uint8_t)(k + 1);
+        if (m->data) {   // a whole copy: the cells it changes
+            if (m->size != base->size || memcmp(m->data, base->data, head)) {
+                snprintf(line, sizeof line, "left out: %s: its raster is not the game's size or layout; not combined",
+                         m->name);
+                if (note) note(ctx, line);
+            } else {
+                used[k] = 1;
+                uint8_t map[256];   // its numbers to the ones it was given, as for a paint file's numbers
+                for (uint32_t v = 0; v < 256; v++) {
+                    uint32_t got = v;
+                    map[v] = (uint8_t)(names && names(nctx, k, NULL, &got) && got <= 255 ? got : v);
+                }
+                const uint8_t *c = m->data + head;
+                for (size_t i = 0, e = (size_t)w * h; i < e; i++) {
+                    if (c[i] == game[i]) continue;
+                    uint8_t v = map[c[i]];
+                    if (owned[i] && owned[i] != mark && cells[i] != v) lost[owned[i] - 1]++;
+                    owned[i] = mark;
+                    cells[i] = v;
+                }
+            }
+        }
+        // its paint files, in name order (a later one paints over an earlier one of the same mod)
+        const BdatJson *order[256];
+        int no = 0;
+        for (int x = 0; x < m->njson && no < 256; x++) order[no++] = &m->json[x];
+        if (m->njson > 256) {
+            snprintf(line, sizeof line, "left out: %s: paint files past its first 256", m->name);
+            if (note) note(ctx, line);
+        }
+        qsort(order, (size_t)no, sizeof *order, paint_by_stem);
+        for (int x = 0; x < no; x++) {
+            BdatPaintCount c;
+            char w2[300] = "";
+            if (!bdat_raster_paint(cells, w, h, order[x]->data, order[x]->size, names, nctx, k, owned, mark, lost, &c,
+                                   w2, sizeof w2)) {
+                snprintf(line, sizeof line, "left out: %s: paint file %s.json: %s", m->name, order[x]->stem, w2);
+                if (note) note(ctx, line);
+                continue;
+            }
+            used[k] = 1;
+            outside[k] += c.outside;
+        }
+        nused += used[k];
+    }
+    uint32_t won[MAX_MODS] = {0};
+    for (size_t i = 0, e = (size_t)w * h; i < e; i++)
+        if (owned[i]) won[owned[i] - 1]++;
+    for (int k = 0; k < n; k++) {
+        if (!used[k]) continue;
+        snprintf(line, sizeof line, "raster: %s: %u cell(s) painted", mods[k].name, won[k]);
+        if (note) note(ctx, line);
+        if (outside[k]) {
+            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the raster's edge", mods[k].name,
+                     outside[k]);
+            if (note) note(ctx, line);
+        }
+        if (lost[k]) {
+            snprintf(line, sizeof line, "left out: %s: %u of its raster cells: a mod higher in priority paints them",
+                     mods[k].name, lost[k]);
+            if (note) note(ctx, line);
+        }
+    }
+    free(owner);
+    if (!nused) {
+        free(out);
+        snprintf(why, cap, "no mod's raster or paint can be used");
+        return NULL;
+    }
+    *out_n = base->size;
+    return out;
+}

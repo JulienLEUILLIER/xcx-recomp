@@ -94,3 +94,41 @@ int bdat_merge_mod_lines(const char *id, int next, char (*out)[320], int *kinds,
 // 1 a change left out, 2 a caveat, 3 a mod that adds nothing (a higher one has all its changes), 4 a mod partly alike.
 int bdat_merge_status(int i, char *out, size_t cap, int *kind);
 int bdat_merge_next_status(int i, char *out, size_t cap, int *kind);   // of the merges made for the next start
+
+// ---- the world raster (zone/zone0001.atr) and region paint files (docs/region-paint.md)
+//
+// The raster: a 32-byte header ('zatr', ..., u16 width at +20, u16 height at +22), then one region id byte per 10 m
+// cell, row by row. A region mod paints its land with paint files instead of shipping the game's whole raster: JSON,
+// {"runs": [[row, col, len, region], ...]}, each run len cells of row from col on, region a number 0..255 or
+// "@region:<name>"; next to the raster in the mod's folder (zone/zone0001/<any>.json).
+
+#define BDAT_RASTER_KEY "zone/zone0001.atr"
+#define BDAT_RASTER_HEAD 32
+#define BDAT_PAINT_MAX (64u << 20)   // the largest paint file read, in bytes
+
+// The region number to paint for mod (its index in the combine's mods), where mods are given numbers (mod ids): for a
+// name ("@region:<name>"), the number it was given: 1, or 0 when it has none; for a number (name NULL, *number the
+// one the mod's files use, in a paint file or its whole copy), the one it was given, or 0 to keep it. NULL as a whole
+// (no mod ids): numbers are painted as they are, and a paint file that names a region is left out.
+typedef int (*BdatRegionName)(void *ctx, int mod, const char *name, uint32_t *number);
+
+typedef struct {
+    uint32_t cells;     // cells painted (a run's cells inside the raster)
+    uint32_t outside;   // runs, or parts of runs, past the raster's edge: not painted
+} BdatPaintCount;
+
+// Paints one paint file (json, size bytes) onto cells, width x height region bytes row by row. owner (may be NULL):
+// per cell the mark of the input that painted it last; a cell another input painted with another region adds one to
+// lost[that mark - 1]. names, nctx, mod: for "@region:" values. 1 painted (counts in *count), 0 nothing painted and
+// the reason in why (the file isn't a paint file or is over BDAT_PAINT_MAX, a value is out of range, a name has no
+// number). For any raster with this cell layout: the world raster, or another with its own size.
+int bdat_raster_paint(uint8_t *cells, uint32_t width, uint32_t height, const uint8_t *json, size_t size,
+                      BdatRegionName names, void *nctx, int mod, uint8_t *owner, uint8_t mark, uint32_t *lost,
+                      BdatPaintCount *count, char *why, size_t cap);
+
+// The world raster of every mod in mods (highest priority first) put on the game's (base): per mod, lowest priority
+// first, the cells its whole copy changes (if it has one), then its paint files (the json of its BdatInput, in name
+// order), so a higher mod's cell wins. Returns the raster (malloc'd, size in *out_n), or NULL with the reason in why
+// when no mod's can be used. Lines as bdat_merge's ("raster: <mod>: N cell(s) painted", "left out: ...").
+uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
+                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap);

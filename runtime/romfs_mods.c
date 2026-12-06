@@ -19,7 +19,8 @@
 // priority order, and the first open of the data table after a rebuild asks bdat_merge_serve for the merged file,
 // which then stands in for the top mod's copy. When it can't be merged, the top mod's copy is served as before (or,
 // with only JSON tables, the game's own copy). The game reads them only at start-up, so a list changed later can be
-// merged ahead for the next start (romfs_mods_premerge).
+// merged ahead for the next start (romfs_mods_premerge). The world raster (zone/zone0001.atr) goes the same way: its
+// mods' whole copies and paint files (zone/zone0001/<any>.json) are painted on the game's raster (docs/region-paint.md).
 #include "romfs_mods.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -118,9 +119,18 @@ static int ends(const char *s, const char *tail) {
     return n > t && !strcmp(s + n - t, tail);
 }
 
-// A data table (bdat/....bdat) or a table of one as bdat-toolset JSON (bdat/.../<table>.json).
+// The world raster (which map region each cell is), and its paint files (zone/zone0001/<any>.json): every mod's
+// copy and paint is put on the game's raster (bdat_raster_combine, docs/region-paint.md).
+static int is_raster(const char *key) { return !strcmp(key, BDAT_RASTER_KEY); }
+static int is_paint(const char *key) {
+    return !strncmp(key, "zone/zone0001/", 14) && !strchr(key + 14, '/') && ends(key, ".json");
+}
+
+// A data table (bdat/....bdat) or a table of one as bdat-toolset JSON (bdat/.../<table>.json), the raster or a paint
+// file of it: every mod's copy is kept.
 static int mergeable(const char *key) {
-    return !strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"));
+    return (!strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"))) ||
+           is_raster(key) || is_paint(key);
 }
 
 // The mod id of a host path <root>/<id>/romfs/..., into id.
@@ -329,10 +339,17 @@ static ModFile *find(const char *key) {
     return NULL;
 }
 
-// The entries of key's JSON tables (bdat/common.bdat: bdat/common/<table>.json), as [*lo, *hi); under lock.
+// Where the name of a JSON file of key starts in its key: past "<key without its extension>/".
+static size_t json_prefix(const char *key) {
+    const char *dot = strrchr(key, '.');
+    return (size_t)((dot ? dot : key + strlen(key)) - key) + 1;
+}
+
+// The entries of key's JSON files (bdat/common.bdat: bdat/common/<table>.json; zone/zone0001.atr:
+// zone/zone0001/<paint>.json), as [*lo, *hi); under lock.
 static void json_range(const char *key, size_t *lo, size_t *hi) {
     char prefix[1100];
-    size_t n = strlen(key) - 5;   // without ".bdat"
+    size_t n = json_prefix(key) - 1;   // without the extension
     *lo = *hi = 0;
     if (n + 2 > sizeof prefix) return;
     memcpy(prefix, key, n);
@@ -481,7 +498,7 @@ static void refresh_sigs(void) {
 // when they are to be merged (JSON tables, or two or more full copies). Under the map's lock.
 static int gather(const char *key, BdatModFiles *in, int *ok, int *merge) {
     ModFile *f = find(key);
-    size_t lo = 0, hi = 0, pre = strlen(key) - 4;
+    size_t lo = 0, hi = 0, pre = json_prefix(key);
     int nin = 0, full = 0, json_any = 0;
     json_range(key, &lo, &hi);
     *ok = 1;
@@ -551,7 +568,8 @@ static void note_table(const char *key, const char *mount) {
     plat_mutex_unlock(&lock);
 }
 
-static int is_table(const char *key) { return !strncmp(key, "bdat/", 5) && ends(key, ".bdat"); }
+// A file merged from the enabled mods' files: a data table, or the raster.
+static int is_table(const char *key) { return (!strncmp(key, "bdat/", 5) && ends(key, ".bdat")) || is_raster(key); }
 
 // The host path of the mod file for key (lowercase, no leading '/'), copied to out; 0 when no enabled mod has it.
 // mount (the RomFS mount name; NULL when only asking whether a mod has the file) lets a data table be merged.
@@ -560,10 +578,10 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
     plat_mutex_lock_shared(&lock);
     ModFile *f = find(key);
     size_t lo = 0, hi = 0, nj = 0;
-    int table = !strncmp(key, "bdat/", 5) && ends(key, ".bdat");
+    int table = is_table(key);
     if (table) {
         json_range(key, &lo, &hi);
-        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, strlen(key) - 4);
+        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, json_prefix(key));
     }
     if (!f && !nj) {
         plat_mutex_unlock_shared(&lock);
