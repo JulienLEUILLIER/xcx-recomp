@@ -169,6 +169,12 @@ int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *m
 // like a merged table. 0 when it can't be made: the caller serves the top mod's whole copy, or the game reads its own.
 int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
                            size_t cap);
+
+// The base of a placement file the game doesn't have (a mod zone's), for bdat_merge_serve_whole: key is the served key
+// (gimmick/<zone>/arrangement_<kind>.gimk); returns the file unpacked, malloc'd (the serve frees it), or NULL when it
+// has none for key. Set by whatever makes such zones; with none set, or NULL, such a file is not combined.
+typedef uint8_t *(*BdatGimkBaseFn)(const char *key, size_t *n);
+void bdat_merge_set_gimk_base(BdatGimkBaseFn fn);
 void bdat_merge_next_clear(void);
 
 // What this run's merges said about mod id, for its row in the Mods tab: "adds nothing" when it adds nothing to any

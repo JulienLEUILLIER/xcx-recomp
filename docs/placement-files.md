@@ -107,6 +107,10 @@ a 20-byte one then carries the zone, the number of the file's `gimmick/<zone>` f
 enemy spawn file with no groups starts as zeros, so word 30 is 0 and it spawns on its own; it needs `enemies` and
 `count` (`like` is not given), and its points need the same fields as a new record.
 
+A file the game doesn't have (a new mod zone's) is combined onto the base the zone's maker gives for it
+(`bdat_merge_set_gimk_base`): an empty file of the kind's layout, its labels' magic giving their size. With no such
+base it is not combined.
+
 ## How copies combine
 
 Each mod's JSON records are put on its whole copy if it ships one, else on the game's, and that is the mod's copy.

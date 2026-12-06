@@ -148,6 +148,10 @@ static uint8_t *game_stored(const char *mount, const char *key, size_t *n, char 
     return NULL;
 }
 
+// The base of a placement file the game lacks (bdat_merge_set_gimk_base); set once, before the first serve.
+static BdatGimkBaseFn gimk_base;
+void bdat_merge_set_gimk_base(BdatGimkBaseFn fn) { __atomic_store_n(&gimk_base, fn, __ATOMIC_RELEASE); }
+
 // The game's stored copy p (game_stored, freed here) unpacked into a new buffer; NULL with the reason in why.
 static uint8_t *game_unpack(uint8_t *p, size_t got, const char *key, size_t *n, char *why, size_t cap) {
     if (got < 48 || memcmp(p, "xbc1", 4)) {
@@ -1116,7 +1120,13 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
     labels_of(mods, n, label);
     for (int k = 0; k < n; k++) ids[k] = mod_ids_of(mods[k].id, &nids[k]);   // for "@row:<name>" in a spawn group
     // the same inputs as at an earlier start (the quick key, as for the data tables): its file, unread mods
-    if (!(stored = game_stored(mount, key, &stored_n, why, sizeof why))) goto done;
+    if (!(stored = game_stored(mount, key, &stored_n, why, sizeof why))) {
+        // not in the game's archive (a mod zone's file): the base its maker gives, if any; a read error stays one
+        BdatGimkBaseFn base_fn = __atomic_load_n(&gimk_base, __ATOMIC_ACQUIRE);
+        if (strncmp(why, "the game has no ", 16) || !base_fn || !(stored = base_fn(key, &stored_n))) goto done;
+        rt_log("bdat merge: %s: no game copy, the base from the mod zone (%zu bytes)", key, stored_n);
+        add_status(0, "%s: no game copy, base from the mod zone", key);
+    }
     if (quick_key(GIMK_VERSION, key, stored, stored_n, mods, n, ids, nids, qkey)) {
         uint64_t qn = 0;
         char *q = (char *)plat_file_read(quick, &qn), *nl = q ? strchr(q, '\n') : NULL;
