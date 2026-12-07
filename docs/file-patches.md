@@ -44,7 +44,7 @@ holding up to about 85 bytes per byte (180 MB for 2 MB, 1 GB for 10 MB).
   from the game's copy and every mod's pieces, so a patch of it is not used; the log and the Mods tab name it.
 - **Placement files are combined without patches.** A zone's placement file that is combined from several mods
   ([placement-files.md](placement-files.md)) is made from their whole copies and records; a patch of it is used only
-  while no combine runs, and the log names one left out.
+  while no mod has records for it and at most one has it whole, and the log names the ones left out.
 - **Files of the game's archive** (`sts.arh` / `sts.ard`, where most of the game's files are). A patch for a file the
   archive doesn't have is not used. That includes the RomFS's loose files (the movies and some sounds): change those
   with a whole copy instead. Setup lists such a patch with the files that are not the game's.

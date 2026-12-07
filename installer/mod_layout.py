@@ -9,9 +9,10 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
      archive as the top of the game's folders and keep the one under which the most files are files of the game. A
      bdat table as JSON, bdat/<file>/<Table>.json, counts when bdat/<file>.bdat is a game file: the game merges such
      tables into that file at start-up (runtime bdat merge), so a mod of only tables is placed as surely. So does a
-     placement file's records as JSON, gimmick/<zone>/arrangement_<x>/<any>.json, when gimmick/<zone>/arrangement_<x>.gimk
-     is a game file (the game combines them into it when the zone loads; docs/placement-files.md), and a file patch,
-     <path>.xpatch, when <path> is a game file (runtime file patches, docs/file-patches.md).
+     placement file's records as JSON, gimmick/<zone>/arrangement_<x>/<any>.json, when
+     gimmick/<zone>/arrangement_<x>.gimk is a game file (the game combines them into it when the zone loads;
+     docs/placement-files.md), and a file patch, <path>.xpatch, when <path> is a game file (runtime file patches,
+     docs/file-patches.md).
      Sure when at least one file matched. Two folders side by side that match as well as each other are two
      versions of the mod in one archive: the player picks one (LayoutError 'layout.several' with the choices, then
      plan(..., top=choice)).
@@ -77,14 +78,23 @@ class Plan:
         """File patches (<path>.xpatch, as tools/file_patch.py writes them): installed as they come, put on the game's
         own copy of <path> when the game opens it, never game files of their own. One for a file the game's archive
         doesn't have (a loose file of the RomFS too) is never used: it is with the added files instead."""
-        added = set(self.added)
-        return sorted(g for g in self.files.values() if is_file_patch(g) and g not in added)
+        added, combined = set(self.added), set(self.combined_patches)
+        return sorted(g for g in self.files.values() if is_file_patch(g) and g not in added and g not in combined)
+
+    @property
+    def combined_patches(self):
+        """Patches of placement files this package also has records for: the game combines such a file from whole
+        copies and records and leaves the patch unused, so it is named with the files the game lacks."""
+        targets = {placement_target(g).lower() for g in self.files.values() if is_placement_json(g)}
+        return sorted(g for g in self.files.values()
+                      if is_file_patch(g) and g.lower()[:-len(FILE_PATCH_EXT)] in targets)
 
     @property
     def new_files(self):
-        """The added files that are not JSON tables, placement records or map pieces (a file patch among them is one
-        the game never uses)."""
-        return [g for g in self.added if not is_table_json(g) and not is_placement_json(g) and not is_map_piece(g)]
+        """The added files that are not JSON tables, placement records or map pieces, and the patches of placement
+        files the package also has records for (a file patch among them is one the game never uses)."""
+        added = [g for g in self.added if not is_table_json(g) and not is_placement_json(g) and not is_map_piece(g)]
+        return added + [g for g in self.combined_patches if g not in set(added)]
 
 
 def is_table_json(game_path):

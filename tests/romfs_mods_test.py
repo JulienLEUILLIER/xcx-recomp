@@ -60,7 +60,7 @@ class RomfsModsTest(unittest.TestCase):
                         'b/f/fail.bin', 'a/f/failonly.bin.xpatch',
                         # placement files: a patch of one no mod combines is served; one of a combined file is left out
                         'a/gimmick/1503/arrangement_npcpopdata.gimk.xpatch',
-                        'b/gimmick/1501/arrangement_locationdata.gimk.xpatch'):
+                        'a/gimmick/1501/arrangement_locationdata.gimk.xpatch'):
                 mid, rest = rel.split('/', 1)
                 (mods / mid / 'romfs' / rest).parent.mkdir(parents=True, exist_ok=True)
                 (mods / mid / 'romfs' / rest).write_text(rel)

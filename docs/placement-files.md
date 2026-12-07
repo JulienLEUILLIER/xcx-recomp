@@ -158,7 +158,9 @@ moment, while the mod list itself is read).
 
 - A file patch (`<file>.xpatch`, [file-patches.md](file-patches.md)) of a placement file is used as for any other file
   while the file is not combined. Once a mod has records for it or two mods have it whole, the combine works from the
-  whole copies and the records, and the patch is left out (the log says so): ship such changes as records instead.
+  whole copies and the records, and the patch is not used, even when the combine fails: the log names such patches
+  when the mod list is read, and Setup lists one beside its own package's records with the files the game lacks. Ship
+  such changes as records instead.
 - The game's labels are matched by their place in the file: a whole copy with fewer labels than the game's is
   left out, and one that inserts a label instead of appending changes every later one, so the other mods' changes
   to those are left out.

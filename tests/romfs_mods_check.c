@@ -9,7 +9,16 @@
 #include <stdarg.h>
 #include "../runtime/romfs_mods.c"
 
-void rt_log(const char *fmt, ...) { (void)fmt; }
+// the log's lines, kept to look for one: the last of those about patches of placement files
+static char gimk_patch_line[600];
+void rt_log(const char *fmt, ...) {
+    char line[600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (strstr(line, "patch(es) of placement files")) snprintf(gimk_patch_line, sizeof gimk_patch_line, "%s", line);
+}
 void rt_mods_shutdown(void) {}   // the platform file's exit path
 // the test hooks are off here (XCX_ROMFS_TRACE's call sits behind TEST_HOOKS_ON())
 int g_test_hooks;
@@ -191,11 +200,15 @@ int main(void) {
     verify(romfs_mod_declines(list, (uint64_t)(uintptr_t)p2) == list, "and keeps one that can't be served");
     got = romfs_mod_file("rom:/gimmick/1501/arrangement_locationdata/r.json", out, sizeof out);
     verify(got && strstr(out, "b/romfs/gimmick/1501/arrangement_locationdata/r.json"), "a records file is a mod's file");
-    // a placement file's patch: served as any file's while no combine runs; left out of one (b's patch of 1501's
-    // location file, combined above from a's whole copy and b's records alone)
+    // a placement file's patch: served as any file's while no combine runs; left out of one (a's patch of 1501's
+    // location file, which a also has whole: in one mod the patch would win, but the file is combined above from a's
+    // whole copy and b's records), and named in the log at the list's rebuild
     got = romfs_mod_file("rom:/gimmick/1503/arrangement_npcpopdata.gimk", out, sizeof out);
     verify(got && !strcmp(out, "patched:a:gimmick/1503/arrangement_npcpopdata.gimk"),
            "a placement file no mod combines takes a mod's patch");
+    verify(strstr(gimk_patch_line, "1 file patch(es) of placement files not used") &&
+               strstr(gimk_patch_line, "gimmick/1501/arrangement_locationdata.gimk.xpatch"),
+           "a patch of a combined placement file is named in the log");
     // file patches against whole copies, a above b: the higher mod's file wins whichever kind it is; in one mod the
     // patch wins; a patch that can't be served leaves the next whole copy, or the game's own when there is none
     verify(romfs_mod_file("rom:/f/whole.bin", out, sizeof out) && ends(out, "/a/romfs/f/whole.bin"),

@@ -194,6 +194,18 @@ class PlanTest(unittest.TestCase):
             mod_layout.plan(members('island/map/ma9990.pieces/pieces.txt'), game('bdat/common.bdat'))
         self.assertEqual(e.exception.id, 'mods.zip_no_romfs')
 
+    def test_a_placement_patch_beside_records(self):
+        # a patch of a placement file the same package has records for is never used (the game combines that file from
+        # whole copies and records): named with the files the game lacks, not as a file patch; one of another
+        # placement file stays a file patch
+        g = game('gimmick/1501/arrangement_itempopdata.gimk', 'gimmick/1501/arrangement_npcpopdata.gimk')
+        p = mod_layout.plan(members('pack/romfs/gimmick/1501/arrangement_itempopdata/points.json',
+                                    'pack/romfs/gimmick/1501/arrangement_itempopdata.gimk.xpatch',
+                                    'pack/romfs/gimmick/1501/arrangement_npcpopdata.gimk.xpatch'), g)
+        self.assertEqual(p.file_patches, ['gimmick/1501/arrangement_npcpopdata.gimk.xpatch'])
+        self.assertEqual(p.new_files, ['gimmick/1501/arrangement_itempopdata.gimk.xpatch'])
+        self.assertTrue(mod_layout.needs_confirm(p))
+
     def test_placement_records(self):
         # a region mod's records as JSON (gimmick/<zone>/arrangement_<x>/<any>.json): placed by the placement file they
         # belong to, named as placement records rather than as files the game lacks; records of a file the game does

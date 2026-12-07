@@ -29,7 +29,8 @@
 // A mod can also ship <id>/romfs/<path>.xpatch, a patch of the game's own copy of <path> (runtime/file_patch.c,
 // docs/file-patches.md). lookup decides between patches and whole copies: the higher mod's file wins whichever kind it
 // is, in one mod the patch wins, and only the top mod's patch is used (the lower ones are kept in the map to be counted
-// in the log). When the patch can't be used, the whole copy below it is served, or the game reads its own.
+// in the log). When the patch can't be used, the whole copy below it is served, or the game reads its own. A placement
+// file that is combined takes no patch.
 #include "mod_ids.h"
 #include "romfs_mods.h"
 #include "file_patch.h"
@@ -140,7 +141,7 @@ static int in_gimmick(const char *key, const char *tail) {
 static int is_gimk(const char *key) { return in_gimmick(key, ".gimk"); }
 
 // A data table (bdat/....bdat) or a table of one as bdat-toolset JSON (bdat/.../<table>.json), a placement file or a
-// file of its records (gimmick/<zone>/arrangement_<x>/<any>.json): every mod's copy is kept, to be merged.
+// file of its records (gimmick/<zone>/arrangement_<x>/<any>.json): merged or combined from every mod's copy.
 static int mergeable(const char *key) {
     return (!strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"))) ||
            is_gimk(key) || in_gimmick(key, ".json");
@@ -242,6 +243,11 @@ static int valid_id(const char *id, size_t n) {
     return 1;
 }
 
+// the map's lookups, defined below
+static ModFile *find(const char *key);
+static void json_range(const char *key, size_t *lo, size_t *hi);
+static int is_json_of(const char *key, size_t prefix);
+
 // Rebuilds the file map from the list file's text (NUL-terminated).
 static uint32_t generation;   // bumped at each rebuild: the enabled list changed, or a mod was updated in place
 
@@ -288,6 +294,31 @@ static void rebuild(const char *list) {
     for (size_t i = 0; i < w.n; i++) npatches += (size_t)ends(w.v[i].key, FILE_PATCH_EXT);
     size_t table_patches = 0;
     for (size_t i = 0; i < w.n; i++) table_patches += (size_t)ends(w.v[i].key, ".bdat" FILE_PATCH_EXT);
+    // patches of placement files that are combined (a mod has records for the file, or two have it whole): lookup
+    // serves them only while no combine runs, so the ones left out are known here, once per list
+    size_t gimk_patches = 0;
+    char gimk_names[400] = "";
+    int gimk_more = 0;
+    for (size_t i = 0; i < w.n; i++) {
+        const char *pk = w.v[i].key;
+        size_t n = strlen(pk);
+        if (n <= sizeof FILE_PATCH_EXT - 1 || !ends(pk, ".gimk" FILE_PATCH_EXT)) continue;
+        char key[1100];
+        if (n - (sizeof FILE_PATCH_EXT - 1) >= sizeof key) continue;
+        memcpy(key, pk, n - (sizeof FILE_PATCH_EXT - 1));
+        key[n - (sizeof FILE_PATCH_EXT - 1)] = 0;
+        if (!is_gimk(key)) continue;
+        ModFile *g = find(key);
+        size_t lo = 0, hi = 0, nj = 0;
+        json_range(key, &lo, &hi);
+        for (size_t j = lo; j < hi; j++) nj += (size_t)is_json_of(files[j].key, strlen(key) - 4);
+        if (!nj && !(g && g->nalts >= 2)) continue;
+        size_t len = strlen(gimk_names);
+        if (len + n + 2 < sizeof gimk_names)
+            snprintf(gimk_names + len, sizeof gimk_names - len, "%s%s", len ? ", " : "", pk);
+        else gimk_more = 1;   // the count says how many; the line names what fits
+        gimk_patches++;
+    }
     files_gen++;
     memcpy(order, ids, sizeof order);
     norder = mods;
@@ -307,6 +338,9 @@ static void rebuild(const char *list) {
     if (table_patches)   // lookup puts patches only on files that aren't data tables
         rt_log("romfs mods: %zu file patch(es) of data tables not used: data tables are merged instead (bdat-merge.md)",
                table_patches);
+    if (gimk_patches)   // and none on a placement file that is combined
+        rt_log("romfs mods: %zu file patch(es) of placement files not used: those files are combined from whole copies "
+               "and records (placement-files.md): %s%s", gimk_patches, gimk_names, gimk_more ? ", ..." : "");
 }
 
 // Reads romfs-enabled.txt again when CHECK_MS passed, and rebuilds when it changed. One thread checks at a time;
@@ -636,16 +670,6 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
             strcpy(out, got);
             return 1;
         }
-    }
-    if (combine && npatches) {
-        // the combine works from the mods' whole copies and records (runtime/gimk_merge.c), not from patches: a patch
-        // of the file is left out, said a few times on a count of its own (each map load opens the zone's files)
-        static uint32_t patch_logs;
-        char pk[1100];
-        if ((size_t)snprintf(pk, sizeof pk, "%s" FILE_PATCH_EXT, key) < sizeof pk && find(pk) &&
-            __atomic_fetch_add(&patch_logs, 1, __ATOMIC_RELAXED) < 6)
-            rt_log("romfs mods: %s" FILE_PATCH_EXT " is left out: the placement file is combined from whole copies and "
-                   "records (docs/placement-files.md)", key);
     }
     if (!f && !nj) {
         plat_mutex_unlock_shared(&lock);
