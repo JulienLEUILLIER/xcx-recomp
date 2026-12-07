@@ -601,7 +601,17 @@ static int rank_of(const char *host) {
 
 // The host path of the mod file for key (lowercase, no leading '/'), copied to out; 0 when no enabled mod has it.
 // mount (the RomFS mount name; NULL when only asking whether a mod has the file) lets a data table be merged.
+// The kinds of handed-out numbers (runtime/mod_ids.h) whose moves make one mod's copy of key need rewriting: a data table
+// holds any kind, the raster only region ids.
+static uint32_t moved_kinds(const char *key) { return is_raster(key) ? 1u << BDAT_ID_REGION : MOD_IDS_ANY; }
+
+static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches);
 static int lookup(const char *key, char *out, size_t cap, const char *mount) {
+    return lookup_from(key, out, cap, mount, 1);
+}
+
+// lookup; patches 0: not through a file patch of key (the raster's, when it couldn't be served)
+static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches) {
     if (mount && out && is_table(key)) note_table(key, mount);   // the game reading a data table
     plat_mutex_lock_shared(&lock);
     ModFile *f = find(key);
@@ -614,7 +624,7 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
     // the raster is painted only from paint files or two or more whole copies; otherwise it is a file like any other,
     // which a file patch can change
     int painted = is_raster(key) && (nj || (f && f->nalts >= 2));
-    if ((!table || (is_raster(key) && !painted)) && npatches) {
+    if ((!table || (is_raster(key) && !painted)) && npatches && patches) {
         // A file patch (<key>.xpatch, docs/file-patches.md): the top mod's patch put on the game's own copy, unless a
         // higher mod has the whole file
         char pk[1100];
@@ -630,6 +640,8 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
             plat_mutex_unlock_shared(&lock);
             char made[ROMFS_MOD_PATH_CAP];
             if (file_patch_serve(key, host, id, lower, made, sizeof made)) snprintf(got, sizeof got, "%s", made);
+            // the raster's patch not served: its whole copy below goes the raster's own way (its moved region ids)
+            else if (f && is_raster(key)) return lookup_from(key, out, cap, mount, 0);
             if (!got[0]) return 0;
             if (!out) return 1;
             if (strlen(got) >= cap) return 0;
@@ -649,11 +661,11 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
         id_of(f->host, one, sizeof one);
         uint64_t asked = files_gen;
         plat_mutex_unlock_shared(&lock);
-        int moved = mod_ids_moved(one);
+        int moved = mod_ids_moved(one, moved_kinds(key));
         plat_mutex_lock_shared(&lock);
         if (files_gen != asked) {   // the map was rebuilt meanwhile: the answer may be another mod's; asked again
             plat_mutex_unlock_shared(&lock);
-            return lookup(key, out, cap, mount);
+            return lookup_from(key, out, cap, mount, patches);
         }
         merge = moved;
     }
@@ -1085,7 +1097,7 @@ static void premerge_run(void *arg) {
         set_sig(keys[k], sig, t);
         plat_mutex_unlock_shared(&lock);
         // as the next start would: merged where there is something to merge; else one mod's copy or the game's own
-        if (ok && (merge || (nin == 1 && mod_ids_moved(in[0].id))) && mount[0]) bdat_merge_prepare(mount, keys[k], in, nin);
+        if (ok && (merge || (nin == 1 && mod_ids_moved(in[0].id, moved_kinds(keys[k])))) && mount[0]) bdat_merge_prepare(mount, keys[k], in, nin);
         free_gathered(in, nin);
         done[nd].key = strdup(keys[k]);
         done[nd].path = strdup(sig);

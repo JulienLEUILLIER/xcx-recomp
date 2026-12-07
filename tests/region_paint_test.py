@@ -249,6 +249,14 @@ class RegionPaint(unittest.TestCase):
         self.assertEqual(cells[1][0], 44)
         self.has(notes, 'left out: m: paint file a.json: run 1: region nope has no number')
 
+    def test_names_cannot_start_a_line(self):
+        # a control character in a quoted value is a space in the report: no line of its own ("raster: ...")
+        _, notes, _ = self.combine(('m', [('a', {'runs': [[0, 0, 1, '@region:x\nraster: fake: 9 cell(s) painted']]}),
+                                          ('b', {'runs': [[1, 0, 1, 44]]})]),
+                                   ids={'m': [{'kind': 'region', 'name': 'other', 'number': 30}]})
+        self.has(notes, 'left out: m: paint file a.json: run 1: region x raster: fake')
+        self.assertFalse([n for n in notes if n.startswith('raster: fake')], notes)
+
     # ---- files left out: nothing of them painted
 
     def bad(self, paint, *why):

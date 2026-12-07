@@ -3284,6 +3284,14 @@ static int paint_by_stem(const void *a, const void *b) {
     }
 }
 
+// A report line with no control characters: a mod's name, a paint file's name or a value quoted from it can't start a
+// line of its own (a fake "raster: " line) in the report or the Mods tab.
+static const char *one_line(char *line) {
+    for (char *c = line; *c; c++)
+        if ((unsigned char)*c < 0x20) *c = ' ';
+    return line;
+}
+
 uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
                              size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
     const size_t head = BDAT_RASTER_HEAD;
@@ -3320,7 +3328,7 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
             if (m->size != base->size || memcmp(m->data, base->data, head)) {
                 snprintf(line, sizeof line, "left out: %s: its raster is not the game's size or layout; not combined",
                          m->name);
-                if (note) note(ctx, line);
+                if (note) note(ctx, one_line(line));
             } else {
                 used[k] = 1;
                 uint8_t map[256];   // its numbers to the ones it was given, as for a paint file's numbers
@@ -3344,7 +3352,7 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
         for (int x = 0; x < m->njson && no < 256; x++) order[no++] = &m->json[x];
         if (m->njson > 256) {
             snprintf(line, sizeof line, "left out: %s: paint files past its first 256", m->name);
-            if (note) note(ctx, line);
+            if (note) note(ctx, one_line(line));
         }
         qsort(order, (size_t)no, sizeof *order, paint_by_stem);
         for (int x = 0; x < no; x++) {
@@ -3353,7 +3361,7 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
             if (!bdat_raster_paint(cells, w, h, order[x]->data, order[x]->size, names, nctx, k, owned, mark, lost, &c,
                                    w2, sizeof w2)) {
                 snprintf(line, sizeof line, "left out: %s: paint file %s.json: %s", m->name, order[x]->stem, w2);
-                if (note) note(ctx, line);
+                if (note) note(ctx, one_line(line));
                 continue;
             }
             used[k] = 1;
@@ -3367,16 +3375,16 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
     for (int k = 0; k < n; k++) {
         if (!used[k]) continue;
         snprintf(line, sizeof line, "raster: %s: %u cell(s) painted", mods[k].name, won[k]);
-        if (note) note(ctx, line);
+        if (note) note(ctx, one_line(line));
         if (outside[k]) {
             snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the raster's edge", mods[k].name,
                      outside[k]);
-            if (note) note(ctx, line);
+            if (note) note(ctx, one_line(line));
         }
         if (lost[k]) {
             snprintf(line, sizeof line, "left out: %s: %u of its raster cells: a mod higher in priority paints them",
                      mods[k].name, lost[k]);
-            if (note) note(ctx, line);
+            if (note) note(ctx, one_line(line));
         }
     }
     free(owner);

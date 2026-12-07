@@ -26,9 +26,7 @@ A paint file sits in the mod's `romfs` folder, next to where the map would be, i
   onto the next row: the part past the row's end is cut off and reported, as is a run that starts outside the map.
 - **`region`**: a region id, 0 to 255, or `"@region:<name>"`, a region of the mod's own by the name its `mod.json`
   gives it, painted with the number that region was handed out ([mod-ids.md](mod-ids.md)). A number that is one of the
-  mod's own regions' own numbers is painted with the number handed out to it too, as are its whole copy's cells. A
-  build from before mod ids leaves out a file that names a region (the report says so), so a mod meant for those
-  writes numbers.
+  mod's own regions' own numbers is painted with the number handed out to it too, as are its whole copy's cells.
 - **`size`** (optional): the map's width and height the runs were made for. A file made for another size is left out.
 
 A file with a mistake in it is left out as a whole: none of its cells are painted, and the report says why. Mistakes

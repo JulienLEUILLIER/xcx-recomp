@@ -30,10 +30,12 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
     }
     return 0;
 }
-// No mod.json hand-out here (runtime/mod_ids.c): no mod's numbers move.
-int mod_ids_moved(const char *mod) {
-    (void)mod;
-    return 0;
+// No mod.json hand-out here (runtime/mod_ids.c): only moved_mod's numbers move, of the kinds asked last.
+static const char *moved_mod;
+static uint32_t moved_asked;
+int mod_ids_moved(const char *mod, uint32_t kinds) {
+    moved_asked = kinds;
+    return moved_mod && !strcmp(mod, moved_mod) && (kinds >> BDAT_ID_REGION & 1u);
 }
 static int prepared;   // merges made ahead (bdat_merge_auto, or Merge now)
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
@@ -51,12 +53,12 @@ const char *romfs_mount_name(void) { return "rom"; }
 int map_overlay_claims(const char *key) { (void)key; return 0; }   // no map pieces in this test
 // File patches (runtime/file_patch.c) stand in: one whose key holds "fail" can't be served (made from another copy);
 // the others serve "patched:<mod>:<key>". The lower patches left out of the last call are kept.
-static int patch_lower = -1;
+static int patch_lower = -1, patch_fails;   // patch_fails: every patch can't be served
 void file_patch_forget(void) {}
 int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
     (void)patch_host;
     patch_lower = lower;
-    if (strstr(key, "fail")) return 0;
+    if (patch_fails || strstr(key, "fail")) return 0;
     snprintf(out, cap, "patched:%s:%s", mod, key);
     return 1;
 }
@@ -197,6 +199,18 @@ int main(void) {
     game_reads();
     verify(romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out) && !strcmp(out, "patched:a:zone/zone0001.atr"),
            "a patch of the raster with nothing painted is used as any file patch");
+    // that patch can't be served: b's whole copy below goes the raster's own way, painted when its regions moved
+    put("b/romfs/zone/zone0001.atr", "b's whole raster");
+    patch_fails = 1;
+    moved_mod = "b";
+    served_key[0] = 0;
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out) && strstr(out, "/b/romfs/zone/zone0001.atr") &&
+               !strcmp(served_key, "zone/zone0001.atr") && moved_asked == 1u << BDAT_ID_REGION,
+           "a raster patch not served: the copy below is painted for its moved regions (asked for regions only)");
+    patch_fails = 0;
+    moved_mod = NULL;
     // then paint files and a second mod's whole copy: painted, and a's patch is not used
     put("a/romfs/zone/zone0001/land.json", "{\"runs\": []}");
     put("b/romfs/zone/zone0001/land.json", "{\"runs\": [[0, 0, 1, 24]]}");
