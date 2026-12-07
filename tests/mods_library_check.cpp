@@ -14,6 +14,10 @@ static ModLibView test_view;
 extern "C" {
 __attribute__((weak)) void modlib_snapshot(ModLibView *v) { *v = test_view; }
 __attribute__((weak)) void modlib_refresh(void) {}
+// the test hooks are off here (XCX_NAV_TRACE's call sits behind TEST_HOOKS_ON())
+__attribute__((weak)) int g_test_hooks;
+__attribute__((weak)) int test_key_set(const char *) { return 0; }
+__attribute__((weak)) void rt_log(const char *, ...) {}
 __attribute__((weak)) void modlib_install(const char *) {}
 __attribute__((weak)) void modlib_remove(const char *) {}
 static char switched[65];   // the last modlib_set_enabled, as "<id> <on>"
@@ -47,6 +51,10 @@ __attribute__((weak)) int romfs_game_in_world(void) { return 0; }
 __attribute__((weak)) void modlib_reread_enabled(void) {}
 // runtime/mod_ids.c's Mods tab lines: no numbers handed out in this test
 __attribute__((weak)) int mod_ids_status(int, char *, size_t, int *) { return 0; }
+// runtime/map_overlay.c's Mods tab lines: no map pieces in this test
+__attribute__((weak)) int map_overlay_state(void) { return 0; }
+__attribute__((weak)) int map_overlay_line(int, char *, size_t, int *) { return 0; }
+__attribute__((weak)) int map_overlay_changed(void) { return 0; }
 __attribute__((weak)) int rt_restart_game(void) { return 0; }
 __attribute__((weak)) int rt_restart_started(void) { return 0; }
 __attribute__((weak)) int bdat_merge_mod_lines(const char *, int, char (*)[320], int *, int) { return 0; }

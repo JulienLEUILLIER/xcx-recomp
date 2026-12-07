@@ -36,6 +36,9 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
   region-named tables (`SEG_TerminalZone<id>` and the others below). Every author may write 24. A bare number
   (`"regions": [24, 25]`, also accepted) is a region named after its number (`#24`). A region under 24 (a row of the
   game's region list a mod takes over, [regions.md](regions.md)) is the mod's land as it is: never handed out or moved.
+  Ids 80, 90 and 100 are never handed out: the game's zone table (`gimmick/world_info.bin`) keys story versions of its
+  zones by them, so a region with one of those ids would load that version's placement files. A region whose own id is
+  one of them moves.
 - **Flags** (0xC000 to 0xFFFE) and **rewards** (0x8000 to 0xFFFF): `id` / `index` is optional. Without one, the name
   is used only through `@flag:` / `@reward:` cells (below). The hand-out gives flags from 0xC000 to 0xFDFF: 0xFE00 to
   0xFEFF are the mod regions' own discovery flags (0xFE00 + the region id, [regions.md](regions.md)).
@@ -98,7 +101,8 @@ Before anything is compared, in each mod's copy of each data table:
   copy differs from the game's (the game's own values are never touched):
   - regions: columns named `zone` or `ZoneID` in any table, and the region columns of `FLD_WeatherRefer`,
     `MNU_ZoneNameConvert`, `MNU_MapZoneInfo` and the location menu rows; the region-named new tables
-    (`SEG_TerminalZone<id>`, `MNU_SegMapInfoZone<id>`, `SEG_ProbeListZone<id>`) are renamed with the region;
+    (`SEG_TerminalZone<id>`, `MNU_SegMapInfoZone<id>`, `SEG_ProbeListZone<id>`, `FLD_RegionSet<id>`) are renamed with
+    the region;
   - flags: every 16- or 32-bit unsigned cell;
   - rewards: `SEG_ExploreReward`'s claimed index;
   - sites: `FnetVeinList`'s site number and its four network links, a location's site number (F_spot), and a probe
@@ -140,7 +144,10 @@ exact, a local number only where the census knows the column.
 
 ## Limits
 
-- Region ids are a byte: 24 to 255 (232 regions over all mods).
+- Region ids are a byte: 24 to 255, less 80, 90 and 100, which the game's zone table keys story versions of its zones
+  by (229 regions over all mods). The panels list as many as [regions.md](regions.md) says.
+- A region set's number (`FLD_RegionSet<id>`, the `gimmick/<number>/` folder, [regions.md](regions.md)) is not handed
+  out: it is the mod's own pick, and two mods that pick the same one share a set.
 - FrontierNav sites: 34 over all mods (110 to 143). The game's FrontierNav keeps its sites in a fixed list of 144; a
   site row past it is not loaded, and a network link to one stops the game at start-up.
 - Moving a local number is only as good as the census of where such numbers live; a mod that keeps a region id or a
@@ -155,11 +162,12 @@ exact, a local number only where the census knows the column.
   has a caveat line.
 - When a moved mod's table can't be served moved (the merge fails), the game reads that mod's own numbers there while
   the mod state uses the numbers given; the log says so.
-- Only data tables are rewritten. Other files that hold these numbers (the world raster `zone/zone0001.atr`, whose
-  cells hold region ids; layouts; map files) are used as the mod has them: a moved region's cells in a mod's own
-  raster keep its old id, and two mods with the same such file still clash by priority. A zone's placement files are
-  combined label by label ([placement-files.md](placement-files.md)), the numbers in a whole copy kept as they are;
-  a spawn group written as JSON names a mod's enemy row as `"@row:<name>"`.
+- Only data tables are rewritten. Other files that hold these numbers, as a whole copy or a file patch (`.xpatch`,
+  [file-patches.md](file-patches.md)), are used as the mod has them (the world raster `zone/zone0001.atr`, whose cells
+  hold region ids; the zone table `gimmick/world_info.bin`; map files, whole or as pieces): a moved region's cells in a
+  mod's own raster keep its old id, and two mods with the same such file still clash by priority. A zone's placement
+  files are combined label by label ([placement-files.md](placement-files.md)), the numbers in a whole copy kept as
+  they are; a spawn group written as JSON names a mod's enemy row as `"@row:<name>"`.
 - One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 252 tables; past either, the
   rest get no number, with a line. A row name is one name across tables (`@row:` names no table).
 - The records file is per profile (per game folder). A save copied to another computer with another records file may

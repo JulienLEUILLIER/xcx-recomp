@@ -1730,7 +1730,8 @@ static const uint32_t REGION_USES[][2] = {
     {MAP_ZONE_INFO, 0x554A58C8u},
     {LOC_MENU, 0x554A58C8u},   // the map's location rows (one per landmark, camp and FrontierNav site; name not known)
 };
-static const char *const REGION_TABLES[] = {"SEG_TerminalZone", "MNU_SegMapInfoZone", "SEG_ProbeListZone"};
+static const char *const REGION_TABLES[] = {"SEG_TerminalZone", "MNU_SegMapInfoZone", "SEG_ProbeListZone",
+                                             "FLD_RegionSet"};   // FLD_RegionSet<id>: runtime/regions.c, sets_setup
 #define REWARD_TABLE 0xFA12D19Bu   // SEG_ExploreReward
 #define REWARD_COL 0x91C93FADu     // flag_index
 #define VEIN BDAT_VEIN   // base 0
