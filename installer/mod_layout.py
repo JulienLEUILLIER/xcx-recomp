@@ -16,6 +16,11 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
   3. Otherwise: the top is the first folder that holds a folder the game is known to have (KNOWN_TOP), below any
      folders that hold nothing else. Not sure: the player sees the result and confirms it.
 
+Beside its game files a mod may carry files the game reads from the mod's own folder, mods/<id>/ (MOD_ROOT): its
+mod.json (runtime/mod_state.c, mod_manifest_read: the names its data tables use) and its cheats/ (runtime/cheats.c,
+load_mod). They sit next to the romfs folder, or in the top folder when there is none, and go to the mod's folder as
+they are (Plan.root_files).
+
 Files that are not game files are left out and named: exefs/ (Switch code, which XCX Recomp does not run), read-me
 files, pictures, archives inside the archive. Files under the chosen top that the game does not have are installed
 (a mod may add files) but named, since a misplaced file is the usual reason a mod does nothing.
@@ -23,7 +28,7 @@ files, pictures, archives inside the archive. Files under the chosen top that th
 from dataclasses import dataclass, field
 
 TITLE_ID = '0100453019aa8000'   # Xenoblade Chronicles X: Definitive Edition (installer/mods.py uses it too)
-# Top folders of the game's files that mods are known to replace; enough to recognise a layout when the install's
+# Top folders of the game's files that mods are known to replace; enough to recognize a layout when the install's
 # game files cannot be read, not a list of the game's folders
 KNOWN_TOP = {'bdat', 'chr', 'sound', 'movie'}
 DOC_SUFFIXES = {'.txt', '.md', '.pdf', '.rtf', '.doc', '.docx', '.htm', '.html', '.url', '.nfo', '.ini', '.json',
@@ -32,6 +37,11 @@ MAP_HEADER = 'map/ma9990.wismhd'   # the game's map header, which a mod's map pi
 REGION_RASTER = 'zone/zone0001.atr'   # the world's region map, which a mod's region paint files paint
 FILE_PATCH_EXT = '.xpatch'          # a file patch of a game file (runtime/file_patch.h FILE_PATCH_EXT)
 SHOWN = 12   # names a note lists before "and N more"
+# What the game reads from a mod's own folder, mods/<id>/, beside romfs/: a file, or a folder (ending in '/') with
+# everything below it. Matched in any case and installed in this one, the spelling the game opens on every system.
+# A new file the game reads there is one more entry here and in MOD_ROOT of runtime/mod_library.c.
+MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtime/mod_state.c, mod_manifest_read)
+            'cheats/')     # Atmosphere cheat files for the Cheats tab (runtime/cheats.c, load_mod)
 
 
 class LayoutError(Exception):
@@ -48,6 +58,9 @@ class Plan:
     matched: int = 0            # files that are files of the game (when the game's files are known)
     added: list = field(default_factory=list)      # game paths the game does not have
     left_out: list = field(default_factory=list)   # (member name, reason): 'exefs', 'doc', 'outside', 'dir_only'
+    root: str = None            # the archive's folder read as the mod's own folder ('' the archive's): the one that
+                                # holds the romfs folder, else top; None when there are several romfs folders
+    root_files: dict = field(default_factory=dict)   # archive member name -> path in the mod's folder (MOD_ROOT)
 
     @property
     def sure(self):
@@ -133,6 +146,38 @@ def in_game(game_path, game):
             or is_file_patch(game_path) and game.in_archive(game_path[:-len(FILE_PATCH_EXT)]))
 
 
+def mod_root_path(rel):
+    """The path in a mod's folder for rel, a path below the archive's mod folder, when the game reads it there
+    (MOD_ROOT), else None: 'Mod.JSON' -> 'mod.json', 'Cheats/a.txt' -> 'cheats/a.txt'."""
+    low = rel.lower()
+    for entry in MOD_ROOT:
+        if entry.endswith('/') and low.startswith(entry) and len(low) > len(entry):
+            return entry + rel[len(entry):]
+        if low == entry:
+            return entry
+    return None
+
+
+def take_root(p, files):
+    """Moves the files of p's mod folder that the game reads there (MOD_ROOT) from p's game files and left-out files
+    to p.root_files. Returns p."""
+    if p.root is None:
+        return p
+    cut = len(p.root) + 1 if p.root else 0
+    folder = (p.root + '/').lower() if p.root else ''   # the same folder in any case, as on Windows
+    for name in files:
+        if name[:cut].lower() == folder:
+            rel = mod_root_path(name[cut:])
+            if rel is not None:
+                p.root_files[name] = rel
+    if p.root_files:
+        p.files = {n: g for n, g in p.files.items() if n not in p.root_files}
+        p.left_out = [(n, why) for n, why in p.left_out if n not in p.root_files]
+        kept = set(p.files.values())
+        p.added = [g for g in p.added if g in kept]
+    return p
+
+
 def is_title_id(name):
     return len(name) == 16 and all(ch in '0123456789abcdefABCDEF' for ch in name)
 
@@ -165,7 +210,7 @@ def check_members(members):
 def from_romfs(files):
     """Plan for an archive with a romfs folder, or None when it has none. The game path follows the last 'romfs'
     part; a leading 'mod/' (the XCXDE mod loader's layout) is dropped."""
-    picks, left, how = {}, [], 'romfs'
+    picks, left, how, roots = {}, [], 'romfs', {}
     for name in files:
         parts = name.split('/')
         low = [p.lower() for p in parts]
@@ -177,11 +222,15 @@ def from_romfs(files):
         if title:
             raise LayoutError('mods.zip_other_game', title=title)
         rest = parts[cut:]
+        roots.setdefault('/'.join(parts[:cut - 1]).lower(), '/'.join(parts[:cut - 1]))   # one folder, any case
         if len(rest) > 1 and rest[0].lower() == 'mod':
             rest, how = rest[1:], 'loader'
         if rest:
             picks[name] = '/'.join(rest)
-    return Plan(picks, how, left_out=left) if picks else None
+    # the mod's own folder holds its romfs folder; with several (two versions in one archive) there is none
+    if not picks:
+        return None
+    return Plan(picks, how, left_out=left, root=next(iter(roots.values())) if len(roots) == 1 else None)
 
 
 def under(files, top):
@@ -243,12 +292,12 @@ def plan(members, game=None, top=None):
             raise LayoutError('mods.zip_no_romfs')
         score = sum(1 for g in picks.values() if in_game(g, game))
         added = sorted(g for g in picks.values() if game and not in_game(g, game))
-        return check_duplicates(Plan(picks, 'matched' if score else 'guessed', top, score, added, left))
+        return finish(Plan(picks, 'matched' if score else 'guessed', top, score, added, left, root=top), files)
     p = from_romfs(files)
     if p:
         p.matched = sum(1 for g in p.files.values() if in_game(g, game))
         p.added = sorted(g for g in p.files.values() if game and not in_game(g, game))
-        return check_duplicates(p)
+        return finish(p, files)
     if game:
         scored = top_scores(files, game)
         if scored:
@@ -260,7 +309,7 @@ def plan(members, game=None, top=None):
             top = best[0]
             picks, left = under(files, top)
             added = sorted(g for g in picks.values() if not in_game(g, game))
-            return check_duplicates(Plan(picks, 'matched', top, high, added, left))
+            return finish(Plan(picks, 'matched', top, high, added, left, root=top), files)
     # Unknown game files: the first folder (from the top) that holds a known game folder, else the deepest folder
     # reached through folders that hold nothing but one folder and read-me files
     known = sorted(known_tops(files), key=lambda t: (t.count('/'), t))
@@ -281,17 +330,27 @@ def plan(members, game=None, top=None):
     picks, left = under(files, top)
     if not picks:
         raise LayoutError('mods.zip_no_romfs')
-    return check_duplicates(Plan(picks, 'guessed', top, left_out=left,
-                                 added=sorted(picks.values()) if game else []))
+    return finish(Plan(picks, 'guessed', top, left_out=left, added=sorted(picks.values()) if game else [],
+                       root=top), files)
+
+
+def finish(p, files):
+    """p with the files of the mod's own folder taken out (take_root), checked for duplicates. Raises
+    'mods.zip_no_romfs' when that leaves no game files."""
+    take_root(p, files)
+    if not p.files:
+        raise LayoutError('mods.zip_no_romfs')
+    return check_duplicates(p)
 
 
 def check_duplicates(p):
-    seen = {}
-    for name, g in p.files.items():
-        key = g.casefold()   # closer to how NTFS folds case than lower()
-        if key in seen:
-            raise LayoutError('mods.zip_duplicate', name=g)
-        seen[key] = name
+    for picked in (p.files, p.root_files):
+        seen = {}
+        for name, g in picked.items():
+            key = g.casefold()   # closer to how NTFS folds case than lower()
+            if key in seen:
+                raise LayoutError('mods.zip_duplicate', name=g)
+            seen[key] = name
     return p
 
 
@@ -322,6 +381,8 @@ def describe(p, cat):
         lines.append(cat('layout.region_paint', count=len(p.paint_files)))
     if p.file_patches:
         lines.append(cat('layout.file_patches', count=len(p.file_patches)))
+    if p.root_files:
+        lines.append(cat('layout.mod_root', files=names(sorted(p.root_files.values()))))
     for reason in ('exefs', 'doc', 'outside'):
         left = [name for name, why in p.left_out if why == reason]
         if left:
