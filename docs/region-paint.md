@@ -25,8 +25,10 @@ A paint file sits in the mod's `romfs` folder, next to where the map would be, i
 - **`runs`**: each run is `[row, col, len, region]`: `len` cells of row `row`, from column `col` on. A run never wraps
   onto the next row: the part past the row's end is cut off and reported, as is a run that starts outside the map.
 - **`region`**: a region id, 0 to 255, or `"@region:<name>"`, a region of the mod's own by the name its `mod.json`
-  gives it, for a build that hands out region numbers to mods; a build that doesn't leaves out a file that names a
-  region (the report says so), so a mod meant for both writes numbers.
+  gives it, painted with the number that region was handed out ([mod-ids.md](mod-ids.md)). A number that is one of the
+  mod's own regions' own numbers is painted with the number handed out to it too, as are its whole copy's cells. A
+  build from before mod ids leaves out a file that names a region (the report says so), so a mod meant for those
+  writes numbers.
 - **`size`** (optional): the map's width and height the runs were made for. A file made for another size is left out.
 
 A file with a mistake in it is left out as a whole: none of its cells are painted, and the report says why. Mistakes
@@ -60,9 +62,11 @@ map is put together from the game's own copy:
 3. The result is kept in `<profile>/bdat-merge/` and used again while its inputs stay the same, as the data tables are
    ([bdat-merge.md](bdat-merge.md)).
 
-One mod with a whole copy and no paint anywhere: its copy is used as it is. A file patch of the map
-(`zone/zone0001.atr.xpatch`, [file-patches.md](file-patches.md)) is used only then, while nothing is painted; once
-the map is painted, a patch of it is not used and the log says so. Paint files are the way to change some cells.
+One mod with a whole copy and no paint anywhere: its copy is used as it is, unless numbers of its own were moved
+([mod-ids.md](mod-ids.md)): then its cells are painted with the numbers given. A file patch of the map
+(`zone/zone0001.atr.xpatch`, [file-patches.md](file-patches.md)) is used only while no mod has a paint file and one
+mod at most a whole copy, and as the mod has it (its region numbers are not moved); otherwise it is not used and the
+log says so. Paint files are the way to change some cells.
 
 ## The report
 

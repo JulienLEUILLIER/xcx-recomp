@@ -839,7 +839,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     BdatSummary sum;
     char line[400];
     if (raster) {   // the world raster: whole copies' changed cells and paint files (docs/region-paint.md)
-        if (!(merged = bdat_raster_combine(&base, in, n, NULL, NULL, &merged_n, on_note, &notes, why, sizeof why)))
+        if (!(merged = bdat_raster_combine(&base, in, n, bdat_raster_names_from_ids, in, &merged_n, on_note, &notes, why, sizeof why)))
             goto done;
         int used = 0;   // the mods with a "raster: " line: those whose copy or paint was used
         for (const char *p = notes.text; p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL)
@@ -881,10 +881,9 @@ done:
         status_events(key, strchr(notes.text, '\n') + 1);
         tag_events(key, strchr(notes.text, '\n') + 1, mods, label, n);
     }
-    for (int k = 0; (!ok || raster) && k < n; k++)   // the raster's cells keep each mod's own region numbers
+    for (int k = 0; !ok && k < n; k++)
         for (int i = 0; i < nids[k]; i++)
-            if (ids[k][i].has_local && ids[k][i].local != ids[k][i].number &&
-                (!raster || ids[k][i].kind == BDAT_ID_REGION)) {
+            if (ids[k][i].has_local && ids[k][i].local != ids[k][i].number) {
                 // the game reads this mod's own numbers here, while the mod state keys it by the numbers given
                 rt_log("bdat merge: %s: %s's numbers that moved are not in the file served (the mod state uses the "
                        "numbers given)", key, label[k]);

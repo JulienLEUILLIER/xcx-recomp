@@ -3118,6 +3118,20 @@ int bdat_rewrite_check(const uint8_t *data, size_t size) {
 // mod paints with runs instead, and the runs of every mod are put on the game's raster, lowest priority first, so a
 // higher mod's cell wins.
 
+int bdat_raster_names_from_ids(void *ctx, int mod, const char *name, uint32_t *number) {
+    const BdatInput *in = (const BdatInput *)ctx + mod;
+    for (int i = 0; i < in->nids; i++) {
+        const BdatId *e = &in->ids[i];
+        if (e->kind != BDAT_ID_REGION) continue;
+        if (name ? e->name && !strcmp(e->name, name) : e->has_local && e->local == *number) {
+            *number = e->number;
+            return 1;
+        }
+    }
+    if (name) *number = 0;
+    return 0;
+}
+
 // A run's region: a number, or "@region:<name>" through names.
 static int paint_region(const JNode *v, BdatRegionName names, void *nctx, int mod, uint32_t *out, char *why,
                         size_t cap) {

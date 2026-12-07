@@ -54,11 +54,14 @@ class RegionPaint(unittest.TestCase):
         p.write_bytes(data if isinstance(data, bytes) else data.encode())
         return str(p)
 
-    def combine(self, *mods, names=None, game=None, expect=0):
+    def combine(self, *mods, names=None, ids=None, game=None, expect=0):
         """mods: (mod, [files]) highest priority first; a file is ('stem', paint dict or text) or raster bytes.
+        ids: {mod: [entries]}, the numbers handed out as the game gives them (docs/mod-ids.md).
         Returns (cells as a list of rows, notes, names asked)."""
         game = self.game if game is None else game
         args = self.cmd + ['paint', self.put('game.atr', game), str(self.dir / 'out.atr')]
+        if ids is not None:
+            args.append('--ids=' + self.put('ids.json', json.dumps(ids)))
         for k, v in (names or {}).items():
             args.append('@%s=%d' % (k, v))
         for mod, files in mods:
@@ -216,6 +219,35 @@ class RegionPaint(unittest.TestCase):
         _, notes, _ = self.combine(('m', [('a', {'runs': [[0, 0, 1, '@region:big']]}), ('b', {'runs': []})]),
                                    names={'big': 300})
         self.has(notes, 'region big has no number a raster can hold')
+
+    def test_numbers_handed_out(self):
+        # the game's own resolver over the numbers handed out (bdat_raster_names_from_ids): names, moved numbers of
+        # paint files and whole copies; a number of another kind, or one not moved, stays; other mods are untouched
+        ids = {'m': [{'kind': 'region', 'name': 'ashen-reef', 'local': 24, 'number': 30},
+                     {'kind': 'region', 'name': 'new-isle', 'number': 31},
+                     {'kind': 'flag', 'name': 'seen', 'local': 7, 'number': 99}]}
+        rows = self.game_rows()
+        rows[6][0] = 24
+        cells, notes, _ = self.combine(
+            ('top', [('a', {'runs': [[2, 0, 1, 24]]})]),
+            ('m', [raster(bytes(sum(rows, []))),
+                   ('a', {'runs': [[0, 0, 2, '@region:ashen-reef'], [0, 2, 1, '@region:new-isle'], [1, 0, 1, 24],
+                                   [1, 1, 1, 7]]})]),
+            ids=ids)
+        self.assertEqual(cells[0][:3], [30, 30, 31])
+        self.assertEqual(cells[1][:2], [30, 7])
+        self.assertEqual(cells[6][0], 30)
+        self.assertEqual(cells[2][0], 24)   # top has no numbers handed out: its 24 stays
+        self.has(notes, 'raster: m:')
+
+    def test_name_not_handed_out(self):
+        cells, notes, _ = self.combine(('m', [('a', {'runs': [[0, 0, 1, '@region:nope']]}),
+                                              ('b', {'runs': [[1, 0, 1, 44]]})]),
+                                       ids={'m': [{'kind': 'region', 'name': 'other', 'number': 30},
+                                                  {'kind': 'flag', 'name': 'nope', 'number': 0xC000}]})
+        self.assertEqual(cells[0], self.game_rows()[0])
+        self.assertEqual(cells[1][0], 44)
+        self.has(notes, 'left out: m: paint file a.json: run 1: region nope has no number')
 
     # ---- files left out: nothing of them painted
 

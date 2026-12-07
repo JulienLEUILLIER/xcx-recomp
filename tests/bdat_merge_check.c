@@ -3,7 +3,8 @@
 //   bdat_merge_check merge BASE OUT MOD...            merge (mods highest priority first), print the notes and counts
 //   bdat_merge_check paint BASE OUT [@NAME=N...] MOD...   the world raster: mods' whole copies (name=file.atr) and
 //                                                     paint files (name=file.json) put on BASE; @NAME=N gives region
-//                                                     NAME number N for every mod (none given: no names are known)
+//                                                     NAME number N for every mod (none given: no names are known);
+//                                                     --ids=FILE instead: the numbers handed out, as for merge
 // Exit status: 0 done, 2 the files can't be merged (the reason printed), 1 a usage or I/O error.
 #include <stdio.h>
 #include <stdlib.h>
@@ -139,10 +140,16 @@ int main(int argc, char **argv) {
         BdatInput base = {0}, mods[64] = {{0}};
         static BdatJson json[64][256];
         int n = 0;
+        const uint8_t *ids = NULL;   // --ids=FILE: the numbers handed out, per mod ({mod: [entry, ...]})
+        size_t ids_n = 0;
         base.name = "game";
         if (!(base.data = slurp(argv[2], &base.size))) return 1;
         for (int a = 4; a < argc; a++) {
             const char *p = argv[a], *eq = strchr(p, '=');
+            if (!strncmp(p, "--ids=", 6)) {
+                if (!(ids = slurp(p + 6, &ids_n))) return 1;
+                continue;
+            }
             if (!eq) return 1;
             if (p[0] == '@') {
                 if (region_count == 64) return 1;
@@ -178,9 +185,11 @@ int main(int argc, char **argv) {
                 mods[k].size = sz;
             }
         }
+        for (int k = 0; ids && k < n; k++) mods[k].ids = bdat_merge_ids_from_json(ids, ids_n, mods[k].name, &mods[k].nids);
         size_t out_n = 0;
         char why[512];
-        uint8_t *out = bdat_raster_combine(&base, mods, n, region_count ? region_name : NULL, NULL, &out_n, print_note,
+        BdatRegionName names = region_count ? region_name : ids ? bdat_raster_names_from_ids : NULL;
+        uint8_t *out = bdat_raster_combine(&base, mods, n, names, region_count ? NULL : mods, &out_n, print_note,
                                            NULL, why, sizeof why);
         if (!out) {
             printf("unmergeable %s\n", why);

@@ -147,8 +147,8 @@ the edited file, whose type table must be the game's.
   names it: as a note when the mod also ships its own pieces of that file (the patch is for builds without map pieces),
   else as a warning; make the change pieces instead.
 - The region map (`zone/zone0001.atr`) is not a piece: mods paint their cells of it with paint files, and two or more
-  mods' whole copies are painted together ([region-paint.md](region-paint.md)); its cells keep the region ids the mod
-  wrote ([mod-ids.md](mod-ids.md), Limits).
+  mods' whole copies are painted together ([region-paint.md](region-paint.md)), with the region numbers each mod was
+  handed out ([mod-ids.md](mod-ids.md)).
 - Pieces hold no region ids (a region's place on the map is its cells in the region map), so the numbers
   [mod-ids.md](mod-ids.md) hands out leave pieces alone.
 

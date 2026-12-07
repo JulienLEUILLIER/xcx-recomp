@@ -145,6 +145,10 @@ int bdat_merge_next_status(int i, char *out, size_t cap, int *kind);   // of the
 // (no mod ids): numbers are painted as they are, and a paint file that names a region is left out.
 typedef int (*BdatRegionName)(void *ctx, int mod, const char *name, uint32_t *number);
 
+// A BdatRegionName from the mods' own BdatInput.ids (ctx: the mods array given to bdat_raster_combine): a name is the
+// region its mod.json declares, a number the local one of a region it was given another for (the first such entry).
+int bdat_raster_names_from_ids(void *ctx, int mod, const char *name, uint32_t *number);
+
 typedef struct {
     uint32_t cells;     // cells painted (a run's cells inside the raster)
     uint32_t outside;   // runs, or parts of runs, past the raster's edge: not painted
