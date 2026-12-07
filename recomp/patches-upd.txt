@@ -276,6 +276,13 @@ site xcx60 main 2cbba8 1e2e1001 @page:x9 bd404d21
 # x1, and the text update loads s0 before it reads it.
 site xcx60 main 72020c 9101a261 @page:x9 bd404d20 529999aa 72a7b98a 1e270141 1e210800 bd007260 9101a261
 site xcx60 main 728434 9101a261 @page:x9 bd404d20 529999aa 72a7b98a 1e270141 1e210800 bd007260 9101a261
+# Talk gestures (#380: an NPC's hand gesture dropped sooner the higher the frame rate). A field talk starts the
+# speaker's talk motion (main+0x2ad720) with a hold of a random number of 30 fps frames (+0x2c of the action), and the
+# action's update (main+0x2acb88) takes 1.0 off it each update, ending the motion (the talk end command) when it runs
+# out; the other hold kind, a timer in seconds at +0x28, already takes the frame's time. Each update takes the patch
+# page's +0x4c (30 / frame rate) instead, so the hold lasts as long as on the console at every frame rate. x9 is free:
+# it is not read again in this function.
+site xcx60 main 2acce0 1e3e1001 @page:x9 bd404d21 1e214021
 # The event scripts' frame wait (#106): the script builtin frame(n) (main+0x3f4a40) keeps n 30 fps frames as n * 4096
 # in its slot and takes 4096 off per update (main+0x3f4a8c), resuming the script when the count runs out. Scripts time
 # overlays and steps of a scene with it (openChapterTitle, frame(n), closeChapterTitle), so above 30 fps the Chapter
