@@ -42,6 +42,9 @@ holding up to about 85 bytes per byte (180 MB for 2 MB, 1 GB for 10 MB).
   game's own copy when there is none.
 - **Map pieces win.** A map, navmesh or collision file served from map pieces ([map-mods.md](map-mods.md)) is built
   from the game's copy and every mod's pieces, so a patch of it is not used; the log and the Mods tab name it.
+- **Placement files are combined without patches.** A zone's placement file that is combined from several mods
+  ([placement-files.md](placement-files.md)) is made from their whole copies and records; a patch of it is used only
+  while no combine runs, and the log names one left out.
 - **Files of the game's archive** (`sts.arh` / `sts.ard`, where most of the game's files are). A patch for a file the
   archive doesn't have is not used. That includes the RomFS's loose files (the movies and some sounds): change those
   with a whole copy instead. Setup lists such a patch with the files that are not the game's.

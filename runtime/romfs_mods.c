@@ -611,7 +611,10 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
         json_range(key, &lo, &hi);
         for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, strlen(key) - 4);
     }
-    if (!table && npatches) {
+    // a placement file is combined when a mod has records for it or two mods have it whole; else it is served as any
+    // other file, a patch of it included
+    int combine = gimk && (nj || (f && f->nalts >= 2));
+    if ((!table || (gimk && !combine)) && npatches) {
         // A file patch (<key>.xpatch, docs/file-patches.md): the top mod's patch put on the game's own copy, unless a
         // higher mod has the whole file
         char pk[1100];
@@ -633,6 +636,16 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
             strcpy(out, got);
             return 1;
         }
+    }
+    if (combine && npatches) {
+        // the combine works from the mods' whole copies and records (runtime/gimk_merge.c), not from patches: a patch
+        // of the file is left out, said a few times on a count of its own (each map load opens the zone's files)
+        static uint32_t patch_logs;
+        char pk[1100];
+        if ((size_t)snprintf(pk, sizeof pk, "%s" FILE_PATCH_EXT, key) < sizeof pk && find(pk) &&
+            __atomic_fetch_add(&patch_logs, 1, __ATOMIC_RELAXED) < 6)
+            rt_log("romfs mods: %s" FILE_PATCH_EXT " is left out: the placement file is combined from whole copies and "
+                   "records (docs/placement-files.md)", key);
     }
     if (!f && !nj) {
         plat_mutex_unlock_shared(&lock);
