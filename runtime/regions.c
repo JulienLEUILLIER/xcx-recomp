@@ -17,8 +17,11 @@
 // it is used, else the answer stays "none". The base game has no table by that name, so without such a mod nothing
 // changes. XCX_REGION_TABLES=0 turns the lookup off.
 #include "regions.h"
+#include "region_book.h"
 #include "cfg.h"
 #include "host.h"
+#include "region_layout.h"
+#include "romfs_mods.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -49,8 +52,11 @@ static uint32_t region_id(uint32_t slot);
 
 static int is_mod(uint32_t slot) { return slot < VSLOTS && mod_bits[slot >> 3] >> (slot & 7) & 1; }
 
+static int layout_claims(const char *key) { return region_layout_file(key, NULL, 0); }
+
 static void set_mod(uint32_t slot) {
     if (slot >= VSLOTS || is_mod(slot)) return;
+    if (!mod_regions) romfs_mods_claim_also(layout_claims);   // the panel layouts get rows from now on
     mod_bits[slot >> 3] |= (uint8_t)(1u << (slot & 7));
     uint32_t k = mod_regions;
     while (k > 0 && region_id(mod_order[k - 1]) > region_id(slot)) { mod_order[k] = mod_order[k - 1]; k--; }
@@ -133,23 +139,39 @@ static uint32_t region_slot_of(uint32_t id) {
     return id < 256 && far_vslot[id] ? far_vslot[id] : id;
 }
 
+// Region id (not slot number) -> whether it is a mod region: its slot got a mod hex table at the world load. An id of
+// 24 or more without a far slot is none, even where region_slot_of hands it back and a far region's slot has that
+// number.
+static int is_mod_region(uint32_t id) {
+    return id < REGION_SLOTS ? is_mod(id) : id < 256 && far_vslot[id] && is_mod(far_vslot[id]);
+}
+
 static int table_exists(Cpu *c, const char *base, uint32_t id) {
     char name[40];
     snprintf(name, sizeof name, "%s%u", base, id);
     return rt_call(c, TABLE_BY_HASH, 1, (uint64_t)name_hash(name)) != 0;
 }
 
-// Which far regions exist: decided once a boot, where the guest state is whole, so the game's table lookup can run
-// (the loaded data doesn't change): at the entry of the manager's maker (main+0x3fcb0c, region_seg_create) and of its
-// init (region_far_setup). Only once the game's data is loaded (FLD_FieldNameList is found). The hooks inside functions
-// only read what this decided; they never call into the game.
-static void far_setup(Cpu *c) {
+static void sets_setup(Cpu *c);
+
+static int tables_off(void) {   // XCX_REGION_TABLES=0: no table lookups at all
     static int off = -1;
     if (off < 0) {
         const char *v = cfg_get("XCX_REGION_TABLES");
         off = v && !strcmp(v, "0");
     }
-    if (off) {   // switched off: decided at once, without a call into the game
+    return off;
+}
+
+// Which far regions exist: decided once a boot, where the guest state is whole, so the game's table lookup can run
+// (the loaded data doesn't change): at the entry of the manager's maker (main+0x3fcb0c, region_seg_create), of its init
+// (region_far_setup) or of the field object manager's region change (region_sets_ready), whichever comes first.
+// Only once the game's data is loaded (FLD_FieldNameList is found). The hooks after that go by what this decided, and
+// with no mod region they return at once. Those that need one of a mod region's tables call the game's lookup: the
+// call hooks at the call they stand in for, and the Enemy Index filter's after hooks through call_inside, which keeps
+// every guest register.
+static void far_setup(Cpu *c) {
+    if (tables_off()) {   // switched off: decided at once, without a call into the game
         far_ready = 1;
         return;
     }
@@ -165,6 +187,7 @@ static void far_setup(Cpu *c) {
         vslot_far[slot] = (uint8_t)id;
     }
     if (far_count) rt_log("regions: %u far region(s), slots %u..%u", far_count, EXT_FIRST, EXT_FIRST + far_count - 1);
+    sets_setup(c);
 }
 
 // The game's table lookups clobber guest registers, and these run at a function's entry with its arguments live.
@@ -186,6 +209,11 @@ static void names_saved(Cpu *c) {
 }
 
 void region_seg_create(Cpu *c) {
+    if (!far_ready) far_setup_saved(c);
+}
+
+// The field object manager can change its region before the segment manager is made.
+void region_sets_ready(Cpu *c) {
     if (!far_ready) far_setup_saved(c);
 }
 
@@ -219,8 +247,9 @@ static void log_rows(volatile int *logged, const char *panel, int64_t layout_row
     *logged = 1;
     int64_t room = layout_rows - game_rows;
     if (room < (int64_t)mod_regions)
-        rt_log("regions: %s: rows for %lld of %u mod region(s); the others are left out (a layout with more rows shows "
-               "them, up to the panel's limit)", panel, (long long)(room > 0 ? room : 0), (uint32_t)mod_regions);
+        rt_log("regions: %s: rows for %lld of %u mod region(s); the others are left out (the panel has rows for as "
+               "many as fit on the screen, runtime/region_layout.c)", panel, (long long)(room > 0 ? room : 0),
+               (uint32_t)mod_regions);
 }
 
 uint64_t region_loop_value(uint64_t slot) { return slot < VSLOTS ? region_id((uint32_t)slot) : slot; }
@@ -287,6 +316,21 @@ static uint32_t bdat_cell(uint64_t t, uint32_t r, uint32_t col) {
     uint32_t s = size[LD8(t + LD32(t + 24) + 3 * col) % 14];
     uint64_t p = t + LD32(t + 32) + (uint64_t)r * LD32(t + 36) + off;
     return s == 1 ? LD8(p) : s == 2 ? LD16(p) : LD32(p);
+}
+
+// The mod regions' sets (runtime/region_sets.c): FLD_RegionSet<id>, one row, the set's number in column 1 (an integer).
+static void sets_setup(Cpu *c) {
+    for (uint32_t id = 1; id < 256; id++) {
+        if (id < REGION_SLOTS ? !(own_regions >> id & 1) : !far_vslot[id]) continue;
+        char name[40];
+        snprintf(name, sizeof name, "FLD_RegionSet%u", id);
+        uint64_t t = rt_call(c, TABLE_BY_HASH, 1, (uint64_t)name_hash(name));
+        if (!t) continue;
+        uint32_t type = LD32(t + 8) > 1 && LD32(t + 12) ? LD8(t + LD32(t + 24) + 3) : 0;
+        if (type >= 1 && type <= 6) region_set_add(id, bdat_cell(t, 0, 1));
+        else rt_log("regions: %s has no row or no integer in column 1: not used", name);
+    }
+    region_sets_publish();
 }
 
 // ---- Probe reveals across regions ----
@@ -705,14 +749,17 @@ int region_reward_jump(Cpu *c) {
 // The panel (allocated with 0x19a8 bytes, main+0x840a50) keeps 12 rows of 0x38 bytes from +0x1708 {u32 region, f32
 // rate in percent, name string at +8}, the last one Mira (region 0). Its list (+0xb38) holds one widget per layout node
 // mc_List01.. inline at list+0x1c0 (0x48 bytes each) with the count right after at list+0x520: room for 12. With a mod
-// region the panel is allocated bigger: rows 12-15 follow the game's 12, then a block of 16 widgets, its count, a tag
-// and how many mod rows are shown. Every use of the list's block and count goes to the new place (recomp/regions.py),
-// only for the list whose tag matches; zeroed memory is an empty string for the game's string type.
+// region the panel is allocated bigger: rows for up to MOD_ROWS_MAX mod regions follow the game's 12, then a block of
+// widgets for them all, its count, a tag and how many mod rows are shown. Every use of the list's block and count goes
+// to the new place (recomp/regions.py), only for the list whose tag matches; zeroed memory is an empty string for the
+// game's string type.
 #define RI_SIZE 0x19a8
 #define RI_ROWS 0x1708
 #define RI_ROW 0x38
-#define RI_GAME_ROWS 12
-#define RI_MAX_ROWS 16
+#define RI_GAME_ROWS REGION_INTEL_GAME_ROWS
+// Mod regions a panel's lists have room for (runtime/region_layout.c gives its layout as many rows as fit on screen).
+#define MOD_ROWS_MAX 48
+#define RI_MAX_ROWS (RI_GAME_ROWS + MOD_ROWS_MAX)
 #define RI_LIST 0xb38
 #define RI_OLD_BLOCK 0x1c0
 #define RI_WIDGET 0x48
@@ -779,16 +826,17 @@ static Pending ri_pend, bp_pend, mi_pend, sc_pend;
 // 0xd0 bytes from +0x12a0 {u32 region, the region's battle probe entries (12 bytes each) from +8, count at +0xc8},
 // filled by main+0x84dee0 for regions 2, 4, 5, 7, 6 from the game data's per-region record (main+0x32594c), shown by a
 // list (+0x88) of up to 5 "mc_List%02d" widgets inline at list+0x1c0 (0x48 bytes each, count at list+0x328) through
-// the row function main+0x84e084 (rows 0-4). With a mod region the same bigger panel also holds 4 more blocks and the
-// list's 16 widgets, its count, a tag and how many mod rows are shown; rows 5.. are the mod regions (id order).
+// the row function main+0x84e084 (rows 0-4). With a mod region the same bigger panel also holds a block per mod region
+// and the list's widgets for them all, its count, a tag and how many mod rows are shown; rows 5.. are the mod regions
+// (id order).
 #define BP_BLOCKS 0x12a0
 #define BP_BLOCK 0xd0
-#define BP_GAME_ROWS 5
+#define BP_GAME_ROWS REGION_FN_GAME_ROWS
 #define BP_EXTRA (RI_EXT_END)                                    // panel offset of the mod regions' blocks
 #define BP_LIST 0x88
 #define BP_OLD_BLOCK 0x1c0
 #define BP_WIDGET 0x48
-#define BP_MAX_ROWS 16
+#define BP_MAX_ROWS (BP_GAME_ROWS + MOD_ROWS_MAX)
 #define BP_WIDGETS (BP_EXTRA + (BP_MAX_ROWS - BP_GAME_ROWS) * BP_BLOCK - BP_LIST)   // list-relative
 #define BP_COUNT (BP_WIDGETS + BP_MAX_ROWS * BP_WIDGET)
 #define BP_TAG (BP_COUNT + 8)
@@ -796,14 +844,16 @@ static Pending ri_pend, bp_pend, mi_pend, sc_pend;
 #define BP_PANEL_END (BP_LIST + BP_SHOWN + 8)
 // The Map tab's Region Intel ("Mission Info", hold ZL on the Map tab) is a third list in the same panel: up to 11 rows
 // {u32 region, u32 mission count} at +0x16b0, filled by main+0x84e390, shown by a list (+0x508) of up to 11
-// "mc_List%02d" widgets inline (0x48 bytes at list+0x1c0, count at list+0x4d8; layout ui/image/04010_parts02.wilay,
-// which has 12 rows) through the row function main+0x85057c (rows 0-10). With a mod region the bigger panel also holds
-// that list's 16 widgets, its count and a tag; rows 11.. are the mod regions (id order), with no missions.
+// "mc_List%02d" widgets inline (0x48 bytes at list+0x1c0, count at list+0x4d8) through the row function main+0x85057c
+// (rows 0-10). Its rows come from Region Intel's layout, ui/image/04010_parts05.wilay (12 rows: the 11 and Mira's,
+// which this view hides; runtime/region_layout.c adds the mod regions' rows before Mira's). With a mod region the
+// bigger panel also holds that list's widgets (as many as Region Intel's), its count and a tag; rows 11.. are the mod
+// regions (id order), with their mission counts (region_mi_missions).
 #define MI_LIST 0x508
 #define MI_OLD_BLOCK 0x1c0
 #define MI_WIDGET 0x48
 #define MI_GAME_ROWS 11
-#define MI_MAX_ROWS 16
+#define MI_MAX_ROWS RI_MAX_ROWS                // the same layout as Region Intel's (Mira's row hidden here)
 #define MI_BLOCK (BP_PANEL_END - MI_LIST)                         // list-relative
 #define MI_COUNT (MI_BLOCK + MI_MAX_ROWS * MI_WIDGET)
 #define MI_TAG (MI_COUNT + 8)
@@ -935,15 +985,16 @@ void region_intel_free(Cpu *c) {
 // ---- Map Shortcuts (X on the map, "Select Target Area")
 // The panel (0x7f8 bytes, main+0x841850) shows 8 fixed entries through a list (+0x1b8) of up to 8 "mc_List%02d"
 // widgets inline at list+0x1c0 (0x58 bytes each), count at list+0x480. With a mod region the panel is allocated
-// bigger and the list's widgets moved past its end, as for Region Intel; entry 8 and up are the mod regions (id order),
-// as many as the layout has rows for. Such an entry is named after its region, checked like Primordia's entry and,
-// when picked, posts the map the same "show region" command the continents' entries post, with the mod region.
+// bigger and the list's widgets moved past its end (room for MOD_ROWS_MAX more), as for Region Intel; entry 8 and up
+// are the mod regions (id order), as many as the layout has rows for. Such an entry is named after its region, checked
+// like Primordia's entry and, when picked, posts the map the same "show region" command the continents' entries post,
+// with the mod region.
 #define SC_SIZE 0x7f8
 #define SC_LIST 0x1b8
 #define SC_OLD_BLOCK 0x1c0
 #define SC_WIDGET 0x58
-#define SC_GAME_ROWS 8
-#define SC_MAX_ROWS 16
+#define SC_GAME_ROWS REGION_SHORTCUTS_GAME_ROWS
+#define SC_MAX_ROWS (SC_GAME_ROWS + MOD_ROWS_MAX)
 #define SC_BLOCK (SC_SIZE - SC_LIST)                              // list-relative
 #define SC_COUNT (SC_BLOCK + SC_MAX_ROWS * SC_WIDGET)
 #define SC_TAG (SC_COUNT + 8)
@@ -1173,8 +1224,33 @@ uint64_t region_mi_block(uint64_t list, uint64_t vanilla) {
 }
 uint64_t region_mi_max(uint64_t list, uint64_t vanilla) { return mi_on(list) ? MI_MAX_ROWS : vanilla; }
 
+// The mission counts of the mod regions (by slot), from the tree the Map tab's fill has the mission manager build
+// (main+0x84e390 -> main+0xd51bc: a sorted tree of {region, count}, missions of any region id). Read after the tree is
+// built (x1 = its root), each fill; a region with no missions has no node (0).
+static uint32_t mi_missions[VSLOTS];
+
+void region_mi_missions(uint64_t root) {
+    for (uint32_t j = 0; j < mod_regions; j++) {
+        uint32_t slot = mod_order[j], id = region_id(slot), n = 0;
+        uint64_t node = root;
+        // a balanced tree of at most 256 region ids is under 20 deep, so the cap is never reached on a real tree; it
+        // only ends a walk through a broken one (the count then reads 0)
+        for (int steps = 0; node && steps < 64; steps++) {
+            uint32_t key = LD32(node + 0x1c);
+            if (key == id) { n = LD32(node + 0x20); break; }
+            node = LD64(node + (key > id ? 0 : 8));
+        }
+        static volatile uint8_t logged[VSLOTS];   // once per region a boot
+        if (n && !logged[slot]) {
+            logged[slot] = 1;
+            rt_log("regions: Region Intel (Map tab): mod region %u has %u mission(s)", id, n);
+        }
+        mi_missions[slot] = n;
+    }
+}
+
 // main+0x85057c: x0 = context (+8 = the panel), x1 = row widget, w2 = row. Row 11 + k is mod region k (id order), as
-// many as the layout has rows for: its name and no missions.
+// many as the layout has rows for: its name and its missions.
 int region_mi_row(Cpu *c) {
     uint32_t row = (uint32_t)c->x[2];
     if (row < MI_GAME_ROWS) return 0;
@@ -1193,10 +1269,129 @@ int region_mi_row(Cpu *c) {
         rt_call(c, MI_SET_TEXT, 2, widget, str);
         rt_call(c, RW_FREE_STR, 1, str);
         c->sp = sp;
-        rt_call(c, MI_SET_COUNT, 2, widget, 0ull);
+        rt_call(c, MI_SET_COUNT, 2, widget, (uint64_t)mi_missions[region]);
         static volatile int logged;
         if (!logged) { logged = 1; rt_log("regions: Region Intel (Map tab): mod region %u in row %u", region_id(region), row); }
     }
     c->x[0] = 1;
+    return 1;
+}
+
+// ---- Rows for the panels' layouts (runtime/region_layout.c)
+uint32_t region_mod_count(void) { return mod_regions; }
+
+uint32_t region_panel_rows(RegionPanel panel) {
+    uint32_t room = panel == REGION_PANEL_INTEL       ? RI_MAX_ROWS - RI_GAME_ROWS
+                    : panel == REGION_PANEL_SHORTCUTS ? SC_MAX_ROWS - SC_GAME_ROWS
+                                                      : BP_MAX_ROWS - BP_GAME_ROWS;
+    return mod_regions < room ? mod_regions : room;
+}
+
+// ---- Enemy Index filter ----
+// The Enemy Index's filter (X, then the funnel) has a "Region Found" section of six checkboxes: the five continents and
+// Other, which matches any zone that isn't a continent, so a mod region's enemies list under Other. Each mod region (one
+// whose slot got a mod hex table at the world load, is_mod_region, as for the panels) that has a BTL_EnBookZone
+// row of its own (ZoneID = the region; not 0, not a continent, not 20) gets a checkbox labeled with the region's name
+// (FLD_FieldNameList, as the enemy's info line "Region Found"), before Other, and Other no longer takes its enemies. A
+// zone with a BTL_EnBookZone row but no hexagons is not a mod region and stays under Other, so without mod regions the
+// filter is the game's. How the screen is built is in runtime/region_book.h. The game keeps the checks by position in
+// main+0x2723218, so they stay in place as long as the mod set does; whether that block stays out of the save has not
+// been traced. Decided once a boot, when the filter first opens. It opens only in the field, so the world load has
+// made the segment manager, whose init loads the hex tables that make a slot a mod region; far_setup's own run (which
+// region sets can bring earlier, at the field objects' first region) is not enough on its own.
+#define BOOK_CELL (MAIN_BASE + 0x3ddbcc)       // x0 = table, x1 = column name, w2 = row id -> the cell
+#define BOOK_ZONE_NAME (MAIN_BASE + 0x17a8a15) // the game's own "ZoneID" column name string
+#define BOOK_ENEMIES 0x70                      // the book's enemy table, whose ZoneID the matcher reads
+#define BOOK_ENEMY_ROW 0x68                    // the matcher's frame: the enemy's row id
+#define BOOK_SET_STRING (MAIN_BASE + 0x55f548) // x0 = layout, x1 = node name, x2 = string: the node's text
+
+static int book_ready;
+static uint8_t book_zone[256];                 // 1: the zone has a checkbox of its own (only once the list is grown)
+static uint8_t *book_list;                     // the grown list (guest-visible), 0: the game's list stays
+static volatile int book_label_logged;
+
+// A guest call from inside a game function (after hooks): every guest register is kept, and the callee's frames go
+// well below the function's own (sp = its real stack pointer, which the hook passes).
+static uint64_t call_inside(Cpu *c, uint64_t sp, uint64_t fn, int n, uint64_t a0, uint64_t a1, uint64_t a2) {
+    uint64_t x[32], keep_sp = c->sp, nzcv = c->nzcv;
+    __uint128_t v[32];
+    memcpy(x, c->x, sizeof x);
+    memcpy(v, c->v, sizeof v);
+    c->sp = (sp - 0x400) & ~15ull;
+    uint64_t r = rt_call(c, fn, n, a0, a1, a2);
+    memcpy(c->x, x, sizeof x);
+    memcpy(c->v, v, sizeof v);
+    c->sp = keep_sp;
+    c->nzcv = nzcv;
+    return r;
+}
+
+static void book_setup(Cpu *c, uint64_t sp, uint64_t list) {
+    if (!far_ready) return;   // no world loaded yet (the filter opens in the field): asked again at the next open
+    book_ready = 1;
+    if (!mod_regions || tables_off() || !list) return;   // no mod region: no call into the game
+    uint64_t t = call_inside(c, sp, TABLE_BY_HASH, 1, (uint64_t)name_hash("BTL_EnBookZone"), 0, 0);
+    if (!t) {
+        rt_log("regions: Enemy Index filter: no BTL_EnBookZone table; the filter stays the game's");
+        return;
+    }
+    uint8_t want[256] = {0}, ids[256];
+    uint32_t rows = LD32(t + 0xc), first = LD32(t + 0x10);   // as the game's cell read finds them
+    for (uint32_t r = 0; r < rows; r++) {
+        uint32_t zone = (uint32_t)call_inside(c, sp, BOOK_CELL, 3, t, BOOK_ZONE_NAME, (uint64_t)(first + r)) & 0xffff;
+        if (book_zone_ok(zone) && is_mod_region(zone)) want[zone] = 1;
+    }
+    int n = 0;
+    for (int z = 0; z < 256; z++)
+        if (want[z]) ids[n++] = (uint8_t)z;
+    if (!n) return;
+    size_t size = book_size((const uint8_t *)(uintptr_t)list), room = size + (size_t)n * BOOK_REC;
+    if (!size) {
+        rt_log("regions: Enemy Index filter: %d mod region(s) with BTL_EnBookZone rows, but the game's list has no end "
+               "record; the filter stays the game's", n);
+        return;
+    }
+    uint8_t *out = mem_kernel_alloc(room, 16);   // never 0: an exhausted kernel region is fatal
+    if (!book_grow((const uint8_t *)(uintptr_t)list, ids, n, out, room)) {
+        mem_kernel_free(out, room);
+        rt_log("regions: Enemy Index filter: %d mod region(s) with BTL_EnBookZone rows, but the game's list has no "
+               "Region Found section to add them to", n);
+        return;
+    }
+    book_list = out;
+    for (int i = 0; i < n; i++) book_zone[ids[i]] = 1;
+    rt_log("regions: Enemy Index filter: %d mod region checkbox(es) in Region Found", n);
+}
+
+uint64_t region_book_list(Cpu *c, uint64_t sp, uint64_t list) {
+    if (!book_ready) book_setup(c, sp, list);
+    return book_list ? (uint64_t)(uintptr_t)book_list : list;
+}
+
+uint64_t region_book_match(Cpu *c, uint64_t sp, uint64_t book, uint64_t code, uint64_t matched) {
+    int region = book_code_region(code);
+    if (region < 0 || !book_zone[region] || !book) return matched;
+    uint64_t enemies = LD64(book + BOOK_ENEMIES);
+    if (!enemies) return matched;
+    uint32_t zone = (uint32_t)call_inside(c, sp, BOOK_CELL, 3, enemies, BOOK_ZONE_NAME, LD32(sp + BOOK_ENEMY_ROW)) & 0xff;
+    return zone == (uint32_t)region ? 1 : matched;
+}
+
+uint64_t region_book_other_zone(uint64_t code, uint64_t zone) {
+    return code == BOOK_OTHER && book_zone[zone & 0xff] ? 2 : zone;   // 2 (Primordia): in the continents, so not Other
+}
+
+int region_book_label(Cpu *c) {
+    int region = c->x[2] ? book_label_region(LD64(c->x[2] + 8)) : -1;
+    if (region < 0 || !book_zone[region]) return 0;
+    uint64_t layout = c->x[0], node = c->x[1], sp = c->sp;
+    c->sp = (sp - 0x40) & ~15ull;                  // room for the name string
+    uint64_t str = c->sp;
+    c->x[8] = str;
+    rt_call(c, RW_NAME, 1, (uint64_t)region);
+    rt_call(c, BOOK_SET_STRING, 3, layout, node, str);
+    rt_call(c, RW_FREE_STR, 1, str);
+    c->sp = sp;
+    if (!book_label_logged) { book_label_logged = 1; rt_log("regions: Enemy Index filter: checkbox for region %d", region); }
     return 1;
 }

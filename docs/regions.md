@@ -17,9 +17,10 @@ code paths with its own data.
   that group in every enemy's info; prefer 23 or a far region. The code takes a `SEG_TerminalZone<id>` for any id below
   24 the game has no hexagon table for (0, 1, 8, 9, 11, 12 and 17-23), but only 20 and 23 have been tried; what
   hexagons on the others do is unknown.
-- **24 to 255 ("far regions")**: ids past the game's list. Each gets a segment slot of its own past the game's 24, so
-  every far region has its own hexagons, survey rate and survey rewards. The game's code treats a region past 24 as
-  "not a field"; for a far region it counts as one, so its wrecks, enemies and collection points spawn.
+- **24 to 255 ("far regions")**, apart from 80, 90 and 100, which the game's own field object rows use: ids past the
+  game's list. Each gets a segment slot of its own past the game's 24, so every far region has its own hexagons, survey
+  rate and survey rewards. The game's code treats a region past 24 as "not a field"; for a far region it counts as one,
+  so its wrecks and enemies spawn. Collection points need a region set (below).
 
 ## What the game must find
 
@@ -45,21 +46,54 @@ reads rows by id in the data the game loaded, whatever put them there ([installe
   (integer columns: the site in column 3, up to 6 hexagon ids after it) that name a data probe site and hexagons of this
   region to uncover when a probe is installed there, after the game's own list for that site. A site that lies in one
   region can uncover hexagons of a neighboring far region this way.
-- **Panel rows**: for the panels below, menu layouts with a row for each mod region (the game's layouts have exactly as
-  many rows as it fills).
+- **Missions** (optional): a mission counts for the region its point lies in on the region map, so missions on the
+  region's cells count for it in the Map tab's Region Intel.
+- **Field objects** (optional): `FLD_RegionSet<id>` and the files it names, see "Region sets" below. Without it the
+  region loads no collection points, treasure boxes, sounds or locations of its own.
+- **Enemy Index** (optional): a `BTL_EnBookZone` row with the region's id as `ZoneID` gives the region a checkbox of its
+  own in the filter's "Region Found" section; its enemies are those whose enemy row has that `ZoneID`.
+
+The panels need nothing of the region's own: their rows are made from the game's own menu layouts when the game opens
+them (see "How it works").
+
+## Region sets
+
+The game loads its field objects (collection points, treasure boxes and so on) per region: entering a region loads the
+files its row in `gimmick/world_info.bin` names, and a collection point appears only in the region it was loaded for. A
+far region has no row there (80, 90 and 100 do, which is why they are not for mods). A mod region names a set instead,
+which the objects' loading and lookups use in place of any row of the game's, and a mod needs no copy of that file:
+
+- **`FLD_RegionSet<id>`**: one row with the set's number in column 1 (an integer, 20000 to 59999; pick one no other mod
+  uses). When the region's id is handed out ([mod-ids.md](mod-ids.md)), the table is renamed with it. Regions that
+  name the same number share the set, for example an island and the water around it: to the field objects they are one
+  region.
+- **The files**, in `gimmick/<number>/`, each optional: `arrangement_itempopdata.gimk` (collection points),
+  `arrangement_tboxpopdata.gimk` (treasure boxes), `arrangement_sepopdata.gimk` (sounds) and
+  `arrangement_locationdata.gimk` (locations). Their layout is the game's. They are looked for among the
+  enabled mods' loose files; the log says so when a set has none.
+
+A collection point's items come from the list its label names (`FLD_Litemlist<zone>`, with the zone beside the label),
+so they don't depend on the region.
 
 ## What the game then does
 
-- **Segments tab**: the region's hexagons and markers, with its name and survey rate. For ids 20 and 23 the minimap
-  also outlines the current hexagon (not for a far region: see Limits).
+- **Field objects**: entering the region loads its set, wherever the party comes from, and its collection points appear;
+  the neighboring regions' go once the party is far enough from them (250 m on the continents, 400 m over the open
+  sea), as at any other border.
+- **Segments tab**: the region's hexagons and markers, with its name and survey rate; the minimap outlines the
+  current hexagon of the region as for the game's own.
 - **Survey rate**: the region has its own rate, and Mira's total counts it like every other region with hexagons (the
   game's total is the plain mean of the regions' rates, so a small region weighs as much as a continent).
 - **Survey Reward List**: a page per mod region with rewards, after the game's pages.
 - **Region Intel** (hold ZL on the map; the Segments, Map and FrontierNav tabs) and **Map Shortcuts** (X on the map):
-  a row or entry for each mod region, in id order (on the Segments tab before Mira's row), as many as the mod's layout
-  has rows for.
+  a row or entry for each mod region, in id order (on the Segments tab before Mira's row); on the Map tab with the
+  region's mission count.
+- **Enemy Index**: a region with a `BTL_EnBookZone` row gets a checkbox in the filter's "Region Found" section,
+  labeled with its `FLD_FieldNameList` name (the name its enemies show as "Region Found" in their info), before
+  "Other", in id order; "Other" no longer lists that region's enemies. The section scrolls, so there is no cap.
 - **Region Discovered** banner, wrecks, enemies, data probes and the survey reward pop-up work in the region as in the
-  game's own.
+  game's own. Wrecks and enemies a mod adds to a continent's own files are there while that continent's objects are
+  loaded (see Limits).
 
 ## Setting
 
@@ -69,10 +103,11 @@ is not looked for and the game runs as without this feature. Read once a boot.
 ## How it works
 
 The code generator (`recomp/regions.py`) adds hooks to the 2.0.0 build's main module, each site checked against the
-instruction it expects when the code is generated; `runtime/regions.c` answers them. Which regions are the mods' own
-is decided once a boot, when the game's data is loaded and the segment manager is made: a table lookup by name for
-ids 0-23 without a game table and for every id 24-255. From then on the hooks only read that decision; with no mod
-region every hook returns what the game had.
+instruction it expects when the code is generated; `runtime/regions.c` answers them. Which regions are the mods' own is
+decided once a boot, when the game's data is loaded and the segment manager is made or the field objects get their first
+region, whichever comes first: a table lookup by name for ids 0-23 without a game table and for every id 24-255. From
+then on the hooks go by that decision; with no mod region every hook returns what the game had, without a call into the
+game.
 
 - The segment manager's init asks a fixed switch for each region's hexagon table; for a mod region the hook supplies
   `SEG_TerminalZone<id>`. The manager is allocated bigger when there are far regions, with one slot each after the
@@ -82,18 +117,57 @@ region every hook returns what the game had.
   code) get the mod regions too.
 - Survey panels: the Survey Reward List gets a row vector per far region past the panel's end and pages for them.
   Region Intel's lists and the Map Shortcuts list keep their row widgets in fixed arrays inside their panel; when mod
-  regions exist the panel is allocated bigger and the lists' widget arrays move past its end, so the layout's extra
-  rows get widgets.
+  regions exist the panel is allocated bigger (room for 48 mod regions in each list) and the lists' widget arrays move
+  past its end, so the layout's extra rows get widgets. The Map tab's mission counts come from the tree the game
+  builds of the current missions per region, read for the mod regions after the game read its own.
+- Panel rows (`runtime/region_layout.c`): the panels build one row widget per row node `mc_List01`, `mc_List02`, ...
+  of their menu layout (`ui/image/04010_parts05.wilay` for Region Intel on the Segments and Map tabs,
+  `04010_parts04.wilay` for Map Shortcuts, `04030_frontiernet_parts08.wilay` for the FrontierNav tab). When the game
+  opens one of them and mod regions exist, the copy it would read (a mod's, else its own from its archive; see Limits
+  for a mod's copy that brings rows of its own) gets a row per mod region and is served from
+  `<profile>/region-layouts/`: the last row and its child components copied one row step on, a special last row
+  (Mira's, hidden in the Map tab's mission view by a track of its placement node) kept last, Region Intel's divider
+  line above each row (`rect_LineNN`) added the same way, the window one row taller per row (Map Shortcuts': see its
+  header band below); Map Shortcuts moves up a row per row (it reaches the screen's bottom) and its rows move down by
+  what its window's header band (part of the window's picture) grows as the window stretches, the FrontierNav panel
+  widens once for a longer name. A panel taller than the screen's band is scaled down as a whole, to half size at the
+  least; Map Shortcuts' cursor box is drawn a fixed amount inside its rect whatever the scale, so when the panel is
+  scaled down its cursor rects are grown to make up for it and the box stays on its row. With no mod region nothing
+  is served.
+- The Enemy Index filter is built from a list of records in the game's data (a code, a kind and a label each). When
+  the filter first opens, every `BTL_EnBookZone` row whose `ZoneID` is a mod region other than 0 or 20 adds a checkbox
+  record before "Other" in a copy of that list, with a code of its own. The filter's matcher sends codes it doesn't know
+  to its default case, where the hook matches the new codes against the enemy's `ZoneID`; where it tests
+  "Other", a zone with its own checkbox counts as a continent; and the label setter shows the region's name for the new
+  labels. The game keeps the checks by position, as it does for its own boxes; whether it writes them to the save has
+  not been traced.
 - The field-region test (`region > 24` means "no field") answers 0 for a far region; the discovery flag of a far
   region comes from its `flg`; a probe install also uncovers the hexagons its site names in `SEG_ProbeListZone<id>`.
+- Region sets: the game's table of region rows holds 32, 31 of them its own, and the loader has no bounds check. A mod
+  region's row is kept outside the table (`runtime/region_sets.c`). The functions that load and free a set are given
+  it, and so are the three calls that ask for the row of an object's region; the field's script, its effects and the
+  region-wide sound a row can name, which read the same table, keep the game's answer (the sound objects of a set's
+  `sepopdata` file are loaded). A region that shares a set counts as the set's first region wherever the field objects'
+  code reads the current region.
 
 ## Cost
 
 - No mod region: one table lookup per possible id (about 245) at the segment manager's creation, once a boot, about
-  0.05 ms in all on a desktop CPU; every hook is a comparison that returns the game's value. With `region_tables = 0`
-  not even the lookups run.
+  0.05 ms in all on a desktop CPU; every hook is a comparison that returns the game's value, and each RomFS open and
+  archive lookup asks one comparison more. With `region_tables = 0` not even the lookups run.
+- With mod regions, every RomFS open and archive lookup compares its path with the three layouts' (a short copy and
+  three string compares); each layout is made once a boot when the game first opens it (1-10 ms; the time is in its
+  log line) and written to `<profile>/region-layouts/`, which is left there when the mods go (the next boot with mod
+  regions writes it again); the Region Intel panel is allocated with 31 KB instead of 6.5 KB, Map Shortcuts
+  with 5 KB more.
 - With mod regions: the panels and the Segments tab do the game's own work for each extra region. The segment manager
   is 0x2510 bytes bigger per far region, plus one slot it skips (the 25th would overlap its own fields).
+- Region sets: one more table lookup per mod region once a boot, 1620 bytes per set, and four checks for a mod's file
+  once a boot and whenever a set is about to be loaded. A collection point's update makes one or two short calls into
+  the runtime, with or without sets.
+- Enemy Index, with mod regions: when the filter first opens, one table lookup and a cell read per `BTL_EnBookZone`
+  row, once a boot; while the list is filtered, a checked mod region box costs one cell read per enemy, as the game's
+  own region boxes.
 
 ## Limits
 
@@ -101,16 +175,28 @@ region every hook returns what the game had.
 - A mod that gives hexagons to id 20 or 23 uses the game's own discovery flag (6168 or 6171): entering the region sets
   it in the game's save itself, and it stays there after the mod is removed. That is harmless, as the game has no
   hexagons there.
+- A set holds the four kinds of objects above. Enemies are not among them: they need tables of their own and memory the
+  game sizes from its own rows.
+- The game keeps two sets loaded: the region's and the last one before it. What a mod adds to a continent's own files
+  inside its region is gone once that continent's set has been replaced; put it in the region's set.
+- A mod region without a set (and without a row of the game's: 23 has an empty one) loads nothing and keeps the last
+  two regions' objects loaded. Collection points among them don't appear there.
 - Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs takes
   effect at the next start (as its data tables do).
-- In a far region the minimap shows the land but no outline of the current hexagon; the Segments tab, the survey
-  rate and the panels show the region's hexagons as for any other.
-- What the panels show is capped by the mod's layouts and by the code, which grows each list to 16 rows: the Segments
-  tab's region list holds 24 entries (the five continents and 19 mod regions); Region Intel on the Segments tab and on
-  the Map tab has 16 rows (the game's 11 regions and Mira, so 4 mod regions), on the FrontierNav tab 16 (the game's 5,
-  so 11 mod regions); Map Shortcuts 16 entries (the game's 8, so 8 mod regions). Mod regions go in id order; one past
-  a cap, or past the rows its layout has, is left out of that panel, and the log says so once.
-- The Enemy Index's "Region Found" filter has fixed checkboxes for the five continents and "Other"; enemies of a far
-  region are listed under "Other".
+- The minimap outlines a hexagon only while the player is in that hexagon's region (the region map decides, cell by
+  cell), as for the game's regions; paint a region's cells to match its hexagons.
+- The Segments tab's region list holds 24 entries (the five continents and 19 mod regions): it lives inside the map
+  screen's object, whose fields after it are used throughout the map code. Mod regions past the 19th have no hexagons
+  drawn there (their survey rate, rewards and panel rows are unaffected); the log says so once.
+- Region Intel (Segments, Map and FrontierNav tabs) and Map Shortcuts have rows for as many mod regions as fit on the
+  screen with the panel at half size or more (25 to 27 in each). Mod regions go in id order; one past that is left out
+  of the panel, and the log says so once.
+- A mod's own copy of one of the three panel layouts that brings region rows of its own (more rows than the game's) is
+  not used: the rows are made from the game's copy instead, so two region mods never clash on that file (only when
+  no layout can be made from the game's copy does the game read the mod's copy as it is; the log says so). A copy
+  with the game's row count (a mod that changes the panel itself) keeps its changes and gets the rows added.
+- Regions 0 and 20 get no Enemy Index checkbox: 0 most likely means "no zone", and the story and add-on bosses share
+  20, so their enemies stay under "Other". Only a mod region gets one: a `BTL_EnBookZone` row for a zone without
+  hexagons changes nothing.
 - A region whose hexagons the game can't find (no `SEG_TerminalZone<id>`) is not a mod region, even if other tables
   name it.
