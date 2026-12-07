@@ -329,10 +329,24 @@ static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *fo
     return 1;
 }
 
+// A region's place in the lists (its "after"/"before"), kept for every region the manifest keeps, in mod.json order.
+static void add_place(ModManifest *m, const char *name, const char *spot, int before, uint32_t fixed) {
+    if (m->nplaces >= MOD_MANIFEST_REGIONS) return;   // the regions themselves are capped at the same count
+    if (!m->places && !(m->places = malloc(MOD_MANIFEST_REGIONS * sizeof *m->places))) return;
+    ModIdPlace *p = &m->places[m->nplaces++];
+    snprintf(p->name, sizeof p->name, "%s", name);
+    snprintf(p->spot, sizeof p->spot, "%s", spot);
+    p->fixed = fixed;
+    p->before = (uint8_t)before;
+}
+
 void mod_manifest_free(ModManifest *m) {
     free(m->decls);
     m->decls = NULL;
     m->n = 0;
+    free(m->places);
+    m->places = NULL;
+    m->nplaces = 0;
 }
 
 int mod_manifest_read(const char *folder, ModManifest *m) {
@@ -374,6 +388,8 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 ModIdDecl d;
                 memset(&d, 0, sizeof d);
                 d.kind = (uint8_t)kind;
+                char spot[MOD_ID_SPOT] = "";   // a region's "after"/"before" (add_place)
+                int spot_before = 0;
                 int has_table = 0;
                 jws(&j);
                 if (kind == BDAT_ID_REGION && j.p < j.end && *j.p != '{') {   // an old file: the region's number only
@@ -387,6 +403,28 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                         if (jeq(k2, kn2, "name") && jstr(&j, &s, &n)) {
                             bad_name |= !plain(s, n) || s[0] == ' ' || s[n - 1] == ' ';   // the records file's rule
                             long_name |= !jcopy(d.name, sizeof d.name, s, n);
+                        } else if (kind == BDAT_ID_REGION && (jeq(k2, kn2, "after") || jeq(k2, kn2, "before"))) {
+                            // its neighbor in the panels' lists (runtime/region_order.c): a game region's key, a
+                            // region of this mod by name, or "<mod id>/<name>"; the last of after/before counts. Only
+                            // a hint for the lists: a value that can't be one is left out with a log line, and the
+                            // rest of the file is read as usual
+                            int is_before = jeq(k2, kn2, "before"), ok = 0;
+                            jws(&j);
+                            if (j.p < j.end && *j.p == '"') {
+                                // "" says no neighbor (the region goes at the end)
+                                ok = jstr(&j, &s, &n) && (!n || (plain(s, n) && s[0] != ' ' && s[n - 1] != ' ' &&
+                                                                 n < (int)sizeof spot));
+                                if (ok) {
+                                    jcopy(spot, sizeof spot, s, n);
+                                    spot_before = is_before;
+                                }
+                            } else {
+                                jskip(&j);   // a number, null, an object: not a name
+                            }
+                            if (!ok && !j.bad)
+                                rt_log("mods: %s/mod.json: a region's \"%s\" left out: not a name (a string of at "
+                                       "most %d bytes without quotes, backslashes or spaces at its ends)", folder,
+                                       is_before ? "before" : "after", MOD_ID_SPOT - 1);
                         } else if (kind == BDAT_ID_FLAG && jeq(k2, kn2, "type")) {
                             d.type = jnum(&j);
                         } else if (jeq(k2, kn2, kind == BDAT_ID_REWARD ? "index" : "id")) {
@@ -436,8 +474,10 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 }
                 if (kind == BDAT_ID_REGION && d.has_local && d.local < 24) {
                     // a row of the game's region list without a hexagon table (docs/regions.md): the mod's as it is
-                    if (m->nfixed + nregions < MAX_REGIONS) m->fixed[m->nfixed++] = d.local;
-                    else rt_log("mods: %s/mod.json: region %u left out (%d regions at most)", folder, d.local,
+                    if (m->nfixed + nregions < MAX_REGIONS) {
+                        m->fixed[m->nfixed++] = d.local;
+                        add_place(m, d.name, spot, spot_before, d.local);
+                    } else rt_log("mods: %s/mod.json: region %u left out (%d regions at most)", folder, d.local,
                                 MAX_REGIONS);
                     continue;
                 }
@@ -455,7 +495,10 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                     continue;
                 }
                 nregions += kind == BDAT_ID_REGION;
+                int had = m->n;
                 add_decl(m, &cap, &d, folder);
+                if (kind == BDAT_ID_REGION && m->n == had + 1 && m->n <= MOD_ID_DECLS)
+                    add_place(m, d.name, spot, spot_before, UINT32_MAX);
             } while (!j.bad && jlit(&j, ','));
             if (!j.bad && !jlit(&j, ']')) j.bad = 1;
         } else {
