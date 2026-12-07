@@ -9,16 +9,17 @@ This guide makes one such mod from start to finish, **Ashen Shoal**: a small isl
 region 24. Each step shows the file the mod ships, or the tool command that writes it with the tool's own output, and
 links the reference doc for the details. All of it is the mod's own: its names, its numbers, its text and its land.
 
-Some steps use features whose pull requests are still open. Those steps say so at their start ("Needs #386"). A build
-without that feature skips what such a step ships, and for two of them more: see step 5. The table lists every step:
+Some steps use features whose pull requests are still open. Those steps say so at their start ("Needs #382"). A build
+without that feature skips what such a step ships, and for one of them (#388) more: see step 5. The table lists every
+step:
 
 | Step | The mod ships | Reference | In |
 |---|---|---|---|
 | [1. The mod's folder](#1-the-mods-folder) | `mod.json` | [mod-ids.md](mod-ids.md), [mod-state.md](mod-state.md) | master |
 | [2. The region's rows](#2-the-regions-rows) | data rows as JSON | [regions.md](regions.md), [bdat-merge.md](bdat-merge.md) | master |
 | [3. Hexagons and survey rewards](#3-hexagons-and-survey-rewards) | new tables, reward rows | [regions.md](regions.md) | master |
-| [4. Its cells on the region map](#4-its-cells-on-the-region-map) | a paint file (or a file patch) | region-paint.md, [file-patches.md](file-patches.md) | paint: #386; patch: master |
-| [5. The land](#5-the-land) | map pieces | [map-mods.md](map-mods.md) | master; collision from fields #383, navmesh grid #388 |
+| [4. Its cells on the region map](#4-its-cells-on-the-region-map) | a paint file (or a file patch) | [region-paint.md](region-paint.md), [file-patches.md](file-patches.md) | master |
+| [5. The land](#5-the-land) | map pieces | [map-mods.md](map-mods.md) | master; navmesh grid #388 |
 | [6. Collection points](#6-collection-points) | a region set | [regions.md](regions.md), placement-files.md | master; records as JSON #382 |
 | [7. Enemy Index](#7-enemy-index) | one data row | [regions.md](regions.md) | master |
 | [8. The minimap](#8-the-minimap) | minimap tiles | [regions.md](regions.md) | #397 |
@@ -225,7 +226,7 @@ Intel and Map Shortcuts. The panels need nothing of the mod's: the recomp adds t
 The world's region map, `zone/zone0001.atr`, says which region each 10 m cell of Mira belongs to. The region banner, the
 map's header and the survey read it, so the island's cells must say region 24.
 
-**Needs #386 (region paint files).** A paint file lists only the mod's cells, as runs, and the game paints every enabled
+A **paint file** lists only the mod's cells, as runs, and the game paints every enabled
 mod's paint onto its own map. `tools/region_paint.py` writes one from a polygon of world X,Z points (or from a mask
 image). It writes into an existing folder, so make that first (`mkdir -p` in a Unix shell,
 `New-Item -ItemType Directory -Force` in PowerShell):
@@ -242,11 +243,11 @@ $ python tools/region_paint.py info ashen-shoal/romfs/zone/zone0001/ashen.json
 ```
 
 The file holds runs of `[row, col, len, region]`, the region by its name, so it follows the number the region was given.
-How mods combine, the cell rule and the report: region-paint.md.
+How mods combine, the cell rule and the report: [region-paint.md](region-paint.md).
 
-**On a build without paint files**, the mod ships the same cells as a file patch of the game's map: paint a copy of
-`zone/zone0001.atr` with the region's own number (24) in your own tool, then let `tools/file_patch.py` keep only your
-bytes ([file-patches.md](file-patches.md)):
+**On a build without paint files** (releases before them), the mod ships the same cells as a file patch of the game's
+map: paint a copy of `zone/zone0001.atr` with the region's own number (24) in your own tool, then let
+`tools/file_patch.py` keep only your bytes ([file-patches.md](file-patches.md)):
 
 ```
 $ python tools/file_patch.py make game/zone0001.atr edits/zone0001.atr ashen-shoal/romfs/zone/zone0001.atr.xpatch
@@ -269,8 +270,7 @@ The recomp has no editor for the land itself: the terrain and props, the navmesh
 your own tools, as an edited copy of the map header and of its data file with the new chunks appended past the game's
 data (or a folder of just those chunks), and edited collision files. `tools/map_pieces.py make` turns that into
 pieces, and `verify` builds the map the way the game will and checks it against your edit. Each collision file your
-land touches is one `--coli` (the `provenance` lines come from #383's `make`; a build of `make` without it prints the
-other lines):
+land touches is one `--coli`:
 
 ```
 $ python tools/map_pieces.py make ashen-shoal/romfs/map/ma9990.pieces --game game --map edits/ma9990.wismhd edits/map-chunks --nav edits/ma9990.winvhe edits/nav-chunks --coli edits/ma00a_grd.wihkar --coli edits/ma02a_grd.wihkar
@@ -310,10 +310,10 @@ Pieces hold no region ids: the island is region 24 because of its cells (step 4)
 leave the pieces alone.
 
 A build that doesn't know a line of the mod's `pieces.txt` leaves out all of that mod's pieces, not just the line: a
-`grow` line (#388) or a version 3 bodies file (#383 writes one when the mod changes a game body) needs a build with that
-feature. Ashen Shoal has neither.
+`grow` line (#388) or a version 3 bodies file (`make` writes one when the mod changes a game body) needs a build that
+knows it. Ashen Shoal has neither.
 
-**Needs #383 (collision from fields).** `tools/havok_mesh.py` and `tools/havok_tag.py` write collision bodies and mesh
+**Collision from fields.** `tools/havok_mesh.py` and `tools/havok_tag.py` write collision bodies and mesh
 shapes from your triangles, field by field, so new ground carries nothing of a game record; `make` prints a provenance
 line per collision file, and `provenance` checks a finished pieces folder:
 
@@ -431,9 +431,9 @@ map pieces and the region map are read at start-up: a change applies at the next
 
 What to look at after a start:
 
-- **The Mods tab** (F1/Esc, Mods): the mod's line in the Mod priority list says what the merges did ("left out"; with
-  #386 "1400 cells painted"), and under the list its region's number and how many flags, rewards and rows it was given,
-  the moved ones by name in yellow ([mod-ids.md](mod-ids.md), "How numbers are given").
+- **The Mods tab** (F1/Esc, Mods): the mod's line in the Mod priority list says what the merges did ("left out",
+  "1400 cells painted"), and under the list its region's number and how many flags, rewards and rows it was given, the
+  moved ones by name in yellow ([mod-ids.md](mod-ids.md), "How numbers are given").
 - **The reports** in `<profile>/bdat-merge/` (`<profile>` is the game's profile folder, `profile/` beside the executable
   unless `--profile` or `XCX_PROFILE_DIR` names another): one per merged file, every left-out change with its reason
   ([bdat-merge.md](bdat-merge.md), "The report"). A table the merge leaves out is the most common mistake: a column name
@@ -456,7 +456,7 @@ layouts (1 to 10 ms each, once). In play, a mod region costs what one of the gam
 What a region mod can't do yet without the game's own content:
 
 - **Land.** The recomp has no tool that makes terrain, props or navmesh from the mod's own models or heights: they come
-  from the author's own map tools. Collision can be written from the mod's triangles (#383).
+  from the author's own map tools. Collision can be written from the mod's triangles (step 5).
 - **The map screen's picture.** The map (Y) draws the game's own picture under a new region; minimap tiles (#397) cover
   only the field minimap.
 - **Its own Collectopedia page and items.** A region's collection points give items of the game's lists (step 6); items,
