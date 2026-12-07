@@ -2,8 +2,9 @@
 built here: game files below the romfs folder go to romfs/, the mod's own files (MOD_ROOT: mod.json, cheats/) from the
 folder that holds the romfs folder go beside it in the game's spelling, as Setup's planner (installer/mod_layout.py)
 places them; a zip with several romfs folders keeps none; root files alone are no mod; the same file twice in any case,
-unsafe names and links refuse the zip. Each case that installs is checked against installer/mod_layout.py's plan of
-the same names. No game files.
+unsafe names (by Setup's own rule, installer/archive.py safe_name), another game's title id, paths too deep and links
+refuse the zip. The cases that install plain names are checked against installer/mod_layout.py's plan of the same
+names. No game files.
 
     python tests/mod_zip_test.py -v       (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                            one, unless XCX_REQUIRE_CLANG=1 makes that a failure)
@@ -19,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from installer import mod_layout  # noqa: E402
+from installer import archive, mod_layout  # noqa: E402
 from installer.archive import Member  # noqa: E402
 
 
@@ -145,9 +146,46 @@ class ModZip(unittest.TestCase):
         self.refuses(['romfs/bdat/a.bdat', 'ROMFS/bdat/A.bdat'], 'the zip has the same file twice')
 
     def test_unsafe_entries(self):
-        self.refuses(['romfs/bdat/a.bdat', '../mod.json'], 'the zip has an unsafe entry')
+        # every name Setup refuses (installer/archive.py, safe_name), the game refuses too: Windows would write some
+        # of them over another file (a trailing dot or space, a stream), or open a device
+        for name in ('../mod.json', 'C:/mod.json', '/romfs/a.bdat', 'cheats/a.txt.', 'cheats/a.txt ', 'cheats/CON',
+                     'romfs/bdat/aux.bdat', 'romfs/COM1 .txt', 'romfs/a/b:c', 'cheats/sub::$INDEX_ALLOCATION/x.txt',
+                     'romfs/a?.bdat', 'romfs/a\x01.bdat', './romfs/a.bdat', 'romfs//a.bdat', 'romfs/./a.bdat',
+                     'romfs/LPT¹.bdat', 'romfs/x./a.bdat'):
+            with self.subTest(name=name):
+                self.assertIsNone(archive.safe_name(name), "Setup's rule")
+                self.refuses(['romfs/bdat/a.bdat', (name, b'x', 'raw')], 'the zip has an unsafe entry')
+        self.refuses(['romfs/bdat/a.bdat', ('CON/', b'', 'raw')], 'the zip has an unsafe entry')   # a folder too
         self.refuses(['romfs/bdat/a.bdat', ('cheats/x.txt', b'/etc/passwd', 'link')], 'the zip has an unsafe entry')
-        self.refuses(['romfs/bdat/a.bdat', ('C:/mod.json', b'x', 'raw')], 'the zip has an unsafe entry')
+
+    def test_other_game(self):
+        # Atmosphere's layout names the title; another game's id refuses the zip, as in Setup
+        self.installs(['atmosphere/contents/0100453019AA8000/romfs/bdat/a.bdat',
+                       'atmosphere/contents/0100453019AA8000/mod.json'],
+                      {'romfs/bdat/a.bdat': 'atmosphere/contents/0100453019AA8000/romfs/bdat/a.bdat',
+                       'mod.json': 'atmosphere/contents/0100453019AA8000/mod.json'})
+        names = ['atmosphere/contents/01006A800016E000/romfs/bdat/a.bdat']
+        with self.assertRaises(mod_layout.LayoutError) as e:
+            mod_layout.plan([Member(n, 'file', 1, True) for n in names])
+        self.assertEqual(e.exception.id, 'mods.zip_other_game')
+        self.refuses(names, 'the zip is a mod for another game')
+
+    def test_deep_path(self):
+        # 129 parts (a path of 128 parts would pass this check but not Windows' path length in the test's folder)
+        self.refuses(['romfs/bdat/a.bdat', 'romfs/' + 'a/' * 127 + 'b.bdat'], 'the zip has a path that is too long')
+
+    def test_name_not_utf8(self):
+        # on Windows each such byte would become U+FFFD, so two such names would be one file
+        z = self.tmp / 'raw.zip'
+        with zipfile.ZipFile(z, 'w') as f:
+            f.writestr('romfs/bdat/a.bdat', b'A')
+            f.writestr('romfs/bdat/b.bdat', b'B')
+        data = z.read_bytes().replace(b'a.bdat', b'\xff.bdat')   # the same length: the zip's offsets stay right
+        z.write_bytes(data)
+        out = self.tmp / 'out2'
+        out.mkdir()
+        r = subprocess.run([str(self.exe), str(z), str(out)], capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.stdout.strip(), 'error: the zip has an unsafe entry')
 
     def test_zip_without_root_files_unchanged(self):
         self.installs(['Mod/romfs/chr/np/a.wimdo', 'Mod/readme.md'],

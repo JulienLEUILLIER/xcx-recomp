@@ -1,8 +1,10 @@
 // Unpacks a mod zip (runtime/mod_library.c), by the rules of installer/mod_layout.py (from_romfs, take_root): the
 // files below the last "romfs" folder of each path, without a leading "mod/" (the XCXDE mod loader's layout), go to
 // <folder>/romfs/<path>; the MOD_ROOT entries of the mod's folder, the one folder that holds the romfs folder (in any
-// case; a zip with several holds none), go to <folder>/<entry>. Entries with "..", absolute paths, drive letters or
-// symbolic links refuse the whole zip, as do two files whose paths differ only in case.
+// case; a zip with several holds none), go to <folder>/<entry>. A name Setup would not write (installer/archive.py,
+// safe_name: "..", absolute, a drive letter, a device name, a part ending in a dot or space, not UTF-8), a symbolic
+// link, a path of more than 128 parts or a folder above romfs named with another game's title id refuses the whole
+// zip, as do two files whose paths differ only in (ASCII) case.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

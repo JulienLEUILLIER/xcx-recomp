@@ -303,27 +303,83 @@ int mod_inflate(const uint8_t *src, size_t n, uint8_t *dst, size_t want) {
 static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 static uint32_t rd32(const uint8_t *p) { return rd16(p) | rd16(p + 2) << 16; }
 
-// An entry name split into its parts ('\' read as '/', empty and "." parts dropped), and its last "romfs" part.
+// Whether s is valid UTF-8 (no overlong forms, surrogates or values past U+10FFFF). The same as installer/unpack.c,
+// utf8_ok: on Windows a byte that is not UTF-8 would become U+FFFD, so two names could become one.
+static int utf8_ok(const char *s) {
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        unsigned c = *p, n = c < 0x80 ? 0 : (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 9;
+        if (n == 9 || (n == 1 && c < 0xC2)) return 0;
+        unsigned v = n ? c & (0x3Fu >> n) : c;
+        for (unsigned i = 1; i <= n; i++) {
+            if ((p[i] & 0xC0) != 0x80) return 0;
+            v = v << 6 | (p[i] & 0x3F);
+        }
+        if ((n == 2 && (v < 0x800 || (v >= 0xD800 && v < 0xE000))) || (n == 3 && (v < 0x10000 || v > 0x10FFFF)))
+            return 0;
+        p += n + 1;
+    }
+    return 1;
+}
+
+// Whether a path part is a Windows device name, which no file may have, with any extension ("aux.bdat" too): CON,
+// PRN, AUX, NUL, COM0-9, LPT0-9 and COM/LPT with a superscript 1-3 (2 bytes each in UTF-8), compared without case.
+// The same as installer/unpack.c, device_name.
+static int device_name(const char *part) {
+    size_t stem = 0;
+    while (part[stem] && part[stem] != '.') stem++;
+    while (stem && part[stem - 1] == ' ') stem--;   // "CON .txt" is CON as well
+    char up[6] = {0};
+    if (stem < 3 || stem > 5) return 0;
+    for (size_t i = 0; i < stem; i++) up[i] = (char)toupper((unsigned char)part[i]);
+    if (stem == 3) return !strcmp(up, "CON") || !strcmp(up, "PRN") || !strcmp(up, "AUX") || !strcmp(up, "NUL");
+    if (strncmp(up, "COM", 3) && strncmp(up, "LPT", 3)) return 0;
+    if (stem == 4) return up[3] >= '0' && up[3] <= '9';
+    unsigned char a = (unsigned char)part[3], b = (unsigned char)part[4];
+    return a == 0xC2 && (b == 0xB9 || b == 0xB2 || b == 0xB3);
+}
+
+#define TITLE_ID "0100453019aa8000"   // Xenoblade Chronicles X: Definitive Edition (installer/mod_layout.py TITLE_ID)
+
+// Whether a path part is a Switch title id: 16 hex digits.
+static int title_id(const char *part) {
+    if (strlen(part) != 16) return 0;
+    for (int i = 0; i < 16; i++)
+        if (!isxdigit((unsigned char)part[i])) return 0;
+    return 1;
+}
+
+// An entry name split into its parts ('\' read as '/'), and its last "romfs" part.
 typedef struct { char buf[1024]; char *part[128]; int n, romfs; } Parts;
 
-// 1: a file; 0: a directory or an empty name (skip); -1: unsafe (refuse the zip): absolute, "..", a drive letter.
+// 1: a file; 0: a directory (skip); -1: a name the managers may not write, which refuses the zip; -2: more than 128
+// parts (no mod's file is that deep; 1023 bytes allow 512). The rule of Setup
+// (installer/archive.py and installer/unpack.c, safe_name): valid UTF-8, not empty or absolute, no control character
+// or one of : < > " | ? * (so no drive letter), no empty, "." or ".." part, no part ending in a dot or space (Windows
+// drops that end, so two names could become one) and no device name (CON, aux.bdat).
 static int split_name(const char *name, Parts *s) {
     size_t n = strlen(name);
-    if (!n || n >= sizeof s->buf) return n ? -1 : 0;
-    for (size_t i = 0; i <= n; i++) s->buf[i] = name[i] == '\\' ? '/' : name[i];
-    if (s->buf[0] == '/' || s->buf[n - 1] == '/') return s->buf[0] == '/' ? -1 : 0;   // absolute, or a directory
+    if (!n || n >= sizeof s->buf || !utf8_ok(name)) return -1;
+    for (size_t i = 0; i <= n; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (i < n && (c < 0x20 || strchr(":<>\"|?*", c))) return -1;
+        s->buf[i] = c == '\\' ? '/' : (char)c;
+    }
+    int dir = 0;
+    while (n && s->buf[n - 1] == '/') s->buf[--n] = 0, dir = 1;   // a folder may end in '/'
+    if (!n || s->buf[0] == '/') return -1;
     s->n = 0;
     s->romfs = -1;
     for (char *p = s->buf, *e; p; p = e ? e + 1 : NULL) {
         e = strchr(p, '/');
         if (e) *e = 0;
-        if (!strcmp(p, "..") || (!s->n && strchr(p, ':'))) return -1;
-        if (!*p || !strcmp(p, ".")) continue;
-        if (s->n == 128) return -1;   // deeper than any mod's files
+        size_t len = strlen(p);
+        if (!len || p[len - 1] == '.' || p[len - 1] == ' ' || device_name(p)) return -1;
+        if (s->n == 128) return -2;
         if (!strcasecmp(p, "romfs")) s->romfs = s->n;
         s->part[s->n++] = p;
     }
-    return s->n ? 1 : 0;
+    return !dir;
 }
 
 // The parts [from, to) joined with '/', into out; 0 when they do not fit.
@@ -350,6 +406,11 @@ static int game_path(const Parts *s, char *out, size_t cap) {
     return join_parts(s, start, s->n, out, cap) ? 1 : -1;
 }
 
+// Case is compared in ASCII (strcasecmp) here and in the duplicate check, where Setup folds all of Unicode: folders
+// "Ä/romfs" and "ä/romfs" are one mod folder to Setup and two to this, which then keeps no root files, and files
+// "Ä.bdat" and "ä.bdat" that Setup refuses as the same file twice are both written (one over the other on Windows).
+// The game's paths and mod folders are named in ASCII.
+//
 // The path in the mod's own folder of a file whose first root_n parts are the zip's mod folder, into out, when the
 // game reads it there (MOD_ROOT; installer/mod_layout.py, mod_root_path), in the game's spelling: "Cheats/a.txt" ->
 // "cheats/a.txt". 0 when it is not one.
@@ -424,6 +485,7 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
             name[nlen] = 0;
             p += 46 + nlen + xlen + clen;
             int kind = split_name(name, s);
+            if (kind == -2) { err = "the zip has a path that is too long"; break; }
             if (kind < 0 || ((attr >> 16) & 0170000) == 0120000 || memchr(name, 0, nlen)) {
                 err = "the zip has an unsafe entry";
                 break;
@@ -431,6 +493,12 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
             if (!kind) continue;
             if (pass == 0) {
                 if (s->romfs < 0) continue;
+                // a folder above the romfs folder named with another game's title id: as installer/mod_layout.py,
+                // from_romfs, refuses (Atmosphere's layout is atmosphere/contents/<title id>/romfs)
+                for (int k = 0; k < s->romfs && !err; k++)
+                    if (title_id(s->part[k]) && strcasecmp(s->part[k], TITLE_ID))
+                        err = "the zip is a mod for another game";
+                if (err) break;
                 char here[1024];
                 if (!join_parts(s, 0, s->romfs, here, sizeof here)) {
                     err = "the zip has a path that is too long";

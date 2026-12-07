@@ -19,7 +19,8 @@ still there when they are turned on again.
 - **Survey rewards:** a `SEG_ExploreReward` row whose `flag_index` is `0x8000` (32768) or more keeps its claimed mark
   in the mod state. The game's rows use 1 to 260.
 - **mod.json**, at the top of the mod's folder (`mods/<id>/mod.json`, next to `romfs/`; in an archive, beside its
-  `romfs/` folder, where Setup takes it from: [installer.md](installer.md)), names what the mod uses:
+  `romfs/` folder, where Setup and the game's Mods tab take it from: [installer.md](installer.md)), names what the mod
+  uses:
 
   ```json
   {
