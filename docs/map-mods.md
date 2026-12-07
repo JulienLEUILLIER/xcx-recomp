@@ -94,7 +94,8 @@ numbers (`PTCH`). New ground is static bodies added to the scene's body array, e
 `make --coli <edited .wihkar>` (the game's copy of the same file in the `--game` folder, as `<name>.wihkar`,
 `map__mapcoli__<name>.wihkar` or `mapcoli/<name>.wihkar`, in any case) finds the body array by its Havok type
 (`hknpPhysicsSystemData::ExtendedBodyCinfo`), then the bodies the edit adds and the game bodies it changes, and writes
-them as `bodies-<name>.bin` with its two lines. A changed game body is replaced whole: moved or turned (its position and
+them as `bodies-<name>.bin` with its two lines. A changed game body's record is replaced as a whole at load (`make`
+ships only the bytes the mod changes, see below): moved or turned (its position and
 rotation), pointed at a new shape the mod brings, or moved out of the world to take that ground away. `make` accepts an
 edit only when building the file back from the game's copy and the bodies gives exactly the edited file; an edit of the
 game's own shapes (their triangles) can't be pieces, and `make` says so (ship that file whole).
@@ -105,16 +106,52 @@ each mod's shapes go to the end, and each changed game body takes the record of 
 bodies never clash, so two island mods on one collision file both keep their ground; a game body two mods change is the
 higher mod's, and the lower mod's change to it is left out (the log and the Mods tab say so).
 
-A bodies file: `XCXB`, then little-endian u32s: 2 (the version), the body array's item, its element size, the number of
-added bodies, of new items, of pointer fields, the shapes' size, and the number of changed game bodies; then the added
-body records, the changed game bodies' numbers and their records, the new items (type | flags << 24, region 0 or 1,
+A bodies file: `XCXB`, then little-endian u32s: the version (2 or 3), the body array's item, its element size, the
+number of added bodies, of new items, of pointer fields, the shapes' size, and the number of changed game bodies
+(version 3: then the size of their runs); then the added body records, the changed game bodies' numbers and their
+changes, the new items (type | flags << 24, region 0 or 1,
 offset, count), the pointer fields (patch type, region, offset, item; bit 31 set for one of the file's own new items)
 and the shapes. Region 0 is the added records, 1 the shapes, 2 the changed game bodies' records. The body array holds at
 least one game body, the element size is a multiple of 16 (so the game's data after the array keeps its alignment) and
-every pointer field is 8-aligned inside its region. A changed game body's pointer fields are the game's: a region 2
+every pointer field is 8-aligned inside its region. A file changes at most as many game bodies as the array holds,
+each once. A changed game body's pointer fields are the game's: a region 2
 field is one the game's patch lists hold, of the same patch type, and every other pointer field of the record names one
-of the game's objects. Type numbers (of the new items and pointer fields) are taken as written: `make` takes them from
+of the game's objects. A changed game body's change is its whole record in version 2. In version 3, which `make`
+writes whenever a game body changes, it is only the bytes the mod changes: per changed body a u32 count of runs, then
+per run a u16 offset, a u16 length and the bytes, padded to 4. Runs are in order and inside the record. At load they
+are written over the player's own record of that body, so the mod ships its new position, rotation or shape and
+nothing of the game's record; region 2 offsets are offsets into those rebuilt records. A file with no changed game
+body stays version 2. A build that reads only version 2 leaves out the pieces of a mod with a version 3 file ("a newer
+bodies format"), and that mod's whole files still load. Type numbers (of the new items and
+pointer fields) are taken as written: `make` takes them from
 the edited file, whose type table must be the game's.
+
+### Collision written from fields
+
+A mod's new ground should carry only the mod's own numbers and triangles, so the tools write every Havok record from
+its fields instead of copying a game record and changing it:
+
+- `tools/havok_mesh.py`: `build(triangles, tag)` makes an `hknpMeshShape` (sections of up to 4 triangles, a bounding
+  tree per section and a 4-wide top tree) with its 160-byte header written field by field (type 7, dispatch 2, flags 4,
+  the shape key bits, no tag codec, a vertex scale of 512); `decode(data, offset)` reads one back.
+- `tools/havok_tag.py`: `body_record(shape, name, position, filter_info, rotation)` writes a static body
+  (`hknpBodyCinfo` plus the extended body's `attachedBody`) with every other field at "none" (no velocity, mass -1,
+  no motion properties, any body index); `add_bodies` adds one body per shape to a collision file, which `make` then
+  turns into a bodies file. The type and pointer numbers are looked up by name in the player's own file.
+
+A rule such as "no run of 8 bytes that also occurs in the game's file" can't judge Havok records. They are mostly
+format constants (mass -1.0, ids `0xffff`, `0x00ffffff` and `0x7fffffff`, a mesh's type and flags, scale 512.0), so a
+record written from scratch shares many such runs with every game file, and slot-order lists such as (0, 1, 2, 2, 3,
+4, ...) are common to any two meshes.
+
+`map_pieces.py provenance OUT --game GAME` checks instead what matters: that no field came from a game record. Each
+added body is decoded into the fields `body_record` sets and rebuilt from them; each mesh shape's header is rebuilt
+from its key bits and its array references. Equal bytes prove the record holds nothing else (no game body's material,
+quality, user data or other fields). A changed game body passes as version 3 runs, which hold only the mod's bytes;
+a version 2 file's whole game records fail (make it again). Shapes of any other type fail, since the writer makes
+mesh shapes only. What the check doesn't judge: the shapes' bytes other than the mesh headers (a mesh's triangles,
+sections and trees: the mod's own geometry) and the bytes of version 3 runs. `make` prints the same line for each collision file it writes, judged on the written
+file.
 
 ## Combining
 
@@ -146,8 +183,9 @@ the edited file, whose type table must be the game's.
   it is made against the game's copy, and the served file is built from that copy and every mod's pieces. The Mods tab
   names it: as a note when the mod also ships its own pieces of that file (the patch is for builds without map pieces),
   else as a warning; make the change pieces instead.
-- The region map (`zone/zone0001.atr`) is a whole file (or a file patch), not a piece: the higher mod's copy is used,
-  and its cells keep the region ids the mod wrote ([mod-ids.md](mod-ids.md), Limits).
+- The region map (`zone/zone0001.atr`) is not a piece: mods paint their cells of it with paint files, and two or more
+  mods' whole copies are painted together ([region-paint.md](region-paint.md)), with the region numbers each mod was
+  handed out ([mod-ids.md](mod-ids.md)).
 - Pieces hold no region ids (a region's place on the map is its cells in the region map), so the numbers
   [mod-ids.md](mod-ids.md) hands out leave pieces alone.
 
@@ -190,8 +228,8 @@ the next start, and the Mods tab says so.
   is right only while no higher mod adds entries to that table.
 - Two mods that change the same entry: the lower one's change is left out whole (no record-by-record merge of one
   placement chunk).
-- Collision as pieces covers added bodies and changed game bodies (whole records), not edits of the game's own shape
-  data: such an edit ships as a whole file, which then loads only while no used mod adds or changes bodies in that
+- Collision as pieces covers added bodies and changed game bodies (moved, turned, pointed at a new shape or taken
+  away), not edits of the game's own shape data: such an edit ships as a whole file, which then loads only while no used mod adds or changes bodies in that
   file.
 - The navmesh grids don't grow: a mod can add navmesh tiles only where a grid already has cells, so land far outside
   Mira's grids has no enemy pathing.
