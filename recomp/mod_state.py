@@ -112,9 +112,10 @@ def after(mod, address):
 
 def validate_patches(table):
     """Refuses an instruction patch where it would break a hook. At a patched site the generator emits the patch and no
-    after hook, not even while the patch's set is off, so the two after sites would stop keeping mod rows' reward marks
-    without a word. The claim's store right behind the second one must stay the store that hook works for. The entry
-    hooks are emitted ahead of the function's first instruction whether it is patched or not, so a patch there is fine."""
+    after hook, not even while the patch's set is off, so an after site would stop keeping mod rows' reward or
+    Collectopedia marks without a word. The claim's store right behind the claim's after site must stay the store that
+    hook works for. The entry hooks are emitted ahead of the function's first instruction whether it is patched or not,
+    so a patch there is fine."""
     for off in table.sites.get('main', {}):
         if off in AFTER or off == CLAIM_STORE:
             raise ValueError(f'Mod state: patch at the hooked site main+{off:#x}')

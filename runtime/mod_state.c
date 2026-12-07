@@ -508,15 +508,18 @@ static void read_manifest(const char *folder) {
             // a collectible or a Collectopedia reward of the mod's: its flag lives here, by the row's name
             int reward = e->table == TABLE_COLLECT_REWARD;
             if (!mod_ids_number(m.id, BDAT_ID_ROW, e->name, &num)) {
-                rt_log("mods: %s's row \"%s\" left out: it was given no number", m.id, e->name);
+                rt_log("mods: %s's row \"%s\" was given no number: its Collectopedia marks are kept by number under "
+                       "_undeclared", m.id, e->name);
                 continue;
             }
-            if (num <= (reward ? MOD_COLLECT_GAME_REWARDS : MOD_COLLECT_GAME_ROWS) || num > 0xffff) continue;   // a game row
+            // a game row keeps the game's flags; row numbers are 16-bit, so the second test only guards the id's room
+            if (num <= (reward ? MOD_COLLECT_GAME_REWARDS : MOD_COLLECT_GAME_ROWS) || num > 0xffff) continue;
             Decl d = {{0}, {0}, (uint8_t)(reward ? K_COLLECT_REWARD : K_COLLECT), 0, num};
             snprintf(d.owner, sizeof d.owner, "%s", m.id);
             if (snprintf(d.name, sizeof d.name, "%s/%s", reward ? "collect-reward" : "collect", e->name) >=
                 (int)sizeof d.name) {
-                rt_log("mods: %s's row \"%s\" left out: its name is too long for its Collectopedia flag", m.id, e->name);
+                rt_log("mods: %s's row \"%s\": its name is too long for its Collectopedia marks' names; they are "
+                       "kept by number under _undeclared", m.id, e->name);
                 continue;
             }
             decls = grow(decls, &capdecls, ndecls + 1, sizeof *decls);
@@ -524,6 +527,15 @@ static void read_manifest(const char *folder) {
             continue;
         }
         if (e->kind == BDAT_ID_ROW || e->kind == BDAT_ID_SITE) continue;   // the merge's alone
+        if (e->kind != BDAT_ID_REGION &&
+            (!strncmp(e->name, "collect/", 8) || !strncmp(e->name, "collect-reward/", 15))) {
+            // the names of the Collectopedia marks of the mod's rows (above): a flag or reward of that name would share
+            // their stored value
+            rt_log("mods: %s's %s \"%s\" is not kept by its name (names starting with collect/ and collect-reward/ "
+                   "are the Collectopedia marks' own): its values are kept by number under _undeclared", m.id,
+                   bdat_id_kind_name(e->kind), e->name);
+            continue;
+        }
         if (!mod_ids_number(m.id, e->kind, e->name, &num)) {
             rt_log("mods: %s's %s \"%s\" left out: it was given no number", m.id, bdat_id_kind_name(e->kind), e->name);
             continue;
@@ -612,7 +624,7 @@ static void val_set(const char *owner, const char *name, int runtime, uint32_t v
 
 // The (owner, name) of a mod id: its declaration, or "_undeclared" with the number, so nothing a mod sets is lost.
 static void name_of(uint8_t kind, uint32_t type, uint32_t id, char owner[64], char name[96]) {
-    if (kind == K_FLAG && id >= MOD_COLLECT_FLAG(0)) {   // a Collectopedia flag of a mod's row (mod_collect_flag)
+    if (kind == K_FLAG && id >= MOD_COLLECT_FLAG(0) && id < MOD_COLLECT_SET) {   // a mod row's Collectopedia mark
         int reward = id >= MOD_COLLECT_REWARD(0);
         uint32_t row = id - (reward ? MOD_COLLECT_REWARD(0) : MOD_COLLECT_FLAG(0));
         const Decl *d = decl_of(reward ? K_COLLECT_REWARD : K_COLLECT, 0, row);
@@ -703,7 +715,7 @@ int mod_flag_set(Cpu *c) {
     c->x[8] = old;   // the game's function leaves the old value in x8
     val_set(owner, name, 0, (uint32_t)c->x[2]);
     plat_mutex_unlock(&lock);
-    if (id >= MOD_COLLECT_FLAG(0) && old != (uint32_t)c->x[2])   // a mod row's Collectopedia mark: rare, worth a line
+    if (id >= MOD_COLLECT_FLAG(0) && id < MOD_COLLECT_SET && old != (uint32_t)c->x[2])   // a mod row's Collectopedia mark: rare, worth a line
         rt_log("mods: Collectopedia mark %s/%s = %u (kept in the mod state)", owner, name, (unsigned)(uint32_t)c->x[2]);
     return 1;
 }
