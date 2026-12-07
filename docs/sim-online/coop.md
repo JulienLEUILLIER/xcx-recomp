@@ -78,7 +78,11 @@ an option simulated online serves) or `SESSION_EXT` (an add-on's session). An ad
 with `online_ext_session(1)` / `online_ext_session(0)`; the log shows `sim online: external session began` and
 `... ended`. A simulated squad lasts until you go back to the title; an add-on's session ends when it says so.
 
-Three of the game's answers read it (`sim_connected`, `sim_user_ok`, `sim_squad_seconds_left` in
+Both can be on at once (Hybrid: Join Your Division, then the add-on's squad), and `online_session()` then reports the
+simulated one: `SESSION_SIM`. So an add-on asks `online_ext_on()` for "is my session on" (1 from
+`online_ext_session(1)` to `online_ext_session(0)`), and doesn't test for `SESSION_EXT`.
+
+Three of the game's answers read `online_session()` (`sim_connected`, `sim_user_ok`, `sim_squad_seconds_left` in
 `runtime/sim_online.c`): the online manager's "connected" and "same user" queries and the squad's time left. They say
 yes for either side's squad, so in Hybrid the game sees "in a squad" whichever side holds it, and doesn't post "squad
 will be disbanded" notices to an add-on's squad.
@@ -113,7 +117,8 @@ typedef struct {
 int  online_addon_register(const OnlineAddon *addon);  // at start, before the Online mode applies; 1 = accepted
 const OnlineAddon *online_addon(void);                 // the registered add-on, for #142's card hooks; NULL without one
 void online_ext_session(int on);                       // the add-on's squad began (1) or ended (0)
-int  online_session(void);                             // SESSION_NONE / SESSION_SIM / SESSION_EXT
+int  online_session(void);                             // SESSION_NONE / SESSION_SIM / SESSION_EXT, a simulated squad first
+int  online_ext_on(void);                              // 1 while the add-on's squad is on: what the add-on gates on
 ```
 
 What it does:
@@ -148,7 +153,7 @@ So the two never step on each other:
 |---|---|---|
 | Simulated online | `runtime/sim_online.c`, `runtime/sim_text.c`, `docs/sim-online/` | simulated online |
 | Its patch set | `recomp/patches-upd.txt`, set `sim_online` | simulated online |
-| The routing table | `runtime/online_route.c` (the table, `online_addon_register`, `online_addon`, `online_coop_available`), `runtime/sim_online.c` (`online_owners_init`, `online_session`, `online_ext_session`), the `OnlineAddon` struct and the `OPT_*` / `OWN_*` / `SESSION_*` enums in `runtime/host.h` | shared: changed together |
+| The routing table | `runtime/online_route.c` (the table, `online_addon_register`, `online_addon`, `online_coop_available`), `runtime/sim_online.c` (`online_owners_init`, `online_session`, `online_ext_session`, `online_ext_on`), the `OnlineAddon` struct and the `OPT_*` / `OWN_*` / `SESSION_*` enums in `runtime/host.h` | shared: changed together |
 | The overlap check | `tests/sim_online_hooks_test.py` | simulated online; reads co-op's catalog |
 | Native screen hooks (#142) | its pull request's files | co-op |
 | Co-op's add-on | its own folder, its native provider and Lua mod | co-op |

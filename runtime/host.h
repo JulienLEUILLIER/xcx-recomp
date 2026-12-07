@@ -364,6 +364,7 @@ int online_route_apply(void);                               // online_route.c, o
 enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
 int online_session(void);                                   // who holds the squad session now (SESSION_*)
 void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
+int online_ext_on(void);                                    // an external owner's session is on, whatever online_session says
 int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value

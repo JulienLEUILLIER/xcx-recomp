@@ -29,8 +29,9 @@ enum { SIM_SLOTS = 0x400, SIM_NSLOTS = 32 };   // patch page +0x400..+0x4ff: hos
 _Static_assert(SIM_SLOTS + 8 * SIM_NSLOTS <= 0x1000, "the simulated online slots must fit on the patch page");
 
 static int sim_set = -1, join_on_load, leave_after_s;
-// The squad state: written by the game's online manager calls and the controller poll, read by them and by a co-op
-// add-on's thread (online_session), so read and written whole with relaxed atomics.
+// The squad state: written by the game's online manager calls, the controller poll and a co-op add-on
+// (online_ext_session), read by them and by the add-on's thread (online_session, online_ext_on), so read and
+// written whole with relaxed atomics.
 static int joined, connected_seen, ext_session;
 static uint64_t joined_at;
 #define GET(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
@@ -221,8 +222,10 @@ static void online_owners_init(void) { rt_patch_switch(sim_set, online_route_app
 int sim_owns(int opt) { return sim_online_active() && online_owner(opt) == OWN_SIM; }
 
 // Who holds the squad session: ours (joined through one of our options) or an external owner's, which says so
-// through online_ext_session. Every "are we in a squad" question should go through here as owners mix.
+// through online_ext_session. Every "are we in a squad" question should go through here as owners mix. With both on
+// (Hybrid) it reports ours, so an add-on asks online_ext_on whether its own session is on.
 int online_session(void) { return GET(joined) ? SESSION_SIM : GET(ext_session) ? SESSION_EXT : SESSION_NONE; }
+int online_ext_on(void) { return GET(ext_session); }
 void online_ext_session(int on) {
     if (__atomic_exchange_n(&ext_session, !!on, __ATOMIC_RELAXED) != !!on)
         rt_log("sim online: external session %s", on ? "began" : "ended");

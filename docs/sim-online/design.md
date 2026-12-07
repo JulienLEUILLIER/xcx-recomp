@@ -34,8 +34,8 @@ the game, to simulated online, or to an external add-on such as a co-op mod. A h
 starts with `sim_owns(option)`; an option that isn't ours gets the game's offline answer (a failed request, a "no"), so
 an add-on hooking the screens above can take it. Three sites serve no single option and apply whoever holds the squad
 ([coop.md](coop.md#the-routing-table)). Without an add-on, Co-op and Hybrid fall back to Simulated with a log line.
-`online_session()` is the one answer to "is the player in a squad, and whose". The table and the registration call are
-in [coop.md](coop.md).
+`online_session()` is the one answer to "is the player in a squad, and whose" (a simulated squad first). The table and
+the registration call are in [coop.md](coop.md).
 
 In this part simulated online serves two options, Connect to Server and Join Your Division. The rest stay the game's
 unless an add-on registers them. Later parts add options to the list of those simulated online serves.
