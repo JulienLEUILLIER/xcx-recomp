@@ -165,9 +165,12 @@ exact, a local number only where the census knows the column.
 - Only data tables and the world raster are rewritten. The raster `zone/zone0001.atr`, whose cells hold region ids, is
   painted with the numbers given: a mod's paint files and whole copy name its regions by name or by their own numbers
   ([region-paint.md](region-paint.md)). Other files that hold these numbers, as a whole copy or a file patch (`.xpatch`,
-  [file-patches.md](file-patches.md)), are used as the mod has them (the zone table `gimmick/world_info.bin`; a zone's
-  placement files; map files, whole or as pieces; a patch of the raster): a moved region keeps its old id there, and
-  two mods with the same such file still clash by priority.
+  [file-patches.md](file-patches.md)), are used as the mod has them (the zone table `gimmick/world_info.bin`; map
+  files, whole or as pieces; a patch of the raster): a moved region keeps its old id there, and two mods with the same
+  such file still clash by priority. A zone's placement files are combined label by label
+  ([placement-files.md](placement-files.md)), the numbers in a whole copy kept as they are (a patch of a placement file
+  that is not combined is used as it is, its numbers too); a spawn group written as JSON names a mod's enemy row as
+  `"@row:<name>"`.
 - One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 252 tables; past either, the
   rest get no number, with a line. A row name is one name across tables (`@row:` names no table).
 - The records file is per profile (per game folder). A save copied to another computer with another records file may

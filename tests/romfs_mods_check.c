@@ -1,6 +1,7 @@
 // runtime/romfs_mods.c's "what changed since start-up" on its own, for tests/romfs_mods_test.py, which makes a mods
 // folder (XCX_MOD_DIR) with mods a and b, each with a copy of bdat/x.bdat, both on. The game reading the table is
-// romfs_mod_file; the Mods tab looking at the files is romfs_mods_check_files. Checks that mod files are looked at
+// romfs_mod_file; the Mods tab looking at the files is romfs_mods_check_files. Placement files (gimmick/...) are
+// claimed only when the combine (a stub here) serves one, or a mod has the file whole. Checks that mod files are looked at
 // only after a list change and when the Mods tab asks (never on the game's own timer), that one look serves every
 // row, that bdat_merge_auto waits until the files have stayed put, and that a merge made ahead isn't made again and
 // again. Then the rules between file patches and whole copies (the test's mods hold f/...; a above b). Prints
@@ -8,7 +9,16 @@
 #include <stdarg.h>
 #include "../runtime/romfs_mods.c"
 
-void rt_log(const char *fmt, ...) { (void)fmt; }
+// the log's lines, kept to look for one: the last of those about patches of placement files
+static char gimk_patch_line[600];
+void rt_log(const char *fmt, ...) {
+    char line[600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (strstr(line, "patch(es) of placement files")) snprintf(gimk_patch_line, sizeof gimk_patch_line, "%s", line);
+}
 void rt_mods_shutdown(void) {}   // the platform file's exit path
 // the test hooks are off here (XCX_ROMFS_TRACE's call sits behind TEST_HOOKS_ON())
 int g_test_hooks;
@@ -29,6 +39,23 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
             snprintf(served_json[k][x], sizeof served_json[k][x], "%s", mods[k].json[x]);
     }
     return 0;
+}
+// Placement files: combined (a made-up path) only for the location file, as if the others could not be; what the
+// combine was given is kept for the checks.
+static int whole_calls, whole_n, whole_full, whole_json;
+int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
+                           size_t cap) {
+    (void)mount;
+    whole_calls++;
+    whole_n = n;
+    whole_full = whole_json = 0;
+    for (int k = 0; k < n; k++) {
+        whole_full += mods[k].full != NULL;
+        whole_json += mods[k].njson;
+    }
+    if (!strstr(key, "locationdata")) return 0;
+    snprintf(out, cap, "combined/%s", key);
+    return 1;
 }
 // No mod.json hand-out here (runtime/mod_ids.c): only moved_mod's numbers move, of the kinds asked last.
 static const char *moved_mod;
@@ -170,9 +197,42 @@ int main(void) {
     wait_merge();
     verify(prepared == 3, "merged once it stayed put");
 
+    // placement files (a has gimmick/1501's location and npc files whole, b their records as JSON, and records for
+    // 1502's npc file that no mod has whole): claimed only with a file to serve
+    char out[ROMFS_MOD_PATH_CAP];
+    int got = romfs_mod_file("rom:/gimmick/1501/arrangement_locationdata.gimk", out, sizeof out);
+    verify(got && !strcmp(out, "combined/gimmick/1501/arrangement_locationdata.gimk"), "a placement file is combined");
+    verify(whole_n == 2 && whole_full == 1 && whole_json == 1, "from a's whole copy and b's records");
+    int calls = whole_calls;
+    romfs_mod_file("rom:/gimmick/1501/arrangement_locationdata.gimk", out, sizeof out);
+    verify(whole_calls == calls, "and served from the memo at the next open");
+    got = romfs_mod_file("rom:/gimmick/1501/arrangement_npcpopdata.gimk", out, sizeof out);
+    verify(got && strstr(out, "a/romfs/gimmick/1501/arrangement_npcpopdata.gimk"), "one not combined is a's whole copy");
+    got = romfs_mod_file("rom:/gimmick/1502/arrangement_npcpopdata.gimk", out, sizeof out);
+    verify(!got && whole_n == 1 && whole_json == 1, "records alone, not combined: not claimed (the game's own copy)");
+    static const char p1[] = "rom:/gimmick/1501/arrangement_locationdata.gimk",
+                      p2[] = "rom:/gimmick/1502/arrangement_npcpopdata.gimk";
+    uint64_t list = (uint64_t)(uintptr_t)"archive";
+    verify(romfs_mod_declines(list, (uint64_t)(uintptr_t)p1) != list, "the archive is told a combined one is a mod's");
+    verify(romfs_mod_declines(list, (uint64_t)(uintptr_t)p2) == list, "and keeps one that can't be served");
+    got = romfs_mod_file("rom:/gimmick/1501/arrangement_locationdata/r.json", out, sizeof out);
+    verify(got && strstr(out, "b/romfs/gimmick/1501/arrangement_locationdata/r.json"), "a records file is a mod's file");
+    // a placement file's patch: served as any file's while no combine runs; left out of one, and named in the log at
+    // the list's rebuild: a's patch of 1501's location file (combined above from a's whole copy and b's records; in
+    // one mod the patch would win) and a's patch of 1504's item file (a and b have it whole, no records)
+    got = romfs_mod_file("rom:/gimmick/1503/arrangement_npcpopdata.gimk", out, sizeof out);
+    verify(got && !strcmp(out, "patched:a:gimmick/1503/arrangement_npcpopdata.gimk"),
+           "a placement file no mod combines takes a mod's patch");
+    // (this check's combine makes only location files: 1504's fails, as a real one can)
+    got = romfs_mod_file("rom:/gimmick/1504/arrangement_itempopdata.gimk", out, sizeof out);
+    verify(got && whole_n == 2 && strstr(out, "a/romfs/gimmick/1504/arrangement_itempopdata.gimk"),
+           "two mods' whole copies go to the combine; when it fails, the top whole copy, not the patch beside it");
+    verify(strstr(gimk_patch_line, "2 file patch(es) of placement files not used") &&
+               strstr(gimk_patch_line, "gimmick/1501/arrangement_locationdata.gimk.xpatch") &&
+               strstr(gimk_patch_line, "gimmick/1504/arrangement_itempopdata.gimk.xpatch"),
+           "the patches of combined placement files are named in the log");
     // file patches against whole copies, a above b: the higher mod's file wins whichever kind it is; in one mod the
     // patch wins; a patch that can't be served leaves the next whole copy, or the game's own when there is none
-    char out[ROMFS_MOD_PATH_CAP];
     verify(romfs_mod_file("rom:/f/whole.bin", out, sizeof out) && ends(out, "/a/romfs/f/whole.bin"),
            "a higher mod's whole copy wins over a lower mod's patch");
     verify(romfs_mod_file("rom:/f/p.bin", out, sizeof out) && !strcmp(out, "patched:a:f/p.bin") && patch_lower == 0,
@@ -223,7 +283,7 @@ int main(void) {
     verify(lookup("zone/zone0001.atr", NULL, 0, NULL) == 1, "the raster is a mod file");
     plat_mutex_unlock_shared(&lock);
     out[0] = 0;
-    int got = romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out);
+    got = romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out);
     verify(!strcmp(served_key, "zone/zone0001.atr") && served_n == 2, "the raster is merged from both mods");
     verify(!served_full[0] && served_njson[0] == 1 && strstr(served_json[0][0], "/a/romfs/zone/zone0001/land.json"),
            "a: its paint file, no whole copy");
