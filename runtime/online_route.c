@@ -1,5 +1,5 @@
 // Who serves each Online option (docs/sim-online/coop.md): the routing table simulated online and a co-op add-on share.
-// The Online row (xcx.ini online_mode) picks a mode at start: Off (the game's online as shipped), Simulated (the
+// The Online row (xcx.ini online_mode) picks a mode at start: Off (the default: the game's online as shipped), Simulated (the
 // options simulated online answers), Co-op (the add-on serves what it registered) or Hybrid (the add-on serves what it
 // registered except Connect to Server and Join Your Division, which stay simulated, as does the rest). The mode fills a
 // table of owners once, at start; simulated online's host functions ask it first (sim_online.c sim_owns), and an option
@@ -85,20 +85,20 @@ void online_route_close(void) {
 const OnlineAddon *online_addon(void) { return addon_on ? &addon : NULL; }
 int online_coop_available(void) { return addon_on; }
 
-// The Online mode setting as written (ONLINE_*), before the add-on check: online_mode, Simulated when it is unset or
+// The Online mode setting as written (ONLINE_*), before the add-on check: online_mode, Off when it is unset or
 // not one of the four values. The F1 menu's row reads it here too, so it shows what a start would run.
 int online_mode_setting(void) {
     const char *m = cfg_get("XCX_ONLINE_MODE");
     for (int i = 0; m && *m && i < 4; i++)
         if (!strcmp(m, mode_names[i])) return i;
-    return ONLINE_SIMULATED;
+    return ONLINE_OFF;
 }
 
 int online_route_apply(void) {
     int mode = online_mode_setting();
     const char *set = cfg_get("XCX_ONLINE_MODE");
     if (set && *set && strcmp(set, mode_names[mode]))
-        rt_log("sim online: online mode %s is not off, simulated, coop or hybrid: simulated", set);
+        rt_log("sim online: online mode %s is not off, simulated, coop or hybrid: off", set);
     plat_mutex_lock(&route_lock);   // after this, addon and addon_on don't change (a later registration is refused)
     if ((mode == ONLINE_COOP || mode == ONLINE_HYBRID) && !addon_on) {
         rt_log("sim online: online mode %s needs the co-op add-on, which is not present: simulated", mode_names[mode]);

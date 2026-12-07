@@ -166,16 +166,17 @@ int main(void) {
     CHECK(online_addon_register(&a) == 0 && !online_addon());
     for (int o = 0; o < OPT_COUNT; o++) CHECK(online_owner(o) == OWN_GAME);
 
-    // No online_mode, or one that isn't one of the four: Simulated, the row's default (logged when it was set to
+    // No online_mode, or one that isn't one of the four: Off, the row's default (logged when it was set to
     // something else); the menu row (online_mode_setting) shows what a start runs.
     reset(NULL);
     unknown_logged = 0;
-    CHECK(online_mode_setting() == ONLINE_SIMULATED);
-    CHECK(online_route_apply() == 1 && online_mode() == ONLINE_SIMULATED && !unknown_logged);
+    CHECK(online_mode_setting() == ONLINE_OFF);
+    CHECK(online_route_apply() == 0 && online_mode() == ONLINE_OFF && !unknown_logged);
+    for (int o = 0; o < OPT_COUNT; o++) CHECK(online_owner(o) == OWN_GAME);
     reset("bogus");
-    CHECK(online_mode_setting() == ONLINE_SIMULATED);
+    CHECK(online_mode_setting() == ONLINE_OFF);
     unknown_logged = 0;
-    CHECK(online_route_apply() == 1 && online_mode() == ONLINE_SIMULATED && unknown_logged);
+    CHECK(online_route_apply() == 0 && online_mode() == ONLINE_OFF && unknown_logged);
     reset("hybrid");
     CHECK(online_mode_setting() == ONLINE_HYBRID);   // as set: the add-on check is online_route_apply's
 

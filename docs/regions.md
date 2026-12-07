@@ -28,7 +28,8 @@ This section lists what the game reads for a region, not how a mod delivers it: 
 reads rows by id in the data the game loaded, whatever put them there ([installer.md](installer.md) and
 [bdat-merge.md](bdat-merge.md) cover how mods reach that data).
 
-- **Region map**: the region's id on its cells in the world's region map, `zone/zone0001.atr`.
+- **Region map**: the region's id on its cells in the world's region map, `zone/zone0001.atr` (a mod paints its cells
+  with a paint file: [region-paint.md](region-paint.md)).
 - **Region list rows**: a row for the region in `FLD_FieldNameList` (its name, a name condition, the field it lies in,
   and its discovery flag `flg`), and rows with its id in `MNU_ZoneNameConvert`, `FLD_WeatherRefer` and
   `FLD_ZoneEnvSe`. The region list is read by position (row = id - 1), so a far region needs the rows up to its id.

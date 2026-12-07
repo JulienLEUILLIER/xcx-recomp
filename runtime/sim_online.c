@@ -10,7 +10,7 @@
 // picks a squad (Quick Assignment's request, main+0x4de270), after which the manager's "connected" queries say yes.
 // Leaving: back at the title (the world unloads); the game's own disconnect is still to find.
 //
-// The switch: the Online mode row (xcx.ini online_mode, the F1 menu's Game tab; default Simulated). Off leaves the
+// The switch: the Online mode row (xcx.ini online_mode, the F1 menu's Game tab; default Off). Off leaves the
 // game's online code as shipped. Read at start only, like the game's text file our wording goes in (sim_text.c), so a
 // run is wholly simulated or wholly as shipped, never half of each.
 #include "cfg.h"

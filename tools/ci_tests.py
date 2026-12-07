@@ -76,8 +76,8 @@ LEFT_OUT = [
     ('tests/controller_keyboard_check.py', BOTH, 'links against a native build of the game'),
     ('tests/achievements_fake_launcher.py', BOTH, 'starts xcx.exe'),
     ('tests/cfg_rows_identity.py', BOTH, 'a check run by hand against a revision given on its command line'),
-    ('tests/bdat_merge_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, file_patch_test.py',
-     BOTH,
+    ('tests/bdat_merge_test.py, region_paint_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, '
+     'gimk_merge_test.py, file_patch_test.py', BOTH,
      'run by Data table merge tests'),
     ('tests/mods_archive_test.py, mods_library_test.py, mods_manager_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/day_length_test.py, battle_results_test.py, battle_music_test.py, region_book_test.py, menu_text_test.py, '
@@ -90,6 +90,7 @@ LEFT_OUT = [
      'run by Mod manager tests'),
     ('tests/shader_census_test.py', BOTH, 'run by Shader census tests (it needs lz4)'),
     ('tests/map_overlay_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/havok_writer_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/appendage_glyph_test.py', WINDOWS, 'its fixtures are POSIX only'),
     # Fail on the runners with master as it is; each goes back in with its fix.
     ('tests/excl_mt.py', BOTH, "fails on master: its ABA cases expect stx to fail after another thread wrote X->Y->X; "

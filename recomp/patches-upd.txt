@@ -536,7 +536,7 @@ set ddkeys XCX_DD_KEYS_PATCH 0
 site ddkeys main 988c80 a9402c09 a9402c09 @page:x10 f904b549
 
 
-# Simulated online (runtime/sim_online.c; switched at start by the Game tab's Online mode row, default Simulated):
+# Simulated online (runtime/sim_online.c; switched at start by the Game tab's Online mode row, default Off):
 # the game's online manager answers from host stand-ins, so Connect to Server and the squad screens work with no
 # server. The online page (main+0x7162dc, every frame) starts its state machine only when main+0xc8860 (the online
 # manager is up) says yes, and otherwise parks in state 0x1b.

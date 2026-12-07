@@ -11,8 +11,8 @@
 // - a new name gets the number its files use when that is free, else the first free one of its kind; mods higher in
 //   priority are served first, so of two mods new to the records that picked the same numbers, the lower one moves
 //   (a name already recorded keeps its number, whatever the priority);
-// - a region's own number comes before a record of a mod that is off: other files (the world raster) keep a mod's own
-//   region ids, so the mod that is on keeps its land; the one that is off moves when it comes back;
+// - a region's own number comes before a record of a mod that is off: other files (the zone table, placement files)
+//   keep a mod's own region ids, so the mod that is on keeps its land; the one that is off moves when it comes back;
 // - records of a mod that is on for names its mod.json no longer declares are dropped (a renamed name takes its
 //   number back);
 // - region ids 80, 90 and 100 are never handed out (the game's zone table, gimmick/world_info.bin, keys story
@@ -555,12 +555,12 @@ BdatId *mod_ids_of(const char *mod, int *n) {
     return out;
 }
 
-int mod_ids_moved(const char *mod) {
+int mod_ids_moved(const char *mod, uint32_t kinds) {
     ids_refresh();
     plat_mutex_lock(&ids_lock);
     int i = ids_find(mod, 1), moved = 0;
     for (int d = 0; i >= 0 && d < ids_man[i].n; d++)
-        moved |= ids_man[i].decls[d].has_local && ids_nums[i][d] != UINT32_MAX &&
+        moved |= (kinds >> ids_man[i].decls[d].kind & 1u) && ids_man[i].decls[d].has_local && ids_nums[i][d] != UINT32_MAX &&
                  ids_nums[i][d] != ids_man[i].decls[d].local;
     plat_mutex_unlock(&ids_lock);
     return moved;

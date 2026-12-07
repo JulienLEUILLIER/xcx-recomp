@@ -85,7 +85,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_PRIORITY] = "Mod priority",
     [UI_MODS_PRIORITY_NOTE] = "Game-file mods that are on, highest priority first. Where two have the same file, the "
                               "higher one's copy is used. Data tables (bdat) that several of them change are merged, "
-                              "and where two set the same value the higher one's is kept.",
+                              "and where two set the same value the higher one's is kept. The world's region map is "
+                              "painted the same way: every mod's cells, the higher one's where two paint the same cell.",
     [UI_MODS_IDS] = "Numbers given to content mods (moved ones in yellow, names that got none in orange; kept in mod-ids.txt in the profile folder)",
     [UI_MODS_UP] = "Up",
     [UI_MODS_DOWN] = "Down",
@@ -287,6 +288,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_HUE] = "Highlight hue",
     [UI_MENU_HDR_HUE_DESC] = "How far bright colours turn towards white as they do in SDR (sun, fire, glowing armour); "
                              "0 keeps them saturated.",
+    [UI_MENU_HDR_GAMMA] = "Shadow curve",
+    [UI_MENU_HDR_GAMMA_DESC] = "How the game's SDR colours become light. 2.2 gamma matches how SDR monitors show them; "
+                               "sRGB lifts dark tones, which looks washed out.",
+    [UI_MENU_HDR_GAMMA_22] = "2.2 gamma",
+    [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
 
     [UI_MENU_FPS_LIMIT] = "Frame rate limit",
     [UI_MENU_FPS_LIMIT_DESC] = "The most frames per second the game draws; the game's clock follows it. Above 60 is "
@@ -664,7 +670,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_PRIORITY_NOTE] = "Включённые моды файлов игры, сначала с наивысшим приоритетом. Если у двух модов есть "
                               "один и тот же файл, используется копия того, что выше. Таблицы данных (bdat), которые "
                               "меняют несколько модов, объединяются, а если два мода задают одно значение, остаётся "
-                              "значение того, что выше.",
+                              "значение того, что выше. Карта регионов мира раскрашивается так же: клетки всех модов, "
+                              "а если два мода красят одну клетку, остаётся клетка того, что выше.",
     [UI_MODS_UP] = "Выше",
     [UI_MODS_DOWN] = "Ниже",
     [UI_MODS_MERGES] = "Таблицы данных, объединённые при запуске игры (все строки есть в отчёте рядом с объединённым файлом, в папке bdat-merge профиля)",
@@ -861,6 +868,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_HUE] = "Оттенок бликов",
     [UI_MENU_HDR_HUE_DESC] = "Насколько яркие цвета уходят в белый, как в SDR (солнце, огонь, светящаяся броня); "
                              "0 оставляет их насыщенными.",
+    [UI_MENU_HDR_GAMMA] = "Кривая теней",
+    [UI_MENU_HDR_GAMMA_DESC] = "Как SDR-цвета игры переводятся в свет. Гамма 2.2 совпадает с тем, как их показывают "
+                               "SDR-мониторы; sRGB высветляет тёмные тона, картинка выглядит блёклой.",
+    [UI_MENU_HDR_GAMMA_22] = "Гамма 2.2",
+    [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
 
     [UI_MENU_FPS_LIMIT] = "Ограничение частоты кадров",
     [UI_MENU_FPS_LIMIT_DESC] = "Наибольшее число кадров в секунду; часы игры идут по нему. Выше 60 — экспериментальный "
@@ -1316,6 +1328,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_UI_DESC] = "HUD 和本菜单白色的亮度（尼特）。",
     [UI_MENU_HDR_HUE] = "高光色相",
     [UI_MENU_HDR_HUE_DESC] = "明亮颜色向白色偏移的程度，效果类似 SDR（太阳、火焰、发光装甲）；0 保持原有饱和度。",
+    [UI_MENU_HDR_GAMMA] = "阴影曲线",
+    [UI_MENU_HDR_GAMMA_DESC] = "游戏的 SDR 颜色转换为亮度的方式。2.2 伽马与 SDR 显示器的显示一致；sRGB 会提亮暗部，画面显得发灰。",
+    [UI_MENU_HDR_GAMMA_22] = "2.2 伽马",
+    [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
     [UI_MENU_FPS_LIMIT] = "帧率上限",
     [UI_MENU_FPS_LIMIT_DESC] = "游戏每秒最多绘制的帧数，游戏时钟也随它变化。高于 60 为实验性。",
     [UI_MENU_FPS_30] = "30 FPS",
@@ -1372,6 +1388,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS] = "战斗结算",
     [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
+    [UI_MENU_SIM_ONLINE_GROUP] = "在线",
+    [UI_MENU_SIM_ONLINE] = "在线模式",
+    [UI_MENU_SIM_ONLINE_DESC] = "模拟：无需服务器的在线游玩。“连接到服务器”（主菜单中的“在线”）会加入一个只存在于本机的小队。关：游戏原本的在线功能，无法连接。联机（与真实玩家一起游玩）和混合（所属军团小队为模拟，好友和私人小队为真人）将随联机插件推出，在此之前按模拟运行。重启后生效。",
+    [UI_MENU_ONLINE_OFF] = "关", [UI_MENU_ONLINE_SIMULATED] = "模拟", [UI_MENU_ONLINE_COOP] = "联机",
+    [UI_MENU_ONLINE_HYBRID] = "混合", [UI_MENU_ONLINE_SOON] = "即将推出",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
     [UI_MENU_MOTION] = "体感控制",
