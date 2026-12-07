@@ -150,8 +150,9 @@ start-up (the bdat tables, map pieces) needs a restart.
 
 Game-file mods keep their own flags and survey reward marks in a file next to each save slot, never in the game's save:
 [mod-state.md](mod-state.md). A game-file mod can also add map regions of its own, with hexagons, a survey rate, rewards
-and rows in the survey panels: [regions.md](regions.md). A file of the game's archive that a mod changes only a little
-can ship as a patch of the game's copy instead of the whole file: [file-patches.md](file-patches.md).
+and rows in the survey panels: [regions.md](regions.md), and one made step by step in
+[making-a-region-mod.md](making-a-region-mod.md). A file of the game's archive that a mod changes only a little can
+ship as a patch of the game's copy instead of the whole file: [file-patches.md](file-patches.md).
 
 The game's F1 menu has the same manager on its **Mods** tab (`runtime/mod_library.c`: WinHTTP downloads on Windows,
 curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout. Both write
