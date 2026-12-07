@@ -699,9 +699,12 @@ int mod_flag_set(Cpu *c) {
     init_once();
     name_of(K_FLAG, (uint32_t)c->x[0], id, owner, name);
     Value *v = val_of(owner, name, 0);
-    c->x[8] = v ? v->value : 0;   // the game's function leaves the old value in x8
+    uint32_t old = v ? v->value : 0;
+    c->x[8] = old;   // the game's function leaves the old value in x8
     val_set(owner, name, 0, (uint32_t)c->x[2]);
     plat_mutex_unlock(&lock);
+    if (id >= MOD_COLLECT_FLAG(0) && old != (uint32_t)c->x[2])   // a mod row's Collectopedia mark: rare, worth a line
+        rt_log("mods: Collectopedia mark %s/%s = %u (kept in the mod state)", owner, name, (unsigned)(uint32_t)c->x[2]);
     return 1;
 }
 
