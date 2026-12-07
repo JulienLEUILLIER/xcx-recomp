@@ -1288,6 +1288,21 @@ static int cheat_clash_list(const int *rows, int nrows, char *out, size_t cap) {
     return n;
 }
 
+// How a cheat takes the until-restart mark: the button of the connected gamepad that the menu reads as X, by its own
+// label (X on top of a Switch-style pad, X or Square on the left of an Xbox or PlayStation pad in the Xbox layout, or a
+// rebound button), and a right-click; a right-click alone without a gamepad. Worked out once a frame for all rows.
+static const char *mark_how(void) {
+    static char buf[96];
+    static int frame = -1;
+    if (frame != ImGui::GetFrameCount()) {
+        frame = ImGui::GetFrameCount();
+        const char *b = binds_pad_button(B_X);
+        if (b) snprintf(buf, sizeof buf, menu_text(UI_CHEATS_MARK_PAD), b);
+        else snprintf(buf, sizeof buf, "%s", menu_text(UI_CHEATS_MARK_MOUSE));
+    }
+    return buf;
+}
+
 // The row of group g: Off, or the choice that is on. More than one can be on only where the cheats combine
 // (Movement Speed: the fastest acts, the last of the list), so the last one on is shown, and a pick switches the others
 // off. Clashing cheats are down to one at load already (cheats.c settle_clashes).
@@ -1301,8 +1316,9 @@ static void cheat_group_row(int g, const CheatGroupRows &gr) {
         if (cheats_row(gr.rows[g][k]).enabled) cur = k + 1;
     }
     char desc[2048];
-    int len = snprintf(desc, sizeof desc, "%s%s%s", menu_text(grp.desc), menu_text(UI_CHEATS_GROUP_NOTE),
-                       menu_text(UI_CHEATS_GROUP_SESSION_HINT));
+    int len = snprintf(desc, sizeof desc, "%s%s", menu_text(grp.desc), menu_text(UI_CHEATS_GROUP_NOTE));
+    if (len > 0 && len < (int)sizeof desc)
+        len += snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_GROUP_SESSION_HINT), mark_how());
     CheatRow c = cheats_row(gr.rows[g][cur ? cur - 1 : 0]);   // the cheat behind the choice (Off: the first)
     if (cur && len > 0 && len < (int)sizeof desc)   // by its name in the cheat list, which can say more
         len += snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_GROUP_NOW), c.name);
@@ -1428,7 +1444,7 @@ static void tab_cheats(float scale) {
                                                                   : UI_CHEATS_DESC));
         bool markable = runs && !c.master;
         if (markable && len > 0 && len < (int)sizeof desc)   // early: a long clash list below must not cut it off
-            len += snprintf(desc + len, sizeof desc - len, "%s", menu_text(UI_CHEATS_SESSION_HINT));
+            len += snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_SESSION_HINT), mark_how());
         if (len > 0 && len < (int)sizeof desc && c.state == CHEAT_UNSUPPORTED && *c.note)
             len += snprintf(desc + len, sizeof desc - len, "\n\n%s", c.note);
         if (len > 0 && len < (int)sizeof desc && c.buttons)

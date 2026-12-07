@@ -129,9 +129,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                              "for none. The choice applies at once and stays after a restart.",
     [UI_CHEATS_GROUP_NOW] = "\n\nCheat on: %s",
     [UI_CHEATS_SESSION_MARK] = "until restart",
-    [UI_CHEATS_SESSION_HINT] = "\n\nX (the top face button) or a right-click: on only until the game restarts; the next "
+    [UI_CHEATS_MARK_PAD] = "%s or a right-click",
+    [UI_CHEATS_MARK_MOUSE] = "A right-click",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s: on only until the game restarts; the next "
                                "start begins with it off. Again: it stays on after restarts.",
-    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\nX (the top face button) or a right-click: the cheat picked stays on only until "
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s: the cheat picked stays on only until "
                                      "the game restarts (while Off: the first value, on until the restart). Again: it "
                                      "stays on after restarts.",
     [UI_CHEATS_ALL_OFF] = "Turn all off",
@@ -713,9 +715,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                              "после перезапуска.",
     [UI_CHEATS_GROUP_NOW] = "\n\nВключён чит: %s",
     [UI_CHEATS_SESSION_MARK] = "до перезапуска",
-    [UI_CHEATS_SESSION_HINT] = "\n\nX (верхняя кнопка) или правый щелчок: чит включён только до перезапуска игры, "
+    [UI_CHEATS_MARK_PAD] = "%s или правый щелчок",
+    [UI_CHEATS_MARK_MOUSE] = "Правый щелчок",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s: чит включён только до перезапуска игры, "
                                "при следующем запуске он выключен. Ещё раз: остаётся включённым и после перезапуска.",
-    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\nX (верхняя кнопка) или правый щелчок: выбранный чит включён только до "
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s: выбранный чит включён только до "
                                      "перезапуска игры (если выключено: первое значение, до перезапуска). Ещё раз: "
                                      "остаётся включённым и после перезапуска.",
     [UI_CHEATS_ALL_OFF] = "Выключить все",
@@ -1797,8 +1801,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指修改同一段游戏代码，因此只能有一个生效：选择其一，或选择“关”全部关闭。切换立即生效，重启后仍保持。",
     [UI_CHEATS_GROUP_NOW] = "\n\n已开启的金手指：%s",
     [UI_CHEATS_SESSION_MARK] = "重启前有效",
-    [UI_CHEATS_SESSION_HINT] = "\n\nX（上方的按键）或右键单击：仅在游戏重启前开启，下次启动时为关。再按一次：重启后仍保持开启。",
-    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\nX（上方的按键）或右键单击：所选金手指仅在游戏重启前开启（为关时：开启第一个值，"
+    [UI_CHEATS_MARK_PAD] = "%s或右键单击",
+    [UI_CHEATS_MARK_MOUSE] = "右键单击",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s：仅在游戏重启前开启，下次启动时为关。再按一次：重启后仍保持开启。",
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s：所选金手指仅在游戏重启前开启（为关时：开启第一个值，"
                                      "重启前有效）。再按一次：重启后仍保持开启。",
     [UI_CHEATS_ALL_OFF] = "全部关闭",
     [UI_CHEATS_ALL_OFF_DESC] = "关闭两个列表中所有已开启的金手指：需按两次。金手指已设定的数值（资金、道具）保持不变。",
