@@ -119,6 +119,8 @@ with the rest of the map.
 
 `make --nav` writes the `grow` line when the edited header's grid 0 is bigger than the game's. It accepts the edit only
 when grid 0's size, far corner and long-range tables are exactly the game's grown that way.
+A build that doesn't know the `grow` line leaves such a mod's pieces out (`unknown line "grow"` in the log and the
+Mods tab); its other files, a whole navmesh pair among them, load as before.
 
 ## Collision
 
