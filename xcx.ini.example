@@ -138,7 +138,6 @@
 # shows the EXP for a second, then the window, then the notices once it is closed. Takes effect at once. Game version
 # 2.0.0 only.
 # battle_results = original
-
 # Online mode (the Game tab, group Online): simulated (default) lets Connect to Server join a squad that lives on this
 # computer, with no server; nothing connects to the internet. off leaves online play as the game has it. coop and
 # hybrid hand all or part of online play to a co-op add-on (docs/sim-online/coop.md); without one they run as
