@@ -49,6 +49,8 @@ __attribute__((weak)) int romfs_mods_auto_merge(void) { return 0; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int) {}
 __attribute__((weak)) int romfs_game_in_world(void) { return 0; }
 __attribute__((weak)) void modlib_reread_enabled(void) {}
+// runtime/mod_ids.c's Mods tab lines: no numbers handed out in this test
+__attribute__((weak)) int mod_ids_status(int, char *, size_t, int *) { return 0; }
 // runtime/map_overlay.c's Mods tab lines: no map pieces in this test
 __attribute__((weak)) int map_overlay_state(void) { return 0; }
 __attribute__((weak)) int map_overlay_line(int, char *, size_t, int *) { return 0; }

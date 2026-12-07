@@ -146,7 +146,10 @@ the edited file, whose type table must be the game's.
   it is made against the game's copy, and the served file is built from that copy and every mod's pieces. The Mods tab
   names it: as a note when the mod also ships its own pieces of that file (the patch is for builds without map pieces),
   else as a warning; make the change pieces instead.
-- The region map (`zone/zone0001.atr`) is a whole file, combined by the data table merge, not here.
+- The region map (`zone/zone0001.atr`) is a whole file (or a file patch), not a piece: the higher mod's copy is used,
+  and its cells keep the region ids the mod wrote ([mod-ids.md](mod-ids.md), Limits).
+- Pieces hold no region ids (a region's place on the map is its cells in the region map), so the numbers
+  [mod-ids.md](mod-ids.md) hands out leave pieces alone.
 
 ## How it works
 
