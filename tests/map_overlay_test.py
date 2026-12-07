@@ -542,11 +542,16 @@ class MapOverlayTest(unittest.TestCase):
             edges.append(d)
         (top.parent / 'mapcoli').mkdir()   # top ships its whole file beside its pieces, for builds without them
         (top.parent / 'mapcoli' / 'ma00a_grd.wihkar').write_bytes(g.coli)
+        (top.parent / 'mapcoli' / 'ma00a_grd.wihkar.xpatch').write_bytes(b'XPCH')   # likewise its patch
         whole = mods / 'whole' / 'romfs' / 'map'
         (whole / 'mapcoli').mkdir(parents=True)
         (whole / 'ma9990.wismhd').write_bytes(g.hd)
         (whole / 'mapcoli' / 'ma00a_grd.wihkar').write_bytes(g.coli)
         (whole / 'mapcoli' / 'ma02a_grd.wihkar').write_bytes(g.coli)   # no pieces for it: loads as before
+        # file patches (runtime/file_patch.c) of a served file are left out too; one of a file not served stays the
+        # patch code's
+        (whole / 'mapcoli' / 'ma00a_grd.wihkar.xpatch').write_bytes(b'XPCH')
+        (whole / 'mapcoli' / 'ma02a_grd.wihkar.xpatch').write_bytes(b'XPCH')
         names = [e[0] for e in EDGES] + [e[0] for e in COLI_EDGES]
         order = ['top', 'bad', 'low', 'old'] + names + ['whole']
         (mods / 'romfs-enabled.txt').write_text(''.join(m + '\n' for m in order))
@@ -587,6 +592,9 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('line! whole: its whole map/mapcoli/ma00a_grd.wihkar is left out', out)
         self.assertIn('line top: its whole map/mapcoli/ma00a_grd.wihkar is for builds without map pieces; its pieces '
                       'are used', out)
+        self.assertIn('line! whole: its patch map/mapcoli/ma00a_grd.wihkar.xpatch is left out (map pieces are on)', out)
+        self.assertIn('line top: its patch map/mapcoli/ma00a_grd.wihkar.xpatch is for builds without map pieces; its '
+                      'pieces are used', out)
         self.assertNotIn('ma02a_grd', out)
         for f in ('wismhd', 'winvhe'):
             self.assertEqual((served / ('ma9990.' + f)).read_bytes(), heads[f], f)
