@@ -64,8 +64,9 @@ far region has no row there (80, 90 and 100 do, which is why they are not for mo
 which the objects' loading and lookups use in place of any row of the game's, and a mod needs no copy of that file:
 
 - **`FLD_RegionSet<id>`**: one row with the set's number in column 1 (an integer, 20000 to 59999; pick one no other mod
-  uses). Regions that name the same number share the set, for example an island and the water around it: to the field
-  objects they are one region.
+  uses). When the region's id is handed out ([mod-ids.md](mod-ids.md)), the table is renamed with it. Regions that
+  name the same number share the set, for example an island and the water around it: to the field objects they are one
+  region.
 - **The files**, in `gimmick/<number>/`, each optional: `arrangement_itempopdata.gimk` (collection points),
   `arrangement_tboxpopdata.gimk` (treasure boxes), `arrangement_sepopdata.gimk` (sounds) and
   `arrangement_locationdata.gimk` (locations). Their layout is the game's. They are looked for among the

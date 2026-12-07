@@ -26,6 +26,11 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
     return 0;
 }
 
+// No mod.json hand-out here (runtime/mod_ids.c): no mod's numbers move.
+int mod_ids_moved(const char *mod) {
+    (void)mod;
+    return 0;
+}
 // nor a merge made ahead for the next start
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;
@@ -49,6 +54,7 @@ int sim_text_serve(const char *key, const char *mount, const char *base, char *o
     (void)key; (void)mount; (void)base; (void)out; (void)cap;
     return 0;
 }
+int map_overlay_claims(const char *key) { (void)key; return 0; }   // no map pieces in this test
 void file_patch_forget(void) {}
 int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
     (void)key, (void)patch_host, (void)mod, (void)lower, (void)out, (void)cap;

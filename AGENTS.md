@@ -36,3 +36,11 @@ This repository is public. Game data lives outside it and every derived file sta
 ## Writing
 
 Code, comments, docs and commit messages are in English. Commit messages are plain sentences without type prefixes.
+
+## Pull requests
+
+The rules for size and order are in [CONTRIBUTING.md](CONTRIBUTING.md), "Pull requests".
+
+- When the work is more than one pull request, propose the split before writing code: the pieces, their order, and how
+  each one is tried or tested without the later ones. For a large feature, draft the issue or Discussion for that.
+- Build the first piece and offer to open it before you start the next.
