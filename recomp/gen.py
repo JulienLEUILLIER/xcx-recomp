@@ -62,6 +62,7 @@ import load_menu  # noqa: E402
 import romfs_mods  # noqa: E402
 import mod_state  # noqa: E402
 import regions  # noqa: E402
+import session_test  # noqa: E402
 import jumptables  # noqa: E402
 import patches  # noqa: E402
 import regs  # noqa: E402
@@ -255,6 +256,7 @@ class Emitter:
         self.romfs_mods = romfs_mods.verified(mod)
         self.mod_state = mod_state.verified(mod)
         self.regions = regions.verified(mod)
+        self.session_test = session_test.verified(mod)
         self.starts = starts
         self.patched = patched or {}   # {address: (set index, [replacement words])} (recomp/patches.py)
         self.spins = spins or {}       # {spin wait back-edge: its head} (recomp/patches.py `spin`)
@@ -485,6 +487,8 @@ class Emitter:
                 raise ValueError(f'Render lists: hook site {entry:#x} is in a function with an unresolved jump')
             if self.regions and regions.entry(mod, entry):
                 raise ValueError(f'Regions: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.session_test and session_test.entry(mod, entry):
+                raise ValueError(f'Session test: hook site {entry:#x} is in a function with an unresolved jump')
             fb = f'fb_{entry:x}'
             cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in range(entry, end, 4))
             redispatch = f'{MUSTTAIL} {fb}(c);'
@@ -511,6 +515,8 @@ class Emitter:
             if self.mod_state and (hook := mod_state.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.regions and (hook := regions.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.session_test and (hook := session_test.entry(mod, entry)):
                 out.append('    ' + hook)
             if fp.used:
                 out.append('    ' + fp.decl())
@@ -987,6 +993,7 @@ def main():
     romfs_mods.validate_patches(table)
     render_lists.validate_patches(table)
     regions.validate_patches(table)
+    session_test.validate_patches(table)
     if args.mod_menu_hook:
         mod_menu.validate_patches(table)
     write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))

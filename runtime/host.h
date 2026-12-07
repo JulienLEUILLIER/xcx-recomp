@@ -374,6 +374,16 @@ enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
 int online_session(void);                                   // who holds the squad session now (SESSION_*)
 void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
 int online_ext_on(void);                                    // an external owner's session is on, whatever online_session says
+// The game's session test main+0x45e710 (session_answers.c, docs/sim-online/coop.md): while online_ext_on, owners'
+// rows answer it per caller (the return address as a main offset); no row = the game's own answer.
+enum { SESSION_KEEP = -1, SESSION_DOWN = 0, SESSION_UP = 1 };
+enum { SESSION_ROW_OWN_CALLS = 1 };                         // the row answers only calls its owner made (tried first)
+int session_answer_owner(const char *name);                 // an owner id (the same for the same name), -1 when full
+// when(c, site): the call's registers and stack as the hook sees them; 0 = the row doesn't apply to this call.
+int session_answer_row(int owner, uint32_t site, int answer, int (*when)(Cpu *c, uint32_t site), unsigned flags,
+                       const char *why);
+int session_answer_for(Cpu *c, uint32_t site, const char **who);   // SESSION_* for this call, and whose row it is
+void session_answers_log(void);                             // the rows, in the log
 int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value

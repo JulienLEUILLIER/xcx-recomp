@@ -227,8 +227,9 @@ int sim_owns(int opt) { return sim_online_active() && online_owner(opt) == OWN_S
 int online_session(void) { return GET(joined) ? SESSION_SIM : GET(ext_session) ? SESSION_EXT : SESSION_NONE; }
 int online_ext_on(void) { return GET(ext_session); }
 void online_ext_session(int on) {
-    if (__atomic_exchange_n(&ext_session, !!on, __ATOMIC_RELAXED) != !!on)
-        rt_log("sim online: external session %s", on ? "began" : "ended");
+    int was = __atomic_exchange_n(&ext_session, !!on, __ATOMIC_RELAXED);
+    if (was != !!on) rt_log("sim online: external session %s", on ? "began" : "ended");
+    if (on && !was) session_answers_log();   // who answers the game's session test from now on
 }
 
 static const struct { int slot; const char *name; GuestFn fn; } fns[] = {
