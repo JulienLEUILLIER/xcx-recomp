@@ -1884,26 +1884,22 @@ static int build(void) {   // 1 when the overlay is on
                        colis[c].name, (unsigned long long)colis[c].out_n, (unsigned long long)colis[c].out_hash,
                        colis[c].bodies, colis[c].bodies == 1 ? "y" : "ies", colis[c].changed, colis[c].mods,
                        colis[c].mods == 1 ? "" : "s");
-        // a mod's whole copy of a file served from pieces is not used beside them
-        for (int i = 0; i < n; i++)
+        // a mod's whole copy or file patch (<key>.xpatch, runtime/file_patch.c) of a file served from pieces is not used
+        // beside them: a patch is made against the game's bytes, and the served file is built from those and every mod's
+        // pieces
+        for (int i = 0; i < n; i++) {
+            char path[1300];
+            int kind;
+            if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base ||
+                !find_ci(base, "romfs/map", path, sizeof path, &kind) || kind == PLAT_FS_FILE)
+                continue;   // no map files of its own
             for (int f = 0; f < 2 * NFILE + ncolis; f++) {
-                char path[1300], key[80];
-                int kind;
+                char key[80], rel[96];
                 if (f < 2 * NFILE && !map_changed[f % NFILE]) continue;
                 if (f >= 2 * NFILE && !colis[f - 2 * NFILE].out) continue;
                 if (f < 2 * NFILE) snprintf(key, sizeof key, "%s", f < NFILE ? hd_key[f] : da_key[f - NFILE]);
                 else snprintf(key, sizeof key, "map/mapcoli/%s.wihkar", colis[f - 2 * NFILE].name);
-                char rel[96];
-                if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base) continue;
-                // pieces win over a file patch (<key>.xpatch, runtime/file_patch.c) too: a patch is made against the
-                // game's bytes, and the served file is built from those and every mod's pieces
-                snprintf(rel, sizeof rel, "romfs/%s" FILE_PATCH_EXT, key);
-                if (find_ci(base, rel, path, sizeof path, &kind) && kind == PLAT_FS_FILE)
-                    say(1, "%s: its patch %s" FILE_PATCH_EXT " is left out (map pieces are on); make it pieces with "
-                           "tools/map_pieces.py", ids[i], key);
-                snprintf(rel, sizeof rel, "romfs/%s", key);
-                if (!find_ci(base, rel, path, sizeof path, &kind) || kind != PLAT_FS_FILE) continue;
-                int own = 0;   // the mod's own pieces of that file are used: the copy is for builds without pieces
+                int own = 0;   // the mod's own pieces of that file are used: its copies are for builds without pieces
                 for (int j = 0; j < nmods && !own; j++) {
                     const Mod *m = &mods[j];
                     if (!m->used || strcmp(m->id, ids[i])) continue;
@@ -1911,11 +1907,19 @@ static int build(void) {   // 1 when the overlay is on
                     for (int k = 0; f >= 2 * NFILE && k < m->ncoli; k++)
                         own |= m->coli[k].has && !strcmp(m->coli[k].name, colis[f - 2 * NFILE].name);
                 }
-                if (own) say(0, "%s: its whole %s is for builds without map pieces; its pieces are used", ids[i], key);
-                else
-                    say(1, "%s: its whole %s is left out (map pieces are on); make it pieces with tools/map_pieces.py",
-                        ids[i], key);
+                for (int patch = 0; patch < 2; patch++) {
+                    const char *what = patch ? "patch" : "whole", *ext = patch ? FILE_PATCH_EXT : "";
+                    snprintf(rel, sizeof rel, "romfs/%s%s", key, ext);
+                    if (!find_ci(base, rel, path, sizeof path, &kind) || kind != PLAT_FS_FILE) continue;
+                    if (own)
+                        say(0, "%s: its %s %s%s is for builds without map pieces; its pieces are used", ids[i], what,
+                            key, ext);
+                    else
+                        say(1, "%s: its %s %s%s is left out (map pieces are on); make it pieces with tools/map_pieces.py",
+                            ids[i], what, key, ext);
+                }
             }
+        }
         for (int c = 0; c < ncolis; c++) {   // the game's copies are not needed any more
             free(colis[c].game);
             free(colis[c].fields);

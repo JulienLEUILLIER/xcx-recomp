@@ -537,6 +537,7 @@ class MapOverlayTest(unittest.TestCase):
             edges.append(d)
         (top.parent / 'mapcoli').mkdir()   # top ships its whole file beside its pieces, for builds without them
         (top.parent / 'mapcoli' / 'ma00a_grd.wihkar').write_bytes(g.coli)
+        (top.parent / 'mapcoli' / 'ma00a_grd.wihkar.xpatch').write_bytes(b'XPCH')   # likewise its patch
         whole = mods / 'whole' / 'romfs' / 'map'
         (whole / 'mapcoli').mkdir(parents=True)
         (whole / 'ma9990.wismhd').write_bytes(g.hd)
@@ -587,6 +588,8 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('line top: its whole map/mapcoli/ma00a_grd.wihkar is for builds without map pieces; its pieces '
                       'are used', out)
         self.assertIn('line! whole: its patch map/mapcoli/ma00a_grd.wihkar.xpatch is left out (map pieces are on)', out)
+        self.assertIn('line top: its patch map/mapcoli/ma00a_grd.wihkar.xpatch is for builds without map pieces; its '
+                      'pieces are used', out)
         self.assertNotIn('ma02a_grd', out)
         for f in ('wismhd', 'winvhe'):
             self.assertEqual((served / ('ma9990.' + f)).read_bytes(), heads[f], f)

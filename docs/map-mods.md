@@ -144,7 +144,8 @@ the edited file, whose type table must be the game's.
   build uses the pieces (the Mods tab says so, as a note, not a warning).
 - A file patch (`<path>.xpatch`, [file-patches.md](file-patches.md)) of a file served from pieces is not used either:
   it is made against the game's copy, and the served file is built from that copy and every mod's pieces. The Mods tab
-  names it; make the change pieces instead.
+  names it: as a note when the mod also ships its own pieces of that file (the patch is for builds without map pieces),
+  else as a warning; make the change pieces instead.
 - The region map (`zone/zone0001.atr`) is a whole file, combined by the data table merge, not here.
 
 ## How it works
