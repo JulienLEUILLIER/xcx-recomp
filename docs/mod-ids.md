@@ -164,7 +164,7 @@ exact, a local number only where the census knows the column.
   the mod state uses the numbers given; the log says so.
 - Only data tables are rewritten. Other files that hold these numbers, as a whole copy or a file patch (`.xpatch`,
   [file-patches.md](file-patches.md)), are used as the mod has them (the world raster `zone/zone0001.atr`, whose cells
-  hold region ids; the zone table `gimmick/world_info.bin`; a zone's placement files; map files): a moved region's
+  hold region ids; the zone table `gimmick/world_info.bin`; a zone's placement files; map files, whole or as pieces): a moved region's
   cells in a mod's own raster keep its old id, and two mods with the same such file still clash by priority.
 - One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 252 tables; past either, the
   rest get no number, with a line. A row name is one name across tables (`@row:` names no table).
