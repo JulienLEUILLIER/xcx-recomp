@@ -72,8 +72,7 @@ what is in `mods/`:
 
 - The library publishes two lists. `index.json` (format 2) holds only what every released manager can install: Lua
   mods and zips downloaded from their link; the game's F1 Mods tab and Setup 0.1.21 read it. `index-3.json` (format 3)
-  holds every entry, also those below that only this manager installs (downloaded from their page, in parts, RAR, or
-  a zip with a `mod.json` or `cheats/` beside its `romfs/`, which the other two leave out);
+  holds every entry, also those below that only this manager installs (downloaded from their page, in parts, or RAR);
   Setup reads it, and `index.json` when the library has no `index-3.json` yet. An entry or part with a field of the
   wrong type, or an id another entry already has, is left out.
 - Lua mods are hosted in the library; each file is checked against the size and SHA-256 in the index. They
@@ -88,8 +87,9 @@ what is in `mods/`:
   names its regions, flags, rewards and rows ([mod-state.md](mod-state.md)), and its `cheats/` for the Cheats tab (a
   cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`). The names match in
   any case and are installed as the game spells them. An archive with two `romfs/` folders has no one folder of the
-  mod, so nothing is taken from beside them. The list is `MOD_ROOT` in `installer/mod_layout.py` and in
-  `runtime/mod_library.c`; a new file the game reads there is one entry in each.
+  mod, so nothing is taken from beside them. Releases up to 0.1.23, Setup and game alike, unpack only `romfs/`, so a
+  mod installed with them loses these files; the library's lists do not tell such zips apart. The list is `MOD_ROOT`
+  in `installer/mod_layout.py` and in `runtime/mod_library.c`; a new file the game reads there is one entry in each.
 - Some sites let people download only from the mod's own page (Nexus Mods). The library lists such a mod with
   `"download": "manual"`, the file's page, its name, size and SHA-256. **Install** then explains that, opens the page
   in the browser on request and asks for the downloaded file; the manager checks it against the library like a
