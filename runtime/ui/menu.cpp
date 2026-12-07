@@ -59,6 +59,7 @@ double frame_step_limit_hz(void);
 const char *vk_dlss_mode(void);   // vk_dlss.c: "DLAA", "Quality", ... as DLSS last ran; NULL while off
 int vk_dlss_wanted(void);
 int rt_day_length_state(void);
+int rt_battle_results_available(void);
 int rt_battle_music_available(void);
 extern int vk_mirror_on;   // vk_memory.c: pools used as buffers get a device-local mirror (discrete GPU, or XCX_MEMORY=mirror|verify)
 extern const int rt_game_version;
@@ -912,7 +913,7 @@ static void tab_graphics(float scale) {
 }
 
 // Game: Cheats, the text languages (the game's and this menu's; the voices are on the Sound tab), the in-game
-// clock's Day and night rows, and the Online group (simulated online).
+// clock's Day and night rows, Battle (Battle results), and the Online group (simulated online).
 static void tab_game(float scale) {
     opt_begin("##game", scale);
     opt_toggle("XCX_CHEATS", UI_MENU_CHEATS, UI_MENU_CHEATS_DESC);
@@ -924,6 +925,11 @@ static void tab_game(float scale) {
     opt_group(UI_MENU_DAY_NIGHT_GROUP);   // the in-game clock and its light: Day length, Dawn and dusk, Night darkness
     row_day_length();
     row_dawn_dusk();
+    opt_group(UI_MENU_BATTLE_GROUP);
+    if (!rt_battle_results_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    static const char *const br_values[] = {"original", "streamlined"};
+    const char *br_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_BATTLE_RESULTS_STREAMLINED)};
+    opt_choice_list("XCX_BATTLE_RESULTS", UI_MENU_BATTLE_RESULTS, br_values, br_names, 2, UI_MENU_BATTLE_RESULTS_DESC);
     {   // sim_online.c: the 2.0.0 update's online play with no server; greyed with its note on other game builds
         opt_group(UI_MENU_SIM_ONLINE_GROUP);
         // Online mode: Off / Simulated / Co-op / Hybrid, all four always listed. Without a
