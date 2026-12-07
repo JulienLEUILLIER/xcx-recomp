@@ -170,6 +170,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PERF_OVERLAY_DESC] = "Frame rate in the top right corner. Full adds frame times with a graph, CPU, GPU and "
                                   "memory load, temperatures and the render thread's waits. F2 or F10 cycles the modes.",
     [UI_MENU_PERF_OFF] = "Off", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Full",
+    [UI_MENU_PERF_SCALE] = "Performance overlay scale",
+    [UI_MENU_PERF_SCALE_DESC] = "Size of the performance overlay. Lower it to fit the full panel in an ultrawide sidebar.",
     // printf format of the overlay line in FPS mode: the frame rate
     [UI_PERF_LINE_FPS] = "%.0f fps",
     [UI_MENU_PICTURE_GROUP] = "Picture", [UI_MENU_OVERLAY_GROUP] = "Overlay", [UI_MENU_QUALITY_GROUP] = "Image quality",
@@ -331,6 +333,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                  "and things, and keep the night sky as it is. Both fade in at dusk and out at dawn with "
                                  "the light. Takes effect at once.",
     [UI_MENU_DARK_NIGHTS_DARKER] = "Darker", [UI_MENU_DARK_NIGHTS_DARKEST] = "Darkest",
+    [UI_MENU_BATTLE_GROUP] = "Battle",
+    [UI_MENU_BATTLE_RESULTS] = "Battle results",
+    [UI_MENU_BATTLE_RESULTS_DESC] = "What a fight's end shows, and when. Streamlined shows the EXP you earned for a second, "
+                                    "then the Battle Spoils window, then the Rank Up, Art and Skill notices once you close "
+                                    "it. Original is the game's own: the window covers the EXP, or waits for every notice "
+                                    "to finish. Takes effect at once.",
+    [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "Streamlined",
 
     [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Master volume of the game.",
 
@@ -443,6 +452,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PREEMPT_OFF] = "Off", [UI_MENU_PREEMPT_ON] = "On", [UI_MENU_PREEMPT_INHERIT] = "Inheritance only",
     [UI_MENU_REPLAY_ASYNC] = "GPU frame prep on its own thread",
     [UI_MENU_REPLAY_ASYNC_DESC] = "Prepares frames for the GPU on a separate thread instead of the game thread. Adds up to one frame of latency.",
+    [UI_MENU_VK_RECORDER] = "Recorder thread",
+    [UI_MENU_VK_RECORDER_DESC] = "Makes the Vulkan calls of each frame on a thread of its own. Automatic: on, except on AMD GPUs, where some drivers lost the device with it. The Steam Deck's profile turns it on.",
     [UI_MENU_MIRROR_COW] = "Snapshot GPU data at submit",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "Not mirrored: integrated GPU or GPU memory mode Import.",
     [UI_MENU_MIRROR_COW_DESC] = "With frame prep on its own thread: keeps the vertex and storage data of each frame as it was when the game submitted it, so models do not stretch into spikes at the start of camera pans with large crowds. Costs about 1 ms a frame.",
@@ -526,12 +537,18 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_A2C] = "Dynamic alpha to coverage",
     [UI_MENU_VK_DYN_A2C_DESC] = "Forces dynamic alpha to coverage on or off. Default: off on AMD's driver for RDNA 2 and "
                                 "older, which applies alpha to coverage while it is set off, on elsewhere.",
+    [UI_MENU_VK_DRAW_BARRIER] = "Barrier between draws",
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "In the scene's G-buffer pass, a draw whose shaders change starts a new pass and waits "
+                                     "for the draws before it. Stops grass flickering black on RDNA 4 (RX 9000) cards, where "
+                                     "it is on by default.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Pin subgroup size", [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Fixes the shader subgroup size.",
     [UI_MENU_TRACE] = "Performance log", [UI_MENU_TRACE_DESC] = "Writes frame timings to a file.",
     [UI_MENU_FLIGHT] = "Flight recorder",
     [UI_MENU_FLIGHT_DESC] = "Keeps a short history and saves it when a frame freezes.",
     [UI_MENU_FLIGHT_SPIKE_MS] = "Freeze threshold (ms)",
     [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Frame time that counts as a freeze.",
+    [UI_MENU_FREEZE_REPORT] = "Freeze report (s)",
+    [UI_MENU_FREEZE_REPORT_DESC] = "Writes crash.txt when no frame appears for this long while the game is in focus. 0 turns it off.",
     [UI_MENU_INPUT_RECORD] = "Input recording",
     [UI_MENU_INPUT_RECORD_DESC] = "Writes your inputs to a file for bug reports.",
     [UI_MENU_OPEN_LOG] = "Open log folder", [UI_MENU_OPEN_LOG_DESC] = "Shows the folder with the log files.",
@@ -725,6 +742,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                   "загрузку ЦП, GPU и памяти, температуры и ожидания потока отрисовки. F2 или F10 переключают "
                                   "режимы.",
     [UI_MENU_PERF_OFF] = "Выкл.", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Полный",
+    [UI_MENU_PERF_SCALE] = "Масштаб индикатора производительности",
+    [UI_MENU_PERF_SCALE_DESC] = "Размер индикатора производительности. Уменьшите его, чтобы полный индикатор поместился "
+                                "в боковой полосе на широком экране.",
     [UI_PERF_LINE_FPS] = "%.0f к/с",
     [UI_MENU_PICTURE_GROUP] = "Изображение", [UI_MENU_OVERLAY_GROUP] = "Индикатор",
     [UI_MENU_QUALITY_GROUP] = "Качество изображения",
@@ -874,6 +894,12 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                  "людях и предметах, а ночное небо оставляют как есть. Темнота плавно приходит на закате "
                                  "и уходит на рассвете. Действует сразу.",
     [UI_MENU_DARK_NIGHTS_DARKER] = "Темнее", [UI_MENU_DARK_NIGHTS_DARKEST] = "Темнее всего",
+    [UI_MENU_BATTLE_GROUP] = "Бой",
+    [UI_MENU_BATTLE_RESULTS] = "Итоги боя",
+    [UI_MENU_BATTLE_RESULTS_DESC] = "Что и когда показывается после боя. «По порядку»: секунду виден полученный опыт, затем "
+                                    "окно с добычей, а после его закрытия — сообщения о ранге, приёмах и навыках. «Как в "
+                                    "игре»: окно перекрывает опыт или ждёт конца всех сообщений. Действует сразу.",
+    [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "По порядку",
 
     [UI_MENU_VOLUME] = "Громкость", [UI_MENU_VOLUME_DESC] = "Общая громкость игры.",
 
@@ -979,6 +1005,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PREEMPT_OFF] = "Выкл.", [UI_MENU_PREEMPT_ON] = "Вкл.", [UI_MENU_PREEMPT_INHERIT] = "Только наследование",
     [UI_MENU_REPLAY_ASYNC] = "Подготовка кадра для GPU в отдельном потоке",
     [UI_MENU_REPLAY_ASYNC_DESC] = "Кадр для GPU готовится в отдельном потоке, а не в потоке игры. Добавляет до одного кадра задержки.",
+    [UI_MENU_VK_RECORDER] = "Поток записи команд",
+    [UI_MENU_VK_RECORDER_DESC] = "Вызовы Vulkan каждого кадра выполняются в отдельном потоке. Автоматически: включён, кроме GPU AMD, на которых некоторые драйверы с ним теряли устройство. Профиль Steam Deck включает его.",
     [UI_MENU_MIRROR_COW] = "Снимок данных GPU при отправке",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "Нет зеркала: встроенный GPU или «Импорт».",
     [UI_MENU_MIRROR_COW_DESC] = "При подготовке кадра в отдельном потоке: данные вершин и буферов каждого кадра остаются такими, какими были при отправке, и модели не вытягиваются в шипы в начале поворота камеры при больших толпах. Стоит около 1 мс на кадр.",
@@ -1062,6 +1090,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_A2C_DESC] = "Принудительно включает или выключает динамический alpha to coverage. По умолчанию "
                                 "выключен на драйвере AMD для RDNA 2 и более старых GPU, который применяет alpha to "
                                 "coverage, даже когда он выключен, и включён на остальных.",
+    [UI_MENU_VK_DRAW_BARRIER] = "Барьер между отрисовками",
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "В проходе G-буфера сцены отрисовка со сменой шейдеров начинает новый проход и ждёт "
+                                     "завершения предыдущих. Убирает чёрное мерцание травы на картах RDNA 4 (RX 9000), где "
+                                     "включено по умолчанию.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Фиксировать размер подгруппы",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Фиксирует размер подгруппы шейдера.",
     [UI_MENU_TRACE] = "Журнал производительности", [UI_MENU_TRACE_DESC] = "Пишет время кадров в файл.",
@@ -1069,6 +1101,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FLIGHT_DESC] = "Хранит короткую историю и сохраняет её, когда кадр подвисает.",
     [UI_MENU_FLIGHT_SPIKE_MS] = "Порог подвисания (мс)",
     [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Время кадра, которое считается подвисанием.",
+    [UI_MENU_FREEZE_REPORT] = "Отчёт о зависании (с)",
+    [UI_MENU_FREEZE_REPORT_DESC] = "Записывает crash.txt, если столько секунд нет нового кадра, пока игра в фокусе. 0 выключает.",
     [UI_MENU_INPUT_RECORD] = "Запись ввода",
     [UI_MENU_INPUT_RECORD_DESC] = "Пишет ваш ввод в файл для отчёта об ошибке.",
     [UI_MENU_OPEN_LOG] = "Открыть папку журналов", [UI_MENU_OPEN_LOG_DESC] = "Показывает папку с файлами журнала.",
@@ -1171,6 +1205,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PERF_OFF] = "关",
     [UI_MENU_PERF_FPS] = "FPS",
     [UI_MENU_PERF_FULL] = "完整",
+    [UI_MENU_PERF_SCALE] = "性能叠加层缩放",
+    [UI_MENU_PERF_SCALE_DESC] = "调整性能叠加层的大小。调低后，完整面板可放入超宽屏幕的侧边区域。",
     [UI_PERF_LINE_FPS] = "%.0f FPS",
     [UI_MENU_PICTURE_GROUP] = "画面",
     [UI_MENU_OVERLAY_GROUP] = "叠加层",
@@ -1311,6 +1347,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DARK_NIGHTS_DESC] = "夜晚有多亮。更暗和最暗会压暗地面、人物和物体上的夜间光照，夜空保持不变。两者都随光线在黄昏渐入、黎明渐出。立即生效。",
     [UI_MENU_DARK_NIGHTS_DARKER] = "更暗",
     [UI_MENU_DARK_NIGHTS_DARKEST] = "最暗",
+    [UI_MENU_BATTLE_GROUP] = "战斗",
+    [UI_MENU_BATTLE_RESULTS] = "战斗结算",
+    [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
+    [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
     [UI_MENU_MOTION] = "体感控制",
@@ -1474,6 +1514,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PREEMPT_INHERIT] = "仅继承",
     [UI_MENU_REPLAY_ASYNC] = "GPU 帧准备独立线程",
     [UI_MENU_REPLAY_ASYNC_DESC] = "由独立线程而非游戏线程为 GPU 准备帧。最多增加一帧延迟。",
+    [UI_MENU_VK_RECORDER] = "命令录制线程",
+    [UI_MENU_VK_RECORDER_DESC] = "在独立线程上执行每帧的 Vulkan 调用。自动：开启，AMD GPU 除外（部分驱动开启后会丢失设备）。Steam Deck 配置文件会将其开启。",
     [UI_MENU_MIRROR_COW] = "提交时快照 GPU 数据",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "未启用镜像：集成显卡，或 GPU 内存模式为 Import。",
     [UI_MENU_MIRROR_COW_DESC] = "配合独立线程帧准备：按游戏提交时的状态保留每帧的顶点与存储数据，避免人群密集时转动镜头之初模型被拉成尖刺。每帧约 1 ms 开销。",
@@ -1561,6 +1603,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_VERTEX_DESC] = "强制开启动态顶点输入；默认值取决于 GPU。",
     [UI_MENU_VK_DYN_A2C] = "动态 Alpha 转覆盖",
     [UI_MENU_VK_DYN_A2C_DESC] = "强制开启动态 Alpha 转覆盖。默认：AMD RDNA 2 及更早架构的驱动上为关（该驱动在关闭时仍会应用），其他平台为开。",
+    [UI_MENU_VK_DRAW_BARRIER] = "绘制间屏障",
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "在场景的 G 缓冲通道中，着色器发生变化的绘制会开启新的通道，并等待之前的绘制完成。可消除 "
+                                     "RDNA 4（RX 9000）显卡上草地闪黑的问题，这些显卡默认开启。",
     [UI_MENU_VK_SUBGROUP_PIN] = "固定子组大小",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "固定着色器子组大小。",
     [UI_MENU_TRACE] = "性能日志",
@@ -1569,6 +1614,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_FLIGHT_DESC] = "保留一小段历史记录，在画面卡住时保存。",
     [UI_MENU_FLIGHT_SPIKE_MS] = "卡顿阈值（毫秒）",
     [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "判定为卡顿的帧时间。",
+    [UI_MENU_FREEZE_REPORT] = "冻结报告（秒）",
+    [UI_MENU_FREEZE_REPORT_DESC] = "游戏在前台时，若这么久没有新画面，就写入 crash.txt。0 为关闭。",
     [UI_MENU_INPUT_RECORD] = "输入录制",
     [UI_MENU_INPUT_RECORD_DESC] = "将你的输入写入文件，用于问题反馈。",
     [UI_MENU_OPEN_LOG] = "打开日志文件夹",
