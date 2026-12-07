@@ -384,6 +384,14 @@ int session_answer_row(int owner, uint32_t site, int answer, int (*when)(Cpu *c,
                        const char *why);
 int session_answer_for(Cpu *c, uint32_t site, const char **who);   // SESSION_* for this call, and whose row it is
 void session_answers_log(void);                             // the rows, in the log
+// Party entries held by a co-op add-on (party_slots.c): entries 0..PARTY_SLOTS-1 of the party at game data +0x1b5dc.
+enum { PARTY_SLOTS = 4 };
+int party_slot_hold(unsigned mask);                         // hold exactly these entries (bits 0-3; listeners told first); 0 = bad mask
+void party_slot_release(void);                              // no entry held
+int party_slot_reserved(int slot);                          // entry slot is held
+unsigned party_slots_reserved(void);                        // the held set, bit s for entry s
+int party_slot_listen(void (*fn)(int slot, int reserved));  // told of each entry held (1) or freed (0); 0 = no room
+void party_slots_reset(void);                               // back at the title: every entry released
 int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value
