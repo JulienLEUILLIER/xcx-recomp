@@ -63,6 +63,22 @@ static uint32_t empty_esz(const uint8_t *h2) {
     return memcmp(h2, "GMEP", 4) ? 16 : 152;
 }
 
+uint8_t *bdat_gimk_empty(const char magic[4], size_t *n) {
+    uint8_t *b = calloc(1, 48);
+    if (!b) return NULL;
+    memcpy(b, "SPT ", 4);
+    wr32(b + 4, 1);
+    wr32(b + 8, 2);   // two sections
+    memcpy(b + 16, "GIMK", 4);
+    wr16(b + 20, 1);
+    wr32(b + 24, 16);   // no records
+    memcpy(b + 32, magic, 4);
+    wr16(b + 36, memcmp(magic, "GMEP", 4) ? 1 : 5);   // the section's version: the enemy spawn file's is 5
+    wr32(b + 40, 16);   // no labels
+    *n = 48;
+    return b;
+}
+
 static int parse(const uint8_t *b, size_t n, Gimk *g) {
     memset(g, 0, sizeof *g);
     if (!b || n < 0x30 || memcmp(b, "SPT ", 4) || memcmp(b + 0x10, "GIMK", 4)) return 0;
@@ -555,6 +571,17 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
             continue;
         }
         int64_t k = find_label(ent, (uint32_t)nent, g.esz, r->label);
+        if (r->set & BDAT_GIMK_ZONE && (g.esz != 20 || (k >= 0 && !made[k]))) {
+            if (g.esz != 20) snprintf(why, cap, "label \"%s\": \"zone\" is only for a file whose labels carry one "
+                                      "(npcpopdata, itempopdata)", r->label);
+            else snprintf(why, cap, "label \"%s\" is in the file: \"zone\" is only for a new label", r->label);
+            goto done;
+        }
+        if (r->set & BDAT_GIMK_ZONE && k >= 0 && rd32(ent + (size_t)k * g.esz + 16) != r->zone) {
+            snprintf(why, cap, "label \"%s\": \"zone\" %u, but the label has %u", r->label, r->zone,
+                     rd32(ent + (size_t)k * g.esz + 16));
+            goto done;
+        }
         if (k >= 0 && !made[k]) {   // a label the file has: its records (or the index-th) get the fields given
             int seen = 0, hit = 0;
             for (size_t q = 0; q < nrec; q++) {
@@ -582,7 +609,7 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
             goto done;
         }
         if (k < 0) {   // a new label: its entry is the last entry with this name (a 20-byte one keeps its zone); in a
-                       // file with no labels the name on zeros, a 20-byte one then the file's zone
+                       // file with no labels the name on zeros, a 20-byte one then the file's zone; "zone" given: that
             uint8_t *q = ent + nent * g.esz;
             k = (int64_t)nent;
             if (g.nent) memcpy(q, ent + (g.nent - 1) * (size_t)g.esz, g.esz);
@@ -590,6 +617,7 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
             memset(q, 0, 16);
             memcpy(q, r->label, strlen(r->label));
             if (!g.nent && g.esz == 20) wr32(q + 16, e->zone);
+            if (r->set & BDAT_GIMK_ZONE) wr32(q + 16, r->zone);
             made[nent++] = 1;
         }
         // a copy of the record named, or of the file's last one (none: zeros), under the label, placed as given

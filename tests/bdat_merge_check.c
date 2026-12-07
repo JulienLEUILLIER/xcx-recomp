@@ -146,6 +146,15 @@ static int region_name(void *ctx, int mod, const char *name, uint32_t *number) {
 
 int main(int argc, char **argv) {
     if (argc >= 5 && !strcmp(argv[1], "gimk")) return gimk_main(argc, argv);
+    if (argc == 4 && !strcmp(argv[1], "gimk-empty") && strlen(argv[2]) == 4) {   // gimk-empty MAGIC OUT
+        size_t n = 0;
+        uint8_t *b = bdat_gimk_empty(argv[2], &n);
+        FILE *f = b ? fopen(argv[3], "wb") : NULL;
+        if (!f || fwrite(b, 1, n, f) != n) return 1;
+        fclose(f);
+        free(b);
+        return 0;
+    }
     if (argc >= 3 && !strcmp(argv[1], "rewrite")) {
         for (int i = 2; i < argc; i++) {
             size_t n;
