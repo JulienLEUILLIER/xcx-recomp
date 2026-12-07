@@ -49,6 +49,11 @@ int sim_text_serve(const char *key, const char *mount, const char *base, char *o
     (void)key; (void)mount; (void)base; (void)out; (void)cap;
     return 0;
 }
+void file_patch_forget(void) {}
+int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
+    (void)key, (void)patch_host, (void)mod, (void)lower, (void)out, (void)cap;
+    return 0;   // no file patches in this test
+}
 
 int main(int argc, char **argv) {
     normalise();
