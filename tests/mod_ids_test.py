@@ -256,8 +256,8 @@ class ModIds(unittest.TestCase):
 
     def test_region_tables_moved_in_a_chain_keep_both(self):
         # its 24 goes to 25 and its 25 to 26: the table named 24 becomes 25 while the one named 25 becomes 26, whatever
-        # order their names sort in (the three region templates' names for 24 and 25 sort both ways)
-        for tmpl in (b'SEG_TerminalZone', b'MNU_SegMapInfoZone', b'SEG_ProbeListZone'):
+        # order their names sort in (the region templates' names for 24 and 25 sort both ways)
+        for tmpl in (b'SEG_TerminalZone', b'MNU_SegMapInfoZone', b'SEG_ProbeListZone', b'FLD_RegionSet'):
             m = game() + [Table(mm3(b'%s%d' % (tmpl, z)), [(0x1B, 9), (H_ZONE, 1)], [(0x99990000 + z, z)]) for z in (24, 25)]
             ids = {'c': [{'kind': 'region', 'name': 'x', 'local': 24, 'number': 25},
                          {'kind': 'region', 'name': 'y', 'local': 25, 'number': 26}]}
