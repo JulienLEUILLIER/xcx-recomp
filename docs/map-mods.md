@@ -158,9 +158,13 @@ At the first read of any of the four map files or a collision file, `runtime/map
 builds each collision file in memory (see [Collision](#collision)), and builds both headers in memory: tables that grow
 are copied whole to the end of the header with their count and offset repointed. The data files are served as the game's
 own bytes (read in place from its archive) up to the game's end, then each mod chunk the kept lines name, 4 KB aligned,
-read from the mod's file or from memory when it was patched. The mod's files stay open for the run, in a way that still
-lets the mod be updated or removed meanwhile (the run goes on reading the files it opened). Without any enabled mod that
-has map pieces the game reads its own files (log line `map pieces: off`).
+read from the mod's file or from memory when it was patched. Each mod's pieces folder is listed once to find its
+pieces, and each piece's size and date are read without opening it. Map chunks, chunks with fix lines and bodies files
+are opened and checked at start, as their bytes are looked at then; a navmesh tile is checked against its line by its
+size and opened after the build, by a thread of its own in the background, or at the game's first read of it if that
+comes first (on the game's loader thread). An opened file stays open for the run, in a way that still lets the mod be
+updated or removed meanwhile (the run goes on reading the files it opened). Without any enabled mod that has map pieces
+the game reads its own files (log line `map pieces: off`).
 
 The map is put together once per start: the game keeps header offsets, so pieces that change while it runs apply at
 the next start, and the Mods tab says so.
@@ -168,16 +172,24 @@ the next start, and the Mods tab says so.
 ## Cost
 
 - Start-up, once, at the first map or collision read (at the title): one look for a `ma9990.pieces` folder in each
-  enabled mod. With pieces: reading the archive's index and the two packed headers (about 2 MB in all), the mods'
-  `pieces.txt` and the first bytes of each piece, and unpacking the chunks whose numbers are fixed. The time grows
-  with the number of lines in the mods' `pieces.txt` files and the collision files built: 4 to 9 ms for a test area's
-  map pieces alone and about 30 ms with two collision files on a quiet PC, up to 315 ms while four games start at once.
+  enabled mod. With pieces: reading the archive's index and the two packed headers (about 2 MB in all), one listing
+  of each pieces folder and the size and date of each piece, the mods' `pieces.txt`, the first bytes of each map
+  chunk, and unpacking the chunks whose numbers are fixed. The time grows with the number of lines in the mods'
+  `pieces.txt` files, the number of pieces and the collision files built: 4 to 9 ms for a test area's map pieces alone
+  and about 30 ms with two collision files on a quiet PC, up to 315 ms while four games start at once; a mod with
+  1,685 navmesh tiles adds about 0.1 s, on a cold PC too (sizes are read without opening). Navmesh tiles are not
+  opened in the build: an open can take up to ~100 ms on a PC whose file filter has gone cold.
+- Navmesh tiles, after the build: one background thread opens each (well under a millisecond each on a warm PC: up
+  to ~13 s in all for a mod with over a thousand tiles on a cold one, while the title and the save load go on) and
+  logs how long it took. A tile the game reads before then is opened by the loader thread that asks; others asking for it wait for that
+  open.
 - Opens and reads: the game opens the map data file again for each streamed read. With map pieces on, each open
   and close takes the overlay's handle lock, and each read takes it shared, then reads the game's bytes from the
   archive as before, or a piece (a binary search over the pieces, then a read of the mod's file): well under a
   microsecond beside the copy itself. Without map pieces, every other file's open pays one prefix compare.
 - The Mods tab, while it is open, once a second: the enabled-mods list, a look for each enabled mod's pieces folder
-  (a folder listing when its name isn't found as written), and a look at each piece's size and date.
+  (a folder listing when its name isn't found as written), and one listing of each pieces folder for its pieces' sizes
+  and dates (about 3 ms for 1,686 pieces).
 - Collision: the game's copy of each collision file a mod adds bodies to or changes, read once and built with the
   mods' bodies (the sea-wide file with two island mods: 5.6 MB); its reads are copies from memory.
 - Memory: the two headers (about 2.2 MB), the chunks whose numbers are fixed, and the built collision files.
@@ -199,7 +211,17 @@ the next start, and the Mods tab says so.
   On Windows an in-place write is refused while the game has the piece open. On Linux nothing refuses it: a piece
   that got shorter stops the game with a line saying so, and one rewritten at the same size or longer is read as it
   now is, which no longer matches the header it was placed by.
-- Each piece the game reads from stays open for the run (bodies files, patched chunks and pieces lost to a higher mod
-  are closed after the build). On Linux that counts against the open-file limit (`ulimit -n`, often 1024 outside
-  Steam), counted over every enabled mod's pieces together: the mod whose piece reaches it is left out with "can't
-  be opened".
+- A navmesh tile replaced after the start and before it is opened (seconds after the start) is read as it is now
+  when it has the size the start found (a mod reinstalled, or the tile made again; a different tile of that size may
+  not match the header it was placed by). At another size it reads as zeros until the next start. One that can't be
+  opened (removed, or held by another program) reads as zeros and is tried again at a read a second or more later,
+  three tries in all, then reads as zeros until the next start. Zeros are a tile with no navmesh: a map jump to a spot only that tile covers may not finish loading.
+  Each case logs a line naming the file, the game is not stopped, and the Mods tab asks for a restart.
+- The Mods tab notices a piece changed through its own folder. On Windows, a piece that is a hard link changed
+  through another of its names shows no change in its folder's listing: the change applies at the next start
+  without the tab asking for it.
+- Each piece the game reads from stays open for the run once opened (bodies files, patched chunks and pieces lost to
+  a higher mod are closed after the build). On Linux that counts against the open-file limit (`ulimit -n`, often
+  1024 outside Steam): the used mods' pieces together (every piece counts, also those closed after the build), with
+  256 more for the rest of the game, must fit within it, and a mod whose pieces would pass it is left out at start
+  with "can't be opened (too many open files?)".

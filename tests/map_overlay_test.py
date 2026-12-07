@@ -401,9 +401,9 @@ class MapOverlayTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_check(self, mods, out, touch=None, put=None):
+    def run_check(self, mods, out, touch=None, put=None, extra=None, log=False):
         out.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, GAME=str(self.game.dir), MODS=str(mods))
+        env = dict(os.environ, GAME=str(self.game.dir), MODS=str(mods), **(extra or {}))
         if touch:
             env['TOUCH'] = str(touch)
         if put:
@@ -411,7 +411,7 @@ class MapOverlayTest(unittest.TestCase):
         r = subprocess.run([str(self.exe), str(out)], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn('FAIL', r.stdout, r.stdout + r.stderr)
-        return r.stdout
+        return r.stdout + r.stderr if log else r.stdout
 
     def setUp(self):
         if not self.exe and self._testMethodName != 'test_chunk_numbers':
@@ -677,6 +677,89 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('line! gone: map pieces left out: p.xbc1 is missing or not a file', out)
         self.assertIn('changed 0', out)
         self.assertIn('changed-put 1', out)
+
+    def test_nav_tiles_open_at_first_read(self):
+        # navmesh tiles are found by one listing and opened at their first read: none at start; four threads reading
+        # at once (two on the same tiles at the same time) get the same bytes as the tool, each tile opened once; a
+        # tile replaced after the start at the same size is read as it is now, one of another size reads as zeros (one
+        # log line each, no end of the game), and the Mods tab sees both
+        g = self.game
+        n = 40
+
+        def tile(i):   # tile 5 starts like an xbc1 chunk whose header claims more than the file: a tile is checked by
+            # its size alone, in C and in the tool, so the mod stays in
+            b = bytes([i + 1]) * 1000 + bytes(range(256)) * 4 + bytes([i + 1]) * 24
+            return b'xbc1' + struct.pack('<III', 1, 99999, 99999) + b[16:] if i == 5 else b
+        mods = self.tmp / 'navmany'
+        d = mods / 'tiles' / 'romfs' / 'map' / 'ma9990.pieces'
+        d.mkdir(parents=True)
+        lines = ['xcx-map-pieces 1', 'made-from winvhe %d %016x' % (len(g.vh), mp.xxh64(g.vh))]
+        for i in range(n):
+            lines += ['add winvhe tile t%d' % i, 'chunk winvhe tile +t%d 4 T%02d.bin 2048' % (i, i)]
+            (d / ('t%02d.bin' % i)).write_bytes(tile(i))
+        (d / 'pieces.txt').write_text('\n'.join(lines) + '\n')   # names in another case: found as before
+        (mods / 'romfs-enabled.txt').write_text('tiles\n')
+        heads, layout, report, gsize, built, map_on = mp.combine(str(g.dir), [str(d)])
+        self.assertFalse([r for r in report if 'left out' in r], report)
+        data = bytearray(mp.readb(mp.game_file(str(g.dir), 'winvda')))
+        tiles = {}
+        for at, size, m, fn, blob, _ in layout['winvhe']:
+            data.extend(bytes(at - len(data)))
+            data[at:at + size] = blob
+            tiles[fn.lower()] = (at, size)
+        out = self.run_check(mods, self.tmp / 'navmany-out', extra={'THREADS': '1', 'SLOW_OPEN': '1',
+                                                                     'PREFETCH_OFF': '1'})
+        self.assertIn('opened-at-start 0', out)
+        self.assertIn('line tiles: %d map entries (%d added), 0 lost to higher mods' % (n, n), out)
+        self.assertIn('threads ok, same 1, opened %d' % n, out)
+        self.assertIn('opened %d\n' % n, out)
+        self.assertEqual((self.tmp / 'navmany-out' / 'ma9990.winvda').read_bytes(), bytes(data))
+        self.assertIn('changed 0', out)
+        # an open-file limit the mod's tiles don't fit in (with the 256 the game keeps): left out at start, as when
+        # every piece was opened there, and nothing is opened
+        out = self.run_check(mods, self.tmp / 'navcap-out', extra={'OPEN_MAX': str(256 + n - 1)})
+        self.assertIn("line! tiles: map pieces left out: T39.bin can't be opened (too many open files?)", out)
+        self.assertIn('state -1', out)
+        self.assertIn('opened 0' + chr(10), out)
+        out = self.run_check(mods, self.tmp / 'navcap2-out', extra={'OPEN_MAX': str(256 + n)})
+        self.assertIn('state 1', out)
+        # the background opens: every tile, each once, while four threads read (the same bytes)
+        out = self.run_check(mods, self.tmp / 'navpre-out', extra={'THREADS': '1', 'SLOW_OPEN': '1'}, log=True)
+        self.assertIn('threads ok, same 1', out)
+        self.assertIn('opened %d\n' % n, out)
+        self.assertIn('opened in the background', out)
+        self.assertEqual((self.tmp / 'navpre-out' / 'ma9990.winvda').read_bytes(), bytes(data))
+        # each change alone, in its own run, so the Mods tab check is seen to notice each
+        for env, line in (({'GROWN': str(d / 't07.bin')}, 'changed-grown 1'),
+                          ({'SWAP': str(d / 't03.bin')}, 'changed-swap 1'),
+                          ({'GONE': str(d / 't11.bin')}, 'changed-gone 1')):
+            for i in range(n):   # the tiles as they were
+                (d / ('t%02d.bin' % i)).write_bytes(tile(i))
+            out = self.run_check(mods, self.tmp / 'navone-out', extra=dict(env, PREFETCH_OFF='1', RETRY_MS='60000'),
+                                 log=True)
+            self.assertIn(line, out)
+            if 'GONE' in env:   # its reads come within the pause after the failed open: one try, the rest zeros
+                self.assertEqual(out.count("t11.bin can't be opened (gone, or held by another program); tried again"),
+                                 1, out)
+                self.assertNotIn('until the next start', out)
+        for i in range(n):
+            (d / ('t%02d.bin' % i)).write_bytes(tile(i))
+        out = self.run_check(mods, self.tmp / 'navswap-out', extra={'SWAP': str(d / 't03.bin'),
+                                                                    'GROWN': str(d / 't07.bin'),
+                                                                    'GONE': str(d / 't11.bin'),
+                                                                    'PREFETCH_OFF': '1', 'RETRY_MS': '0'}, log=True)
+        self.assertNotIn('FATAL', out)
+        self.assertEqual(out.count('at the same size: it is read as it is now'), 1, out)
+        self.assertEqual(out.count('changed size since the game started; it reads as zeros'), 1, out)
+        self.assertEqual(out.count("t11.bin can't be opened (gone, or held by another program); tried again"), 2, out)
+        self.assertEqual(out.count("t11.bin can't be opened (gone, or held by another program); it reads as zeros"), 1,
+                         out)
+        at, size = tiles['t03.bin']
+        data[at:at + size] = b'Z' * size
+        for name in ('t07.bin', 't11.bin'):
+            at, size = tiles[name]
+            data[at:at + size] = bytes(size)
+        self.assertEqual((self.tmp / 'navswap-out' / 'ma9990.winvda').read_bytes(), bytes(data))
 
 
 if __name__ == '__main__':

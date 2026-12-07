@@ -302,6 +302,7 @@ static uint8_t *archive_file(const uint8_t *arh, uint64_t an, const char *key, u
 
 // ---- pieces
 enum { OP_SET, OP_CHUNK, OP_FIX };
+enum { PIECE_SHUT, PIECE_OPENING, PIECE_OPEN, PIECE_GONE };   // Piece.state
 typedef struct {
     uint8_t op, file, width, ref;     // ref: the value is the index of an entry (vtable, ventry) plus bias
     int16_t table, vtable;
@@ -316,7 +317,14 @@ typedef struct { int16_t table; char name[48]; uint32_t index; } Added;
 typedef struct {
     char name[200];                   // as pieces.txt names it
     char host[1400];                  // found (case-insensitively, as romfs_mods.c finds mod files)
-    PlatFile *f;                      // kept open (plat_file_open_shared) while the mod's pieces are used
+    PlatFile *f;                      // open (plat_file_open_shared) while the mod's pieces are used: at start when
+                                      // its bytes are looked at then (eager), else after the build (piece_file)
+    int state;                        // PIECE_*: f's state, for the loader threads' first reads (piece_file)
+    uint8_t eager;                    // a map chunk, a fix target or a bodies file: opened and checked at start
+    uint8_t tries;                    // opens that failed (piece_file gives up after PIECE_TRIES)
+    uint64_t retry_ns;                // after a failed open: no new try before this time (plat_now_ns)
+    uint64_t listed_size;             // its size and date in the folder's listing, for map_overlay_changed
+    int64_t listed_time;
     uint64_t len, un;                 // its length; an xbc1 chunk's unpacked size (0: not an xbc1 chunk)
     int64_t time;                     // its last write, for map_overlay_changed
     uint8_t xbc1, zlib, need_fix;     // an xbc1 chunk; of type 1 (zlib); its fix lines change it
@@ -358,7 +366,7 @@ typedef struct {
 } Mod;
 
 // A segment of a served data file after the game's bytes.
-typedef struct { uint64_t off, len; PlatFile *f; const uint8_t *mem; } Seg;
+typedef struct { uint64_t off, len; Piece *x; const uint8_t *mem; } Seg;   // x: read through piece_file
 typedef struct {
     uint8_t *hd;
     uint64_t hd_n, game_n, game_at;   // game data size and its place in sts.ard
@@ -845,43 +853,134 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
     return 1;
 }
 
-// Finds, opens and checks every file the mod's lines name, before anything of the mod is used; 0 with m->why set.
+// A pieces folder listed once (plat_fs_list_stat), so a mod's pieces are found without a lookup per name and without
+// opening them. Sorted by name in any case; a name is found as find_ci finds it, its own case first.
+typedef struct { char name[260]; uint64_t size; int64_t time; int kind; } Listed;
+typedef struct { Listed *e; int n, cap, bad; } Listing;
+static int ci_cmp(const char *a, const char *b) {
+    for (;; a++, b++) {
+        int x = tolower((unsigned char)*a), y = tolower((unsigned char)*b);
+        if (x != y || !x) return x - y;
+    }
+}
+static int listed_order(const void *a, const void *b) { return ci_cmp(((const Listed *)a)->name, ((const Listed *)b)->name); }
+static int listed_one(const char *name, int kind, uint64_t size, int64_t time, void *ctx) {
+    Listing *l = ctx;
+    if (strlen(name) >= sizeof l->e[0].name) return 1;   // longer than a piece's name can be (safe_path)
+    Listed *q = grow(l->e, &l->cap, l->n, sizeof *q);
+    if (!q) {
+        l->bad = 1;
+        return 0;
+    }
+    l->e = q;
+    snprintf(q[l->n].name, sizeof q[l->n].name, "%s", name);
+    q[l->n].size = size;
+    q[l->n].time = time;
+    q[l->n].kind = kind;
+    l->n++;
+    return 1;
+}
+static int list_dir(const char *dir, Listing *l) {   // 0 when the folder can't be listed (l is then empty, bad set
+                                                     // when memory ran out)
+    memset(l, 0, sizeof *l);
+    if (plat_fs_list_stat(dir, listed_one, l) != PLAT_FS_OK || l->bad) {
+        int bad = l->bad;
+        free(l->e);
+        memset(l, 0, sizeof *l);
+        l->bad = bad;
+        return 0;
+    }
+    if (l->n) qsort(l->e, (size_t)l->n, sizeof *l->e, listed_order);
+    return 1;
+}
+static const Listed *listed(const Listing *l, const char *name) {
+    int lo = 0, hi = l->n;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (ci_cmp(l->e[mid].name, name) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    const Listed *any = NULL;
+    for (int i = lo; i < l->n && !ci_cmp(l->e[i].name, name); i++) {
+        if (!strcmp(l->e[i].name, name)) return &l->e[i];
+        if (!any) any = &l->e[i];
+    }
+    return any;
+}
+
+// Finds every file the mod's lines name, before anything of the mod is used; 0 with m->why set. Each is found in the
+// folder's listing, and its size and last write come from plat_file_stat (the file's own record: a listing's entry can
+// lag on Windows). A file whose bytes are looked at now (a map chunk's xbc1 header, a fix target, a bodies file) is
+// opened and checked here; a navmesh tile is not opened here but after the build, in the background (piece_file): an
+// open can take ~100 ms on a PC whose file filter has gone cold, and a mod can have well over a thousand tiles. Every
+// piece of a used mod may be held open for the run, so the mods' pieces together stay within the process's open-file
+// limit, with OPEN_FILES_SPARE left for the rest of the game; a mod whose pieces would pass it is left out.
 // A chunk line of the map header names an xbc1 chunk whose unpacked size is the line's size; a navmesh tile file is
 // at least the line's size long; a fix line names a file a chunk line names, at a place inside its (unpacked) bytes;
 // a chunk that gets fixed is a zlib xbc1 chunk (the only kind this file unpacks) or a plain file.
+#define OPEN_FILES_SPARE 256
 static int check_files(Mod *m) {
-    for (int p = 0; p < m->npaths; p++) {
+    Listing l;
+    if (!list_dir(m->dir, &l)) {
+        snprintf(m->why, sizeof m->why, l.bad ? "out of memory listing its pieces folder"
+                                              : "its pieces folder can't be listed");
+        return 0;
+    }
+    for (int k = 0; k < m->nops; k++)
+        if (m->ops[k].op == OP_FIX || (m->ops[k].op == OP_CHUNK && m->ops[k].file == F_MAP))
+            m->paths[m->ops[k].path].eager = 1;
+    for (int c = 0; c < m->ncoli; c++)
+        if (m->coli[c].has) m->paths[m->coli[c].path].eager = 1;
+    int ok = 1;
+    for (int p = 0; p < m->npaths && ok; p++) {
         Piece *x = &m->paths[p];
-        int kind;
-        if (!find_ci(m->dir, x->name, x->host, sizeof x->host, &kind) || kind != PLAT_FS_FILE) {
+        const Listed *e = listed(&l, x->name);
+        ok = 0;
+        if (!e || e->kind != PLAT_FS_FILE) {
             snprintf(x->host, sizeof x->host, "%s/%s", m->dir, x->name);   // map_overlay_changed looks for it
             x->missing = 1;
             snprintf(m->why, sizeof m->why, "%s is missing or not a file", x->name);
-            return 0;
+            break;
         }
+        snprintf(x->host, sizeof x->host, "%s/%s", m->dir, e->name);
+        x->listed_size = e->size;
+        x->listed_time = e->time;
+        int64_t size = 0, time = 0;
+        if (!plat_file_stat(x->host, &size, &time) || size <= 0) {
+            snprintf(m->why, sizeof m->why, "%s is empty or can't be read", x->name);
+            break;
+        }
+        x->len = (uint64_t)size;
+        x->time = time;
+        ok = 1;
+        if (!x->eager) continue;
         if (!(x->f = plat_file_open_shared(x->host))) {
             snprintf(m->why, sizeof m->why, "%s can't be opened (too many open files?)", x->name);
-            return 0;
+            ok = 0;
+            break;
         }
+        x->state = PIECE_OPEN;
         PlatFileId id;
         uint8_t head[48];
-        int64_t size, time;
-        if (!plat_file_id(x->f, &id) || !id.size || !plat_file_stat(x->host, &size, &time)) {
+        if (!plat_file_id(x->f, &id) || !id.size) {
             snprintf(m->why, sizeof m->why, "%s is empty or can't be read", x->name);
-            return 0;
+            ok = 0;
+            break;
         }
         x->len = id.size;
-        x->time = time;
         if (x->len >= 48 && plat_file_pread(x->f, head, 48, 0) == 48 && !memcmp(head, "xbc1", 4)) {
             if (48ull + rd32(head + 12) > x->len) {
                 snprintf(m->why, sizeof m->why, "%s: its xbc1 header says more data than the file has", x->name);
-                return 0;
+                ok = 0;
+                break;
             }
             x->xbc1 = 1;
             x->zlib = rd32(head + 4) == 1;
             x->un = rd32(head + 8);
         }
     }
+    free(l.e);
+    if (!ok) return 0;
     for (int k = 0; k < m->nops; k++) {
         const Op *o = &m->ops[k];
         Piece *x = o->op == OP_SET ? NULL : &m->paths[o->path];
@@ -915,11 +1014,31 @@ static int check_files(Mod *m) {
     return 1;
 }
 
+// The first used mod (top first) whose pieces, with those of the used mods above it, don't fit the process's open-file
+// limit less OPEN_FILES_SPARE (each piece may stay open for the run), with its reason; -1 when they all fit. Every
+// piece counts, also those the build closes again (bodies files, patched chunks, pieces lost to a higher mod).
+static int open_files_check(void) {
+    int64_t cap = plat_open_files_max(), held = 0;
+    for (int i = 0; cap > 0 && i < nmods; i++) {
+        Mod *m = &mods[i];
+        if (!m->used) continue;
+        if (m->npaths && held + m->npaths > cap - OPEN_FILES_SPARE) {
+            int64_t at = cap - OPEN_FILES_SPARE - held;
+            const Piece *x = &m->paths[at < 0 ? 0 : at >= m->npaths ? m->npaths - 1 : at];
+            snprintf(m->why, sizeof m->why, "%s can't be opened (too many open files?)", x->name);
+            return i;
+        }
+        held += m->npaths;
+    }
+    return -1;
+}
+
 static void mod_release(Mod *m) {   // closes the mod's files and drops its patched copies and bodies
     for (int p = 0; p < m->npaths; p++) {
         if (m->paths[p].f) plat_file_close(m->paths[p].f);
         free(m->paths[p].mem);
         m->paths[p].f = NULL;
+        m->paths[p].state = PIECE_SHUT;
         m->paths[p].mem = NULL;
     }
     for (int c = 0; c < m->ncoli; c++) {
@@ -1200,12 +1319,14 @@ static int combine(uint8_t *const *gh, const uint64_t *gn, const uint64_t *game_
     int base = nlines, base_dropped = lines_dropped, r;
     holding = 1;
     for (;;) {
+        int c = open_files_check();   // first, so another reason for the same mod is the one said
         int a = coli_check(arh, an), b = a == PLAN_NOMEM ? PLAN_NOMEM : plan(gh, gn, game_da, &pl);
-        if (b == PLAN_NOMEM || (a < 0 && b < 0)) {
+        if (b == PLAN_NOMEM || (a < 0 && b < 0 && c < 0)) {
             r = b;
             break;
         }
         r = a < 0 ? b : b < 0 ? a : a < b ? a : b;
+        if (c >= 0 && (r < 0 || c < r)) r = c;
         lines_back_to(base, base_dropped, 0);   // the attempt's lines go; the mod left out is said, and the next
         mods[r].used = 0;                       // attempt speaks
         mod_release(&mods[r]);
@@ -1275,7 +1396,7 @@ static int combine(uint8_t *const *gh, const uint64_t *gn, const uint64_t *game_
                 }
                 s->seg = q;
                 uint64_t len = x->mem ? x->mem_n : x->len;
-                s->seg[s->nseg++] = (Seg){x->placed[f] - 1, len, x->mem ? NULL : x->f, x->mem};
+                s->seg[s->nseg++] = (Seg){x->placed[f] - 1, len, x->mem ? NULL : x, x->mem};
                 if (x->placed[f] - 1 + len > s->da_n) s->da_n = x->placed[f] - 1 + len;
                 if (x->mem)
                     rt_log("map pieces: %s: %s served with its numbers fixed (%llu bytes, xxh64 %016llx)", m->id,
@@ -1750,6 +1871,14 @@ static void coli_free(void) {
     ncolis = 0;
 }
 
+// Whether piece x is read from its file by a served data file: placed in a data file a used mod changes, and not
+// patched into memory.
+static int served_from_file(const Piece *x) {
+    int read = 0;
+    for (int f = 0; f < NFILE; f++) read |= map_changed[f] && x->placed[f];
+    return read && !x->mem;
+}
+
 static int build(void) {   // 1 when the overlay is on
     const char *root = romfs_mods_dir();
     char ids[ROMFS_MODS_MAX][65];
@@ -1933,11 +2062,10 @@ static int build(void) {   // 1 when the overlay is on
             }
             for (int p = 0; p < mods[i].npaths; p++) {   // a file no served read uses is closed (its path stays)
                 Piece *x = &mods[i].paths[p];
-                int read = 0;
-                for (int f = 0; f < NFILE; f++) read |= map_changed[f] && x->placed[f] && !x->mem;
-                if (x->f && !read) {
+                if (x->f && !served_from_file(x)) {
                     plat_file_close(x->f);
                     x->f = NULL;
+                    x->state = PIECE_SHUT;
                 }
             }
         }
@@ -1965,6 +2093,33 @@ static int build(void) {   // 1 when the overlay is on
 // collision files, up to 315 ms while four games started at once. Only threads asking for a map or
 // collision file wait for it, and they need the result; no served file has a handle yet (handles are made after state
 // is 1), so no read waits, and every other file's open passes without the lock.
+// After the build, one thread opens the navmesh tiles the build left shut, so a cold PC's slow opens (up to ~100 ms
+// each) are paid in the background at the title rather than by a loader thread the frame may wait on (a map jump onto
+// a mod's tiles). It opens through piece_file, as a first read would: a loader thread asking for a tile it is opening
+// waits for that open, and one it has opened is read at once. It runs to its end (or to the game's exit) and is never
+// joined: it touches only each piece's file, state and tries, and nothing frees mods[] or their pieces after the build.
+static PlatFile *piece_file(Piece *x);
+static int prefetch_off;           // the tests: no background opens, to race their own readers on unopened tiles
+static int prefetch_join;          // the tests: keep the thread to join it, instead of detaching it
+static PlatThread *prefetcher;
+static int prefetch_wanted(const Piece *x) {
+    return served_from_file(x) && !x->eager && __atomic_load_n(&x->state, __ATOMIC_ACQUIRE) == PIECE_SHUT;
+}
+static void prefetch(void *arg) {
+    (void)arg;
+    uint64_t t0 = plat_now_ns();
+    int n = 0, failed = 0;
+    for (int i = 0; i < nmods; i++)
+        for (int p = 0; mods[i].used && p < mods[i].npaths; p++) {
+            Piece *x = &mods[i].paths[p];
+            if (!prefetch_wanted(x)) continue;
+            failed += !piece_file(x);
+            n++;
+        }
+    if (n) rt_log("map pieces: %d navmesh tile%s opened in the background in %.1f s%s", n, n == 1 ? "" : "s",
+                  (double)(plat_now_ns() - t0) / 1e9, failed ? " (some can't be opened: see above)" : "");
+}
+
 static void build_once(void) {
     if (__atomic_load_n(&state, __ATOMIC_ACQUIRE)) return;
     plat_mutex_lock(&lock);
@@ -1984,6 +2139,12 @@ static void build_once(void) {
             else rt_log("map pieces: off (no enabled mod has map pieces)");
         } else {
             rt_log("map pieces: on, built in %.1f ms", (double)(plat_now_ns() - t0) / 1e6);
+            int tiles = 0;
+            for (int i = 0; i < nmods && !prefetch_off && !tiles; i++)
+                for (int p = 0; mods[i].used && p < mods[i].npaths && !tiles; p++) tiles = prefetch_wanted(&mods[i].paths[p]);
+            PlatThread *t = tiles ? plat_thread_new(prefetch, NULL, "map pieces") : NULL;
+            if (t && prefetch_join) prefetcher = t;
+            else if (t) plat_thread_detach(t);
         }
     }
     plat_mutex_unlock(&lock);
@@ -2073,6 +2234,67 @@ uint32_t map_overlay_size(int64_t *out, uint64_t h) {
     return 0;
 }
 
+// The open file of piece x for a served read; NULL: this read gets zeros. A navmesh tile is opened after the build (in
+// the background) or at its first read, whichever comes first; the game's loader threads read at once, so one thread
+// opens it and any other asking meanwhile waits for that (an open takes well under a millisecond, up to ~100 ms on a
+// cold PC). The header was built for the size check_files found, so a file of that size is read as it is now, even
+// when its date changed since the start (a mod reinstalled, or the tile made again; a different tile of the same size
+// may not match the header it was placed by), with one log line. One of another size reads as zeros until the next
+// start; one that can't be opened (gone, or held by another program) reads as zeros and is tried again at a read a
+// second or more later, PIECE_TRIES times in all, then reads as zeros until the next start; one log line each. A failed or short read would end the
+// game. Zeros are a tile with no navmesh: a map jump to a spot only that tile covers may not finish loading.
+#define PIECE_TRIES 3
+static int piece_retry_ms = 1000;   // between tries: one game load reads a tile in several calls (the tests: less)
+static uint32_t pieces_opened;   // opens tried after the build (the tests count them)
+static PlatFile *piece_file(Piece *x) {
+    int st = __atomic_load_n(&x->state, __ATOMIC_ACQUIRE);
+    uint64_t retry = __atomic_load_n(&x->retry_ns, __ATOMIC_RELAXED);
+    if (st == PIECE_SHUT && retry && plat_now_ns() < retry)
+        return NULL;   // a failed open not long ago: this read gets zeros, without trying again yet
+    if (st == PIECE_SHUT &&
+        __atomic_compare_exchange_n(&x->state, &st, PIECE_OPENING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        retry = __atomic_load_n(&x->retry_ns, __ATOMIC_RELAXED);   // another thread's open may have failed between
+        if (retry && plat_now_ns() < retry) {                       // the check above and this one's turn
+            __atomic_store_n(&x->state, PIECE_SHUT, __ATOMIC_RELEASE);
+            return NULL;
+        }
+        PlatFile *f = plat_file_open_shared(x->host);
+        PlatFileId id;
+        int64_t size = 0, time = 0;
+        int got = f && plat_file_id(f, &id), same = got && id.size == x->len;
+        __atomic_fetch_add(&pieces_opened, 1, __ATOMIC_RELAXED);
+        if (same) {
+            if (plat_file_stat(x->host, &size, &time) && time != x->time)
+                rt_log("map pieces: %s changed since the game started, at the same size: it is read as it is now",
+                       x->host);
+            x->f = f;
+            __atomic_store_n(&x->state, PIECE_OPEN, __ATOMIC_RELEASE);
+            return f;
+        }
+        if (f) plat_file_close(f);
+        int last = got || ++x->tries >= PIECE_TRIES;   // another size: for good; not opened: tried again
+        if (got)
+            rt_log("map pieces: %s changed size since the game started; it reads as zeros (no tile there) until the "
+                   "next start", x->host);
+        else if (last)
+            rt_log("map pieces: %s can't be opened (gone, or held by another program); it reads as zeros (no tile "
+                   "there) until the next start", x->host);
+        else
+            rt_log("map pieces: %s can't be opened (gone, or held by another program); tried again at a read %.1f s "
+                   "or more from now", x->host, piece_retry_ms / 1000.0);
+        __atomic_store_n(&x->retry_ns, plat_now_ns() + (uint64_t)piece_retry_ms * 1000000, __ATOMIC_RELAXED);
+        __atomic_store_n(&x->state, last ? PIECE_GONE : PIECE_SHUT, __ATOMIC_RELEASE);
+        return NULL;
+    }
+    for (int spins = 0; st == PIECE_OPENING; spins++) {   // the open in hand takes up to ~100 ms: don't hold a core
+        // (a sleep of 1 ms can last a scheduler tick, ~16 ms on Windows: a waiter may wait that much past the open)
+        if (spins < 64) plat_yield();
+        else plat_sleep_ms(1);
+        st = __atomic_load_n(&x->state, __ATOMIC_ACQUIRE);
+    }
+    return st == PIECE_OPEN ? x->f : NULL;
+}
+
 uint32_t map_overlay_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uint64_t size) {
     int w = slot(h);
     if (!out || w < 0 || offset < 0 || (!buffer && size)) return FS_R_INVALID;
@@ -2119,13 +2341,16 @@ uint32_t map_overlay_read(uint64_t *out, uint64_t h, int64_t offset, void *buffe
         }
         const Seg *g = &s->seg[lo];
         uint64_t in = at - g->off, k = g->len - in < left ? g->len - in : left;
+        PlatFile *pf = g->mem ? NULL : piece_file(g->x);
         if (g->mem) {
             memcpy(b + done, g->mem + in, (size_t)k);
+        } else if (!pf) {
+            memset(b + done, 0, (size_t)k);
         } else {
             mem_thaw((uint64_t)(uintptr_t)(b + done), k);
             for (uint64_t r = 0; r < k;) {
                 uint32_t c = k - r > 0x40000000 ? 0x40000000 : (uint32_t)(k - r);
-                int64_t got = plat_file_pread(g->f, b + done + r, c, in + r);
+                int64_t got = plat_file_pread(pf, b + done + r, c, in + r);
                 if (got <= 0)
                     rt_fatal("map pieces: a mod's map piece came back short (was it rewritten while the game runs?)");
                 r += (uint64_t)got;
@@ -2158,12 +2383,6 @@ int map_overlay_line(int i, char *out, size_t cap, int *left_out) {
     return 1;
 }
 
-// Whether a file the overlay read still has the size and last write it had then.
-static int same_file(const char *path, int64_t size, int64_t time) {
-    int64_t s, t;
-    return plat_file_stat(path, &s, &t) && s == size && t == time;
-}
-
 int map_overlay_changed(void) {
     int st = map_overlay_state();
     if (!st) return 0;   // not built yet: it will be built from the mods as they are
@@ -2180,14 +2399,21 @@ int map_overlay_changed(void) {
             continue;
         if (!plat_file_stat(path, &size, &time)) continue;
         if (k >= nmods || strcmp(mods[k].id, ids[i]) || mods[k].pieces_size != size || mods[k].pieces_time != time) return 1;
-        for (int p = 0; p < mods[k].npaths; p++) {   // its pieces, replaced (or one missing put in) with pieces.txt
-            const Piece *x = &mods[k].paths[p];     // left as it was
-            char found[1400];   // looked for as check_files looks (any case, a file)
-            int kind;
-            if (x->missing && find_ci(mods[k].dir, x->name, found, sizeof found, &kind) && kind == PLAT_FS_FILE)
-                return 1;
-            if (x->host[0] && x->len && !same_file(x->host, (int64_t)x->len, x->time)) return 1;
+        // its pieces, replaced (or one missing put in) with pieces.txt left as it was: one listing, found as
+        // check_files finds them, compared with that start's listing (an edit made through another hard link of a
+        // piece, which the listing doesn't show on Windows, applies at the next start without this asking for it)
+        Listing l;
+        list_dir(mods[k].dir, &l);
+        int moved = 0;
+        for (int p = 0; p < mods[k].npaths && !moved; p++) {
+            const Piece *x = &mods[k].paths[p];
+            const Listed *e = listed(&l, x->name);
+            int file = e && e->kind == PLAT_FS_FILE;
+            if (x->missing) moved = file;
+            else if (x->host[0] && x->listed_size) moved = !file || e->size != x->listed_size || e->time != x->listed_time;
         }
+        free(l.e);
+        if (moved) return 1;
         k++;
     }
     return k != nmods;
