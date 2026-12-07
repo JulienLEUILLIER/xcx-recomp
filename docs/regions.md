@@ -71,7 +71,20 @@ which the objects' loading and lookups use in place of any row of the game's, an
 - **The files**, in `gimmick/<number>/`, each optional: `arrangement_itempopdata.gimk` (collection points),
   `arrangement_tboxpopdata.gimk` (treasure boxes), `arrangement_sepopdata.gimk` (sounds) and
   `arrangement_locationdata.gimk` (locations). Their layout is the game's. They are looked for among the
-  enabled mods' loose files; the log says so when a set has none.
+  enabled mods' loose files; the log says so when a set has none. Instead of a whole file a mod may give only its
+  records, as JSON in a folder named after the file (`gimmick/<number>/arrangement_itempopdata/<any>.json`,
+  [placement-files.md](placement-files.md)): they are put on an empty file of that kind, and several mods' records for
+  one set are combined, as are two mods' whole copies of one file. A collection point's record gives `zone`, the zone
+  of the item list its label is a row of (without it the label carries the set's number, which needs a
+  `FLD_Litemlist<number>` table of the mod's own):
+
+```json
+{
+  "records": [
+    { "label": "LI_A001", "zone": 1501, "x": -6310.0, "y": 2.5, "z": 7840.0, "size": [1, 0.1, 0], "kind": 1, "type": 4 }
+  ]
+}
+```
 
 A collection point's items come from the list its label names (`FLD_Litemlist<zone>`, with the zone beside the label),
 so they don't depend on the region.
