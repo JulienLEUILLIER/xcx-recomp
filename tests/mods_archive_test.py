@@ -194,6 +194,23 @@ class PlanTest(unittest.TestCase):
             mod_layout.plan(members('island/map/ma9990.pieces/pieces.txt'), game('bdat/common.bdat'))
         self.assertEqual(e.exception.id, 'mods.zip_no_romfs')
 
+    def test_region_paint(self):
+        # a region mod's paint files under zone/zone0001/, named as paint files rather than as files the game lacks;
+        # the folder in any case; a file deeper in the folder or not JSON is not one
+        g = game('bdat/common.bdat', 'zone/zone0001.atr')
+        p = mod_layout.plan(members('isle/romfs/zone/zone0001/isle.json', 'isle/romfs/Zone/ZONE0001/Reef.JSON',
+                                    'isle/romfs/zone/zone0001/old/x.json', 'isle/romfs/zone/zone0001/notes.txt'), g)
+        self.assertEqual(p.paint_files, ['Zone/ZONE0001/Reef.JSON', 'zone/zone0001/isle.json'])
+        self.assertEqual(p.new_files, ['zone/zone0001/notes.txt', 'zone/zone0001/old/x.json'])
+        for lang, text in (('en', '2 of these are region paint files'), ('ru', '2 из них')):
+            cat = json.loads((ROOT / 'installer' / 'text' / (lang + '.json')).read_text(encoding='utf-8'))
+            lines = mod_layout.describe(p, lambda i, **k: cat[i].format(**k))
+            self.assertTrue(any(text in line and 'zone/zone0001/' in line for line in lines), lines)
+        self.assertTrue(mod_layout.needs_confirm(p))
+        # without a romfs folder the paint files alone place the mod
+        p = mod_layout.plan(members('isle/zone/zone0001/isle.json'), g)
+        self.assertEqual((p.how, p.top, p.matched, p.new_files), ('matched', 'isle', 1, []))
+
     def test_tables_only(self):
         # the Tweaks mod's options: whole tables as JSON in bdat/<file>/, no game file at all; placed by the bdat
         # file each table belongs to, the archive's names kept as they are

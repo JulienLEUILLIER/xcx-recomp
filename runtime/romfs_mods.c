@@ -19,7 +19,8 @@
 // priority order, and the first open of the data table after a rebuild asks bdat_merge_serve for the merged file,
 // which then stands in for the top mod's copy. When it can't be merged, the top mod's copy is served as before (or,
 // with only JSON tables, the game's own copy). The game reads them only at start-up, so a list changed later can be
-// merged ahead for the next start (romfs_mods_premerge).
+// merged ahead for the next start (romfs_mods_premerge). The world raster (zone/zone0001.atr) goes the same way: its
+// mods' whole copies and paint files (zone/zone0001/<any>.json) are painted on the game's raster (docs/region-paint.md).
 //
 // A mod can also ship <id>/romfs/<path>.xpatch, a patch of the game's own copy of <path> (runtime/file_patch.c,
 // docs/file-patches.md). lookup decides between patches and whole copies: the higher mod's file wins whichever kind it
@@ -128,12 +129,19 @@ static int ends(const char *s, const char *tail) {
     return n > t && !strcmp(s + n - t, tail);
 }
 
+// The world raster (which map region each cell is), and its paint files (zone/zone0001/<any>.json): every mod's
+// copy and paint is put on the game's raster (bdat_raster_combine, docs/region-paint.md).
+static int is_raster(const char *key) { return !strcmp(key, BDAT_RASTER_KEY); }
+static int is_paint(const char *key) {
+    return !strncmp(key, "zone/zone0001/", 14) && !strchr(key + 14, '/') && ends(key, ".json");
+}
+
 // Files of which every mod's copy is kept, not only the top one's: a data table (bdat/....bdat) or a table of one as
-// bdat-toolset JSON (bdat/.../<table>.json), which are merged, and a file patch (<path>.xpatch), of which only the top
-// one is used but the lower ones are counted for the log.
+// bdat-toolset JSON (bdat/.../<table>.json), which are merged, the raster and its paint files, which are painted, and a
+// file patch (<path>.xpatch), of which only the top one is used but the lower ones are counted for the log.
 static int keeps_every_copy(const char *key) {
     return (!strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"))) ||
-           ends(key, FILE_PATCH_EXT);
+           is_raster(key) || is_paint(key) || ends(key, FILE_PATCH_EXT);
 }
 
 // The mod id of a host path <root>/<id>/romfs/..., into id.
@@ -350,10 +358,17 @@ static ModFile *find(const char *key) {
     return NULL;
 }
 
-// The entries of key's JSON tables (bdat/common.bdat: bdat/common/<table>.json), as [*lo, *hi); under lock.
+// Where the name of a JSON file of key starts in its key: past "<key without its extension>/".
+static size_t json_prefix(const char *key) {
+    const char *dot = strrchr(key, '.');
+    return (size_t)((dot ? dot : key + strlen(key)) - key) + 1;
+}
+
+// The entries of key's JSON files (bdat/common.bdat: bdat/common/<table>.json; zone/zone0001.atr:
+// zone/zone0001/<paint>.json), as [*lo, *hi); under lock.
 static void json_range(const char *key, size_t *lo, size_t *hi) {
     char prefix[1100];
-    size_t n = strlen(key) - 5;   // without ".bdat"
+    size_t n = json_prefix(key) - 1;   // without the extension
     *lo = *hi = 0;
     if (n + 2 > sizeof prefix) return;
     memcpy(prefix, key, n);
@@ -502,7 +517,7 @@ static void refresh_sigs(void) {
 // when they are to be merged (JSON tables, or two or more full copies). Under the map's lock.
 static int gather(const char *key, BdatModFiles *in, int *ok, int *merge) {
     ModFile *f = find(key);
-    size_t lo = 0, hi = 0, pre = strlen(key) - 4;
+    size_t lo = 0, hi = 0, pre = json_prefix(key);
     int nin = 0, full = 0, json_any = 0;
     json_range(key, &lo, &hi);
     *ok = 1;
@@ -572,7 +587,8 @@ static void note_table(const char *key, const char *mount) {
     plat_mutex_unlock(&lock);
 }
 
-static int is_table(const char *key) { return !strncmp(key, "bdat/", 5) && ends(key, ".bdat"); }
+// A file merged from the enabled mods' files: a data table, or the raster.
+static int is_table(const char *key) { return (!strncmp(key, "bdat/", 5) && ends(key, ".bdat")) || is_raster(key); }
 
 // Where the mod of a host path stands in the priority list (0 = top); norder for none. Under lock.
 static int rank_of(const char *host) {
@@ -585,17 +601,30 @@ static int rank_of(const char *host) {
 
 // The host path of the mod file for key (lowercase, no leading '/'), copied to out; 0 when no enabled mod has it.
 // mount (the RomFS mount name; NULL when only asking whether a mod has the file) lets a data table be merged.
+// The kinds of handed-out numbers (runtime/mod_ids.h) whose moves make one mod's copy of key need rewriting: a data table
+// holds any kind, the raster only region ids.
+static uint32_t moved_kinds(const char *key) { return is_raster(key) ? 1u << BDAT_ID_REGION : MOD_IDS_ANY; }
+
+static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches);
 static int lookup(const char *key, char *out, size_t cap, const char *mount) {
+    return lookup_from(key, out, cap, mount, 1);
+}
+
+// lookup; patches 0: not through a file patch of key (the raster's, when it couldn't be served)
+static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches) {
     if (mount && out && is_table(key)) note_table(key, mount);   // the game reading a data table
     plat_mutex_lock_shared(&lock);
     ModFile *f = find(key);
     size_t lo = 0, hi = 0, nj = 0;
-    int table = !strncmp(key, "bdat/", 5) && ends(key, ".bdat");
+    int table = is_table(key);
     if (table) {
         json_range(key, &lo, &hi);
-        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, strlen(key) - 4);
+        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, json_prefix(key));
     }
-    if (!table && npatches) {
+    // the raster is painted only from paint files or two or more whole copies; otherwise it is a file like any other,
+    // which a file patch can change
+    int painted = is_raster(key) && (nj || (f && f->nalts >= 2));
+    if ((!table || (is_raster(key) && !painted)) && npatches && patches) {
         // A file patch (<key>.xpatch, docs/file-patches.md): the top mod's patch put on the game's own copy, unless a
         // higher mod has the whole file
         char pk[1100];
@@ -611,6 +640,8 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
             plat_mutex_unlock_shared(&lock);
             char made[ROMFS_MOD_PATH_CAP];
             if (file_patch_serve(key, host, id, lower, made, sizeof made)) snprintf(got, sizeof got, "%s", made);
+            // the raster's patch not served: its whole copy below goes the raster's own way (its moved region ids)
+            else if (f && is_raster(key)) return lookup_from(key, out, cap, mount, 0);
             if (!got[0]) return 0;
             if (!out) return 1;
             if (strlen(got) >= cap) return 0;
@@ -630,11 +661,11 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
         id_of(f->host, one, sizeof one);
         uint64_t asked = files_gen;
         plat_mutex_unlock_shared(&lock);
-        int moved = mod_ids_moved(one);
+        int moved = mod_ids_moved(one, moved_kinds(key));
         plat_mutex_lock_shared(&lock);
         if (files_gen != asked) {   // the map was rebuilt meanwhile: the answer may be another mod's; asked again
             plat_mutex_unlock_shared(&lock);
-            return lookup(key, out, cap, mount);
+            return lookup_from(key, out, cap, mount, patches);
         }
         merge = moved;
     }
@@ -666,6 +697,10 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
     int ok = 1, many = 0;
     int nin = gather(key, in, &ok, &many);
     (void)many;   // decided above, from the map as the game reads it
+    ModFile *pf = painted && npatches ? find(BDAT_RASTER_KEY FILE_PATCH_EXT) : NULL;
+    if (pf)   // painted cells are taken from whole copies and paint files, not from patches (docs/region-paint.md)
+        rt_log("romfs mods: %s: its file patches (%d mod%s) are not used: the raster is painted from whole copies and "
+               "paint files", key, pf->nalts > 1 ? pf->nalts : 1, pf->nalts > 1 ? "s" : "");
     plat_mutex_unlock_shared(&lock);
     // the merge gets the caller's room for the path: one that doesn't fit is "not merged (no room for the path)" in
     // serve, which then leaves the top mod's whole copy below, instead of a merge made and then not served
@@ -1062,7 +1097,7 @@ static void premerge_run(void *arg) {
         set_sig(keys[k], sig, t);
         plat_mutex_unlock_shared(&lock);
         // as the next start would: merged where there is something to merge; else one mod's copy or the game's own
-        if (ok && (merge || (nin == 1 && mod_ids_moved(in[0].id))) && mount[0]) bdat_merge_prepare(mount, keys[k], in, nin);
+        if (ok && (merge || (nin == 1 && mod_ids_moved(in[0].id, moved_kinds(keys[k])))) && mount[0]) bdat_merge_prepare(mount, keys[k], in, nin);
         free_gathered(in, nin);
         done[nd].key = strdup(keys[k]);
         done[nd].path = strdup(sig);

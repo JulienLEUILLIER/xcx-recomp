@@ -14,15 +14,28 @@ void rt_mods_shutdown(void) {}   // the platform file's exit path
 int g_test_hooks;
 void test_romfs_trace(const char *key) { (void)key; }
 
-// No game archive: data tables two mods have are served from the top mod, as when they can't be merged.
+// No game archive: data tables two mods have are served from the top mod, as when they can't be merged. What the
+// last call was asked to merge is kept, for the raster's checks.
+static char served_key[200], served_json[4][2][300];
+static int served_n, served_full[4], served_njson[4];
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap) {
-    (void)mount; (void)key; (void)mods; (void)n; (void)out; (void)cap;
+    (void)mount; (void)out; (void)cap;
+    snprintf(served_key, sizeof served_key, "%s", key);
+    served_n = n;
+    for (int k = 0; k < n && k < 4; k++) {
+        served_full[k] = mods[k].full != NULL;
+        served_njson[k] = mods[k].njson;
+        for (int x = 0; x < mods[k].njson && x < 2; x++)
+            snprintf(served_json[k][x], sizeof served_json[k][x], "%s", mods[k].json[x]);
+    }
     return 0;
 }
-// No mod.json hand-out here (runtime/mod_ids.c): no mod's numbers move.
-int mod_ids_moved(const char *mod) {
-    (void)mod;
-    return 0;
+// No mod.json hand-out here (runtime/mod_ids.c): only moved_mod's numbers move, of the kinds asked last.
+static const char *moved_mod;
+static uint32_t moved_asked;
+int mod_ids_moved(const char *mod, uint32_t kinds) {
+    moved_asked = kinds;
+    return moved_mod && !strcmp(mod, moved_mod) && (kinds >> BDAT_ID_REGION & 1u);
 }
 static int prepared;   // merges made ahead (bdat_merge_auto, or Merge now)
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
@@ -40,12 +53,12 @@ const char *romfs_mount_name(void) { return "rom"; }
 int map_overlay_claims(const char *key) { (void)key; return 0; }   // no map pieces in this test
 // File patches (runtime/file_patch.c) stand in: one whose key holds "fail" can't be served (made from another copy);
 // the others serve "patched:<mod>:<key>". The lower patches left out of the last call are kept.
-static int patch_lower = -1;
+static int patch_lower = -1, patch_fails;   // patch_fails: every patch can't be served
 void file_patch_forget(void) {}
 int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
     (void)patch_host;
     patch_lower = lower;
-    if (strstr(key, "fail")) return 0;
+    if (patch_fails || strstr(key, "fail")) return 0;
     snprintf(out, cap, "patched:%s:%s", mod, key);
     return 1;
 }
@@ -62,6 +75,10 @@ static void verify(int yes, const char *what) {
 static void put(const char *rel, const char *text) {   // a file under the mods folder, written whole
     char path[4200];
     snprintf(path, sizeof path, "%s/%s", getenv("XCX_MOD_DIR"), rel);
+    char *slash = strrchr(path, '/');   // its folder made first (the raster's paint files are in new ones)
+    *slash = 0;
+    plat_file_mkdir_p(path);
+    *slash = '/';
     plat_file_write_atomic(path, text, strlen(text));
 }
 
@@ -172,6 +189,55 @@ int main(void) {
     verify(lookup("f/fail.bin", NULL, 0, NULL) && lookup("f/p.bin", NULL, 0, NULL),
            "claimed: a patch that can't be served above a whole copy, and one that can");
     verify(!lookup("f/failonly.bin", NULL, 0, NULL), "not claimed: a patch that can't be served and no whole copy");
+
+    // the world raster (docs/region-paint.md): both mods' paint files of the same name are kept, each its own; a mod
+    // with only paint files has the raster; the raster goes to the merge with each mod's whole copy and paint files
+    auto_on = 0;
+    // a patch of the raster while nothing is painted (no paint files, one whole copy at most): a file patch as any
+    put("a/romfs/zone/zone0001.atr.xpatch", "a's patch of the raster");
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out) && !strcmp(out, "patched:a:zone/zone0001.atr"),
+           "a patch of the raster with nothing painted is used as any file patch");
+    // that patch can't be served: b's whole copy below goes the raster's own way, painted when its regions moved
+    put("b/romfs/zone/zone0001.atr", "b's whole raster");
+    patch_fails = 1;
+    moved_mod = "b";
+    served_key[0] = 0;
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out) && strstr(out, "/b/romfs/zone/zone0001.atr") &&
+               !strcmp(served_key, "zone/zone0001.atr") && moved_asked == 1u << BDAT_ID_REGION,
+           "a raster patch not served: the copy below is painted for its moved regions (asked for regions only)");
+    patch_fails = 0;
+    moved_mod = NULL;
+    // then paint files and a second mod's whole copy: painted, and a's patch is not used
+    put("a/romfs/zone/zone0001/land.json", "{\"runs\": []}");
+    put("b/romfs/zone/zone0001/land.json", "{\"runs\": [[0, 0, 1, 24]]}");
+    put("b/romfs/zone/zone0001/sea.json", "{\"runs\": []}");
+    put("b/romfs/zone/zone0001/deeper/x.json", "{\"runs\": []}");   // not one of the raster's paint files
+    put("b/romfs/zone/zone0001.atr", "b's whole raster");
+    romfs_mods_reload();
+    game_reads();
+    plat_mutex_lock_shared(&lock);
+    verify(lookup("zone/zone0001.atr", NULL, 0, NULL) == 1, "the raster is a mod file");
+    plat_mutex_unlock_shared(&lock);
+    out[0] = 0;
+    int got = romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out);
+    verify(!strcmp(served_key, "zone/zone0001.atr") && served_n == 2, "the raster is merged from both mods");
+    verify(!served_full[0] && served_njson[0] == 1 && strstr(served_json[0][0], "/a/romfs/zone/zone0001/land.json"),
+           "a: its paint file, no whole copy");
+    verify(served_full[1] && served_njson[1] == 2 && strstr(served_json[1][0], "/b/romfs/zone/zone0001/") &&
+               strstr(served_json[1][1], "/b/romfs/zone/zone0001/"),
+           "b: its whole copy and both its paint files, its own land.json among them");
+    verify(got && strstr(out, "/b/romfs/zone/zone0001.atr"), "not merged (no game archive): b's whole copy is served");
+    // only paint files: a mod file still, and without the merge nothing is served (the game's own raster is read)
+    put("romfs-enabled.txt", "a\n");
+    game_reads();
+    plat_mutex_lock_shared(&lock);
+    verify(lookup("zone/zone0001.atr", NULL, 0, NULL) == 1, "a mod with only paint files has the raster");
+    plat_mutex_unlock_shared(&lock);
+    verify(!romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out), "unmerged paint alone serves no file");
 
     if (!failures) printf("ok %d\n", checks);
     return failures;

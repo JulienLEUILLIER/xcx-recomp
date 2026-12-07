@@ -100,6 +100,9 @@ what is in `mods/`:
 - A map mod's pieces, `map/ma9990.pieces/` (`pieces.txt` and the chunk files it names), are installed as they come
   and put together with the game's map by the game at start-up. The layout check counts them as the game's when
   `map/ma9990.wismhd` is a game file, so they are named as map pieces, not as files the game lacks.
+- A region mod's paint files, `zone/zone0001/<name>.json` ([region-paint.md](region-paint.md)), are installed as they
+  come and painted onto the game's region map by the game at start-up. The layout check counts them as the game's
+  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks.
 - A file patch, `<path>.xpatch` ([file-patches.md](file-patches.md)), is installed as it comes and put on the game's
   own copy of `<path>` when the game opens it. The layout check counts it as the game's when `<path>` is a file of the
   game's archive (`sts.arh`), so a mod of only patches is placed as surely and its patches are named as file patches;
