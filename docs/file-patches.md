@@ -9,7 +9,9 @@ game's copy is read from its archive when the game opens the file, the patch is 
 
 Data tables (`bdat/...`) are not patched this way: they are merged, and a mod changes some of their rows with a JSON
 table of only those rows ([bdat-merge.md](bdat-merge.md), "Tables of only some rows"). A `.xpatch` of a data table
-is not used, and the log says so when the mods are read.
+is not used, and the log says so when the mods are read. The world's region map (`zone/zone0001.atr`) is patched
+only while nothing paints it: once any enabled mod has a paint file for it, or two or more have a whole copy, its
+cells are painted from those ([region-paint.md](region-paint.md)) and a `.xpatch` of it is not used (the log says so).
 
 ## Making one
 

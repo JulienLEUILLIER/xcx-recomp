@@ -11,9 +11,10 @@ Two kinds of mod, as the library's index-3.json lists them (INDEX_FILE):
          ones are also listed in mods/catalog.txt so the game's Mods page shows them while off. Read at start-up.
   romfs  mods/<id>/romfs/<game path>, files in place of the game's own (runtime/romfs_mods.c). On when listed in
          mods/romfs-enabled.txt, which the game reads again twice a second, so they switch while it runs. Earlier
-         lines win when two mods have the same file (the game merges data tables, bdat/*.bdat, and combines
-         placement files, gimmick/<zone>/arrangement_*.gimk, instead: runtime/bdat_merge.c, runtime/gimk_merge.c);
-         a mod turned on goes last, at the lowest priority (as in the game's Mods tab), and is
+         lines win when two mods have the same file (the game merges data tables, bdat/*.bdat, paints the world's
+         region map, zone/zone0001.atr, and combines placement files, gimmick/<zone>/arrangement_*.gimk, instead:
+         runtime/bdat_merge.c, runtime/gimk_merge.c); a mod turned on goes last, at the lowest priority (as in the
+         game's Mods tab), and is
          moved up there if it should win.
 A game-file mod comes from its author's page as a zip or RAR (installer/archive.py), ideally in the Switch layout:
 romfs/<path>, or romfs/mod/<path> for mods made for the XCXDE mod loader, possibly inside top folders
