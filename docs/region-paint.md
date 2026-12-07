@@ -60,7 +60,7 @@ map is put together from the game's own copy:
 3. The result is kept in `<profile>/bdat-merge/` and used again while its inputs stay the same, as the data tables are
    ([bdat-merge.md](bdat-merge.md)).
 
-One mod with a whole copy and no paint anywhere: its copy is used as it is, unless numbers of its own were moved
+One mod with a whole copy and no paint anywhere: its copy is used as it is, unless its region numbers were moved
 ([mod-ids.md](mod-ids.md)): then its cells are painted with the numbers given. A file patch of the map
 (`zone/zone0001.atr.xpatch`, [file-patches.md](file-patches.md)) is used only while no mod has a paint file and one
 mod at most a whole copy, and as the mod has it (its region numbers are not moved); otherwise it is not used and the

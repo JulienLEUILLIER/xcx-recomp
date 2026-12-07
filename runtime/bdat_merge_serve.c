@@ -793,6 +793,8 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
                 char line[400];
                 snprintf(line, sizeof line, "left out: %s: its %s %s.json can't be read", label[k],
                          raster ? "paint file" : "table", reads->stems[k][x]);
+                for (char *c = line; *c; c++)   // a file name can't start a line of its own in the report
+                    if ((unsigned char)*c < 0x20) *c = ' ';
                 on_note(&notes, line);
             }
     }
@@ -883,7 +885,8 @@ done:
     }
     for (int k = 0; !ok && k < n; k++)
         for (int i = 0; i < nids[k]; i++)
-            if (ids[k][i].has_local && ids[k][i].local != ids[k][i].number) {
+            if (ids[k][i].has_local && ids[k][i].local != ids[k][i].number &&
+                (!raster || ids[k][i].kind == BDAT_ID_REGION)) {   // the raster holds only region ids
                 // the game reads this mod's own numbers here, while the mod state keys it by the numbers given
                 rt_log("bdat merge: %s: %s's numbers that moved are not in the file served (the mod state uses the "
                        "numbers given)", key, label[k]);
