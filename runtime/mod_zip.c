@@ -303,40 +303,84 @@ int mod_inflate(const uint8_t *src, size_t n, uint8_t *dst, size_t want) {
 static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 static uint32_t rd32(const uint8_t *p) { return rd16(p) | rd16(p + 2) << 16; }
 
-// The game path of an entry name, into out; 0: not a game file (skip); -1: unsafe (refuse the zip).
-static int game_path(const char *name, char *out, size_t cap) {
-    char tmp[1024];
+// An entry name split into its parts ('\' read as '/', empty and "." parts dropped), and its last "romfs" part.
+typedef struct { char buf[1024]; char *part[128]; int n, romfs; } Parts;
+
+// 1: a file; 0: a directory or an empty name (skip); -1: unsafe (refuse the zip): absolute, "..", a drive letter.
+static int split_name(const char *name, Parts *s) {
     size_t n = strlen(name);
-    if (!n || n >= sizeof tmp) return n ? -1 : 0;
-    for (size_t i = 0; i <= n; i++) tmp[i] = name[i] == '\\' ? '/' : name[i];
-    if (tmp[0] == '/' || tmp[n - 1] == '/') return tmp[0] == '/' ? -1 : 0;   // absolute, or a directory
-    // the parts; any ".." or a drive letter in the first refuses
-    char *parts[128];
-    int np = 0;
-    for (char *p = tmp, *e; p && np < 128; p = e ? e + 1 : NULL) {
+    if (!n || n >= sizeof s->buf) return n ? -1 : 0;
+    for (size_t i = 0; i <= n; i++) s->buf[i] = name[i] == '\\' ? '/' : name[i];
+    if (s->buf[0] == '/' || s->buf[n - 1] == '/') return s->buf[0] == '/' ? -1 : 0;   // absolute, or a directory
+    s->n = 0;
+    s->romfs = -1;
+    for (char *p = s->buf, *e; p; p = e ? e + 1 : NULL) {
         e = strchr(p, '/');
         if (e) *e = 0;
-        if (!strcmp(p, "..") || (!np && strchr(p, ':'))) return -1;
-        if (*p && strcmp(p, ".")) parts[np++] = p;
+        if (!strcmp(p, "..") || (!s->n && strchr(p, ':'))) return -1;
+        if (!*p || !strcmp(p, ".")) continue;
+        if (s->n == 128) return -1;   // deeper than any mod's files
+        if (!strcasecmp(p, "romfs")) s->romfs = s->n;
+        s->part[s->n++] = p;
     }
-    int start = -1;
-    for (int i = 0; i < np; i++)
-        if (!strcasecmp(parts[i], "romfs")) start = i + 1;
-    if (start < 0 || start >= np) return 0;
-    if (!strcasecmp(parts[start], "mod") && start + 1 < np) start++;
+    return s->n ? 1 : 0;
+}
+
+// The parts [from, to) joined with '/', into out; 0 when they do not fit.
+static int join_parts(const Parts *s, int from, int to, char *out, size_t cap) {
     size_t len = 0;
-    for (int i = start; i < np; i++) {
-        size_t pl = strlen(parts[i]);
-        if (len + pl + 2 > cap) return -1;
+    out[0] = 0;
+    for (int i = from; i < to; i++) {
+        size_t pl = strlen(s->part[i]);
+        if (len + pl + 2 > cap) return 0;
         if (len) out[len++] = '/';
-        memcpy(out + len, parts[i], pl);
+        memcpy(out + len, s->part[i], pl);
         len += pl;
+        out[len] = 0;
     }
-    out[len] = 0;
     return 1;
 }
 
+// The game path of a file, into out: the parts below its last "romfs" part, without a leading "mod/" (the XCXDE mod
+// loader's layout). 0: not a game file; -1: too long.
+static int game_path(const Parts *s, char *out, size_t cap) {
+    int start = s->romfs + 1;
+    if (s->romfs < 0 || start >= s->n) return 0;
+    if (!strcasecmp(s->part[start], "mod") && start + 1 < s->n) start++;
+    return join_parts(s, start, s->n, out, cap) ? 1 : -1;
+}
+
+// The path in the mod's own folder of a file whose first root_n parts are the zip's mod folder, into out, when the
+// game reads it there (MOD_ROOT; installer/mod_layout.py, mod_root_path), in the game's spelling: "Cheats/a.txt" ->
+// "cheats/a.txt". 0 when it is not one.
+static int root_path(const Parts *s, int root_n, char *out, size_t cap) {
+    if (s->n <= root_n) return 0;
+    for (size_t i = 0; i < sizeof MOD_ROOT / sizeof *MOD_ROOT; i++) {
+        size_t len = strlen(MOD_ROOT[i]);
+        if (MOD_ROOT[i][len - 1] == '/') {   // a folder, with everything below it
+            if (s->n < root_n + 2 || strlen(s->part[root_n]) != len - 1 ||
+                strncasecmp(s->part[root_n], MOD_ROOT[i], len - 1))
+                continue;
+            snprintf(out, cap, "%s", MOD_ROOT[i]);
+            return join_parts(s, root_n + 1, s->n, out + len, cap - len);
+        }
+        if (s->n == root_n + 1 && !strcasecmp(s->part[root_n], MOD_ROOT[i])) {
+            snprintf(out, cap, "%s", MOD_ROOT[i]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int by_lower(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+
+// 1 when paths holds the same path twice in any case (one would be written over the other on Windows); sorts paths.
+static int has_twice(char **paths, int n) {
+    qsort(paths, (size_t)n, sizeof *paths, by_lower);
+    for (int i = 1; i < n; i++)
+        if (!strcasecmp(paths[i - 1], paths[i])) return 1;
+    return 0;
+}
 
 const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *folder) {
     if (size < 22) return "the download is not a zip";
@@ -352,15 +396,21 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
     uint32_t entries = rd16(zip + eocd + 10), cd_size = rd32(zip + eocd + 12), cd_off = rd32(zip + eocd + 16);
     if (entries == 0xffff || cd_off == 0xffffffffu) return "the zip is a Zip64 archive, which is not supported in game";
     if ((uint64_t)cd_off + cd_size > eocd) return "the zip is damaged";
-    // pass 1: check every entry and collect the game paths; pass 2: write
-    char **paths = calloc(entries ? entries : 1, sizeof *paths);
+    // pass 0: find the mod's folder, the parent of the romfs folder (installer/mod_layout.py, from_romfs: one folder
+    // in any case; with several, two versions in one zip, there is none); pass 1: check every entry and collect the
+    // game paths and the mod-folder paths; pass 2: write
+    char **paths = calloc(entries ? entries : 1, sizeof *paths), **roots = calloc(entries ? entries : 1, sizeof *roots);
+    char root[1024] = "";
+    int root_n = -1, several = 0;   // root's parts; -1: no romfs folder seen yet
     const char *err = NULL;
-    int ngame = 0;
+    int ngame = 0, nroot = 0;
     uint64_t total = 0;
-    if (!paths) return "out of memory";
-    for (int pass = 0; pass < 2 && !err; pass++) {
+    if (!paths || !roots) { free(paths); free(roots); return "out of memory"; }
+    Parts *s = malloc(sizeof *s);
+    if (!s) { free(paths); free(roots); return "out of memory"; }
+    for (int pass = 0; pass < 3 && !err; pass++) {
         size_t p = cd_off;
-
+        if (pass == 1 && several) root_n = -1;
         for (uint32_t i = 0; i < entries && !err; i++) {
             if (p + 46 > eocd || rd32(zip + p) != 0x02014b50) { err = "the zip is damaged"; break; }
             uint32_t method = rd16(zip + p + 10), crc = rd32(zip + p + 16), csize = rd32(zip + p + 20),
@@ -373,20 +423,47 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
             memcpy(name, zip + p + 46, nlen);
             name[nlen] = 0;
             p += 46 + nlen + xlen + clen;
-            char gp[1024];
-            int kind = game_path(name, gp, sizeof gp);
+            int kind = split_name(name, s);
             if (kind < 0 || ((attr >> 16) & 0170000) == 0120000 || memchr(name, 0, nlen)) {
                 err = "the zip has an unsafe entry";
                 break;
             }
             if (!kind) continue;
             if (pass == 0) {
+                if (s->romfs < 0) continue;
+                char here[1024];
+                if (!join_parts(s, 0, s->romfs, here, sizeof here)) {
+                    err = "the zip has a path that is too long";
+                    break;
+                }
+                if (root_n < 0) {
+                    snprintf(root, sizeof root, "%s", here);
+                    root_n = s->romfs;
+                } else if (root_n != s->romfs || strcasecmp(root, here)) {
+                    several = 1;
+                }
+                continue;
+            }
+            // a file of the mod's folder that the game reads there, else a game file, else not installed
+            char gp[1024], at[1024];
+            int in_root = 0;
+            if (root_n >= 0 && s->n > root_n && join_parts(s, 0, root_n, at, sizeof at) && !strcasecmp(at, root))
+                in_root = root_path(s, root_n, gp, sizeof gp);
+            if (!in_root) {
+                int g = game_path(s, gp, sizeof gp);
+                if (g < 0) { err = "the zip has a path that is too long"; break; }
+                if (!g) continue;
+            }
+            if (pass == 1) {
                 if (csize == 0xffffffffu || usize == 0xffffffffu) { err = "the zip is a Zip64 archive"; break; }
                 if (flags & 1) { err = "the zip is encrypted"; break; }
                 if (method != 0 && method != 8) { err = "the zip uses a compression the game cannot unpack"; break; }
                 total += usize;
                 if (total > MOD_ZIP_LIMIT) { err = "the zip unpacks to more than 16 GB"; break; }
-                paths[ngame++] = strdup(gp);
+                char *copy = strdup(gp);
+                if (!copy) { err = "out of memory"; break; }
+                if (in_root) roots[nroot++] = copy;
+                else paths[ngame++] = copy;
                 continue;
             }
             // pass 2: the data after the local header
@@ -403,23 +480,24 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
                 break;
             }
             char host[4200];
-            snprintf(host, sizeof host, "%s/romfs/%s", folder, gp);
+            snprintf(host, sizeof host, in_root ? "%s/%s" : "%s/romfs/%s", folder, gp);
             char *slash = strrchr(host, '/');
             *slash = 0;
             plat_file_mkdir_p(host);
             *slash = '/';
             if (!plat_file_write(host, out, usize)) err = "a file could not be written to the mods folder";
             free(out);
-
         }
-        if (!err && pass == 0) {
+        if (!err && pass == 1) {
+            // as installer/mod_layout.py, finish: the mod's own files alone are no mod
             if (!ngame) err = "the zip has no romfs folder, so it holds no game files";
-            qsort(paths, (size_t)ngame, sizeof *paths, by_lower);
-            for (int i = 1; i < ngame && !err; i++)
-                if (!strcasecmp(paths[i - 1], paths[i])) err = "the zip has the same file twice";
+            else if (has_twice(paths, ngame) || has_twice(roots, nroot)) err = "the zip has the same file twice";
         }
     }
     for (int i = 0; i < ngame; i++) free(paths[i]);
+    for (int i = 0; i < nroot; i++) free(roots[i]);
     free(paths);
+    free(roots);
+    free(s);
     return err;
 }

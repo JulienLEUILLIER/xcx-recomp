@@ -1,12 +1,20 @@
-// Unpacks the game files of a mod zip (runtime/mod_library.c), by the rules of installer/mods.py, unpack_romfs: the
+// Unpacks a mod zip (runtime/mod_library.c), by the rules of installer/mod_layout.py (from_romfs, take_root): the
 // files below the last "romfs" folder of each path, without a leading "mod/" (the XCXDE mod loader's layout), go to
-// <folder>/romfs/<path>. Entries with "..", absolute paths, drive letters or symbolic links refuse the whole zip, as
-// do two files whose paths differ only in case.
+// <folder>/romfs/<path>; the MOD_ROOT entries of the mod's folder, the one folder that holds the romfs folder (in any
+// case; a zip with several holds none), go to <folder>/<entry>. Entries with "..", absolute paths, drive letters or
+// symbolic links refuse the whole zip, as do two files whose paths differ only in case.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
 #define MOD_ZIP_LIMIT ((uint64_t)16 << 30)   // bytes a mod may unpack to
+
+// What the game reads from a mod's own folder, mods/<id>/, beside romfs/: a file, or a folder (ending in '/') with
+// everything below it. Matched in any case, installed in this spelling. installer/mod_layout.py MOD_ROOT is the same
+// list (tests/mods_manager_test.py compares them). mod_zip_unpack_romfs takes these from beside a zip's romfs folder,
+// and runtime/mod_library.c (lift_root_files) from beside a hand-unpacked mod's.
+static const char *const MOD_ROOT[] = {"mod.json",    // its names for data tables (mod_state.c, mod_manifest_read)
+                                       "cheats/"};    // its Atmosphere cheat files (cheats.c, load_mod)
 
 // zip: the whole archive in memory. folder: an existing, empty directory. NULL on success, else an English reason
 // (the folder may then hold part of the files; the caller deletes it).

@@ -157,8 +157,8 @@ class ModsTest(unittest.TestCase):
         self.assertEqual((self.dest / 'mods' / 'romfs-enabled.txt').read_text(), 'unburger-patch\n')
 
     def test_root_lists_agree(self):
-        # what the game reads from a mod's own folder: one list in Setup, the same one in the game's normalise
-        text = (ROOT / 'runtime' / 'mod_library.c').read_text(encoding='utf-8')
+        # what the game reads from a mod's own folder: one list in Setup, the same one in the game's normalise and zip
+        text = (ROOT / 'runtime' / 'mod_zip.h').read_text(encoding='utf-8')
         body = re.search(r'MOD_ROOT\[\] = \{(.*?)\};', text, re.S).group(1)
         self.assertEqual(tuple(re.findall(r'"([^"]*)"', body)), mods.mod_layout.MOD_ROOT)
 

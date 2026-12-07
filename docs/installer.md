@@ -73,7 +73,7 @@ what is in `mods/`:
 - The library publishes two lists. `index.json` (format 2) holds only what every released manager can install: Lua
   mods and zips downloaded from their link; the game's F1 Mods tab and Setup 0.1.21 read it. `index-3.json` (format 3)
   holds every entry, also those below that only this manager installs (downloaded from their page, in parts, RAR, or
-  a zip with a `mod.json` or `cheats/` beside its `romfs/`, which the other two leave out);
+  a zip with a `mod.json` or `cheats/` beside its `romfs/`, which Setup 0.1.21 and released game builds leave out);
   Setup reads it, and `index.json` when the library has no `index-3.json` yet. An entry or part with a field of the
   wrong type, or an id another entry already has, is left out.
 - Lua mods are hosted in the library; each file is checked against the size and SHA-256 in the index. They
@@ -88,8 +88,9 @@ what is in `mods/`:
   names its regions, flags, rewards and rows ([mod-state.md](mod-state.md)), and its `cheats/` for the Cheats tab (a
   cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`). The names match in
   any case and are installed as the game spells them. An archive with two `romfs/` folders has no one folder of the
-  mod, so nothing is taken from beside them. The list is `MOD_ROOT` in `installer/mod_layout.py` and in
-  `runtime/mod_library.c`; a new file the game reads there is one entry in each.
+  mod, so nothing is taken from beside them. The game's F1 Mods tab does the same for the zips it installs. The list
+  is `MOD_ROOT` in `installer/mod_layout.py` and in `runtime/mod_zip.h`; a new file the game reads there is one entry
+  in each.
 - Some sites let people download only from the mod's own page (Nexus Mods). The library lists such a mod with
   `"download": "manual"`, the file's page, its name, size and SHA-256. **Install** then explains that, opens the page
   in the browser on request and asks for the downloaded file; the manager checks it against the library like a
@@ -170,8 +171,7 @@ and rows in the survey panels: [regions.md](regions.md). A file of the game's ar
 can ship as a patch of the game's copy instead of the whole file: [file-patches.md](file-patches.md).
 
 The game's F1 menu has the same manager on its **Mods** tab (`runtime/mod_library.c`: WinHTTP downloads on Windows,
-curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout, except that it unpacks only an
-archive's `romfs/` and leaves out what `MOD_ROOT` keeps beside it. Both write
+curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout, `MOD_ROOT` included. Both write
 `mods/<id>/library.ini` (name, author, version, kind; a part also group and group_name), so each sees the other's
 installs and updates. Its list holds 64 mods; past that, the tab says how many are not listed.
 

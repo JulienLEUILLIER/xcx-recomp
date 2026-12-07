@@ -39,7 +39,7 @@ FILE_PATCH_EXT = '.xpatch'          # a file patch of a game file (runtime/file_
 SHOWN = 12   # names a note lists before "and N more"
 # What the game reads from a mod's own folder, mods/<id>/, beside romfs/: a file, or a folder (ending in '/') with
 # everything below it. Matched in any case and installed in this one, the spelling the game opens on every system.
-# A new file the game reads there is one more entry here and in MOD_ROOT of runtime/mod_library.c.
+# A new file the game reads there is one more entry here and in MOD_ROOT of runtime/mod_zip.h.
 MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtime/mod_state.c, mod_manifest_read)
             'cheats/')     # Atmosphere cheat files for the Cheats tab (runtime/cheats.c, load_mod)
 
