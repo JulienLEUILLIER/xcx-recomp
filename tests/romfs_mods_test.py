@@ -49,7 +49,8 @@ class RomfsModsTest(unittest.TestCase):
                 (mods / mid / 'romfs' / 'bdat' / 'x.bdat').write_text(f"{mid}'s copy")
             for zone, kind, mid, name in (('1501', 'locationdata', 'a', None), ('1501', 'npcpopdata', 'a', None),
                                           ('1501', 'locationdata', 'b', 'r.json'), ('1501', 'npcpopdata', 'b', 'r.json'),
-                                          ('1502', 'npcpopdata', 'b', 'r.json')):
+                                          ('1502', 'npcpopdata', 'b', 'r.json'), ('1504', 'itempopdata', 'a', None),
+                                          ('1504', 'itempopdata', 'b', None)):
                 d = mods / mid / 'romfs' / 'gimmick' / zone
                 p = d / ('arrangement_%s' % kind) / name if name else d / ('arrangement_%s.gimk' % kind)
                 p.parent.mkdir(parents=True, exist_ok=True)
@@ -60,7 +61,8 @@ class RomfsModsTest(unittest.TestCase):
                         'b/f/fail.bin', 'a/f/failonly.bin.xpatch',
                         # placement files: a patch of one no mod combines is served; one of a combined file is left out
                         'a/gimmick/1503/arrangement_npcpopdata.gimk.xpatch',
-                        'a/gimmick/1501/arrangement_locationdata.gimk.xpatch'):
+                        'a/gimmick/1501/arrangement_locationdata.gimk.xpatch',
+                        'a/gimmick/1504/arrangement_itempopdata.gimk.xpatch'):
                 mid, rest = rel.split('/', 1)
                 (mods / mid / 'romfs' / rest).parent.mkdir(parents=True, exist_ok=True)
                 (mods / mid / 'romfs' / rest).write_text(rel)

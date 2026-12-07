@@ -314,7 +314,7 @@ static void rebuild(const char *list) {
         for (size_t j = lo; j < hi; j++) nj += (size_t)is_json_of(files[j].key, strlen(key) - 4);
         if (!nj && !(g && g->nalts >= 2)) continue;
         size_t len = strlen(gimk_names);
-        if (len + n + 2 < sizeof gimk_names)
+        if (!gimk_more && len + n + 2 < sizeof gimk_names)
             snprintf(gimk_names + len, sizeof gimk_names - len, "%s%s", len ? ", " : "", pk);
         else gimk_more = 1;   // the count says how many; the line names what fits
         gimk_patches++;

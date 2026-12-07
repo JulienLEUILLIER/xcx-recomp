@@ -204,7 +204,11 @@ class PlanTest(unittest.TestCase):
                                     'pack/romfs/gimmick/1501/arrangement_npcpopdata.gimk.xpatch'), g)
         self.assertEqual(p.file_patches, ['gimmick/1501/arrangement_npcpopdata.gimk.xpatch'])
         self.assertEqual(p.new_files, ['gimmick/1501/arrangement_itempopdata.gimk.xpatch'])
-        self.assertTrue(mod_layout.needs_confirm(p))
+        en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        lines = mod_layout.describe(p, lambda i, **k: en[i].format(**k))
+        self.assertTrue(any('1 of these are file patches' in line for line in lines), lines)
+        self.assertTrue(any(line.startswith('Not files of the game') and 'itempopdata.gimk.xpatch' in line
+                            for line in lines), lines)
 
     def test_placement_records(self):
         # a region mod's records as JSON (gimmick/<zone>/arrangement_<x>/<any>.json): placed by the placement file they

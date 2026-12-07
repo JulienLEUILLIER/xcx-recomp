@@ -94,7 +94,8 @@ class Plan:
         """The added files that are not JSON tables, placement records or map pieces, and the patches of placement
         files the package also has records for (a file patch among them is one the game never uses)."""
         added = [g for g in self.added if not is_table_json(g) and not is_placement_json(g) and not is_map_piece(g)]
-        return added + [g for g in self.combined_patches if g not in set(added)]
+        listed = set(added)
+        return added + [g for g in self.combined_patches if g not in listed]
 
 
 def is_table_json(game_path):
