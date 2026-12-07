@@ -2,6 +2,7 @@
 // is recomp/regions.py).
 #pragma once
 #include "cpu.h"
+#include "region_sets.h"
 #include <stdint.h>
 
 // Called by the generated C right after the segment manager asked the game's region -> hex table switch for region
@@ -133,5 +134,17 @@ uint64_t region_mi_max(uint64_t list, uint64_t vanilla);
 int region_mi_row(Cpu *c);
 // At the entry of main+0x1823e8 ("region past 24": not a field region): a far region answers 0 (1 returned).
 int region_field_test(Cpu *c);
+void region_sets_ready(Cpu *c);   // at a function's entry: decides the mod regions and their sets, once a boot
 // The discovery flag to set on entering region (the game's 6148 + id in vanilla): a far region's FLD_FieldNameList flg.
 uint64_t region_flag(Cpu *c, uint64_t region, uint64_t vanilla);
+
+// The Enemy Index filter's "Region Found" section (runtime/region_book.h): a checkbox per mod region that has a
+// BTL_EnBookZone row of its own. list: after the screen loaded the Enemy Index's record list pointer (sp = the
+// function's stack pointer): the grown copy, else the game's list. match: in the matcher's default case (book = the
+// book, code = the checked code, matched = the section's match so far): a mod region's code matches an enemy of that
+// zone. other_zone: the enemy's zone where the matcher tests Other: a zone with its own checkbox reads as a continent
+// (not Other). label: at the label setter's call: for a mod region's label, sets the region's name and returns 1.
+uint64_t region_book_list(Cpu *c, uint64_t sp, uint64_t list);
+uint64_t region_book_match(Cpu *c, uint64_t sp, uint64_t book, uint64_t code, uint64_t matched);
+uint64_t region_book_other_zone(uint64_t code, uint64_t zone);
+int region_book_label(Cpu *c);

@@ -178,6 +178,12 @@ int mem_frozen(uint64_t a);                                // the 2 MiB region o
                                                            // since its freeze
 void mem_thaw(uint64_t a, uint64_t n);                     // makes the frozen regions over [a, a+n) writable again;
                                                            // before a kernel write (file read) into guest memory
+void mem_write_fault_note(uint64_t a);                     // a write fault at a that another handler takes (main.c's
+                                                           // XCX_WATCH): the thaw or copy-on-write save memory.c's own
+                                                           // fault hook would make, so its tracking holds
+#ifdef _WIN32
+int rt_watch_arm(const char *spec);   // main.c: the XCX_WATCH watchpoint on <hex>|alias+<hex>|main+<hex>; 0: refused, logged
+#endif
 uint32_t mem_unmapped(uint64_t a, uint64_t n, uint32_t *seen);
                                                            // 1 when pages of [a, a+n) were decommitted (heap shrink,
                                                            // UnmapPhysicalMemory, stack moves) or made read-only or
@@ -253,6 +259,9 @@ void kern_core_diag_frame(uint64_t frame, uint64_t interval_ns);   // perf_prese
                                                            // asynchronous preemption counters)
 void kern_sched_report(uint64_t frame);                    // XCX_TRACE=sched: per-thread time split, on present
 void kern_hang_dump(void);                                 // XCX_HANG_DUMP: every guest thread's wait and call chain
+int kern_freeze_dump(void (*out)(const char *line));        // the freeze report's guest threads; 0: lock held
+void rt_freeze_report(unsigned secs);                       // main.c: crash.txt of kind freeze, game left running
+void rt_freeze_recovered(unsigned secs);                    // main.c: frames came back after a freeze report
 uint32_t kern_handle_new(int kind, void *obj);             // kind: KERN_SESSION or KERN_TMEM (ipc.c)
 void *kern_handle_get(uint32_t h, int kind);
 void kern_handle_close(uint32_t h);                        // CloseHandle from the host side, any thread; fatal on a
