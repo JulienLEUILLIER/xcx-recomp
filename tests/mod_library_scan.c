@@ -32,6 +32,9 @@ int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *m
     return 0;
 }
 void bdat_merge_next_clear(void) {}
+// the test hooks are off here (XCX_ROMFS_TRACE's call sits behind TEST_HOOKS_ON())
+int g_test_hooks;
+void test_romfs_trace(const char *key) { (void)key; }
 
 // no xcx.ini: merging automatically stays off
 #include "../runtime/cfg.h"
@@ -41,6 +44,11 @@ int cfg_save(void) { return 1; }
 
 const char *romfs_mount_name(void) { return "rom"; }
 int map_overlay_claims(const char *key) { (void)key; return 0; }   // no map pieces in this test
+void file_patch_forget(void) {}
+int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
+    (void)key, (void)patch_host, (void)mod, (void)lower, (void)out, (void)cap;
+    return 0;   // no file patches in this test
+}
 
 int main(int argc, char **argv) {
     normalise();

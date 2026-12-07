@@ -15,6 +15,7 @@ from types import ModuleType, SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'recomp'))
 
+import battle_results  # noqa: E402
 import battle_music  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
@@ -98,6 +99,10 @@ class HookSites(unittest.TestCase):
         self.assertFalse(hooks.verified(other))
         self.assertFalse(hooks.verified(FakeModule(hooks, name='subsdk0')))
 
+    def test_battle_results(self):
+        self.check(battle_results)
+        self.mismatch(battle_results)
+
     def test_battle_music(self):
         self.check(battle_music)
         self.mismatch(battle_music)
@@ -116,7 +121,9 @@ class HookSites(unittest.TestCase):
             def __init__(self, *offsets):
                 self.sites = {'main': {o: None for o in offsets}}
         for off in (regions.SITE, regions.SEG_INIT, sorted(regions.SLOT_SITES)[0], sorted(regions.LOOP_SKIPS)[0],
-                    sorted(regions.INTEL_COUNT_STORES)[0], regions.INTEL_FILL_CALL):
+                    sorted(regions.INTEL_COUNT_STORES)[0], regions.INTEL_FILL_CALL, regions.SET_LOAD,
+                    regions.SET_ENTRIES[0], regions.SET_CURRENT_CALLS[0], regions.SET_ROW_CALLS[0], regions.BOOK_LIST,
+                    regions.BOOK_MATCH, regions.BOOK_ZONE, regions.BOOK_LABEL):
             with self.assertRaises(ValueError, msg=hex(off)):
                 regions.validate_patches(Table(off))
         regions.validate_patches(Table(0x100))   # elsewhere: fine

@@ -3,12 +3,16 @@
 // romfs_mod_file; the Mods tab looking at the files is romfs_mods_check_files. Checks that mod files are looked at
 // only after a list change and when the Mods tab asks (never on the game's own timer), that one look serves every
 // row, that bdat_merge_auto waits until the files have stayed put, and that a merge made ahead isn't made again and
-// again. Prints "ok <checks>" or a FAIL line per check that fails.
+// again. Then the rules between file patches and whole copies (the test's mods hold f/...; a above b). Prints
+// "ok <checks>" or a FAIL line per check that fails.
 #include <stdarg.h>
 #include "../runtime/romfs_mods.c"
 
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_mods_shutdown(void) {}   // the platform file's exit path
+// the test hooks are off here (XCX_ROMFS_TRACE's call sits behind TEST_HOOKS_ON())
+int g_test_hooks;
+void test_romfs_trace(const char *key) { (void)key; }
 
 // No game archive: data tables two mods have are served from the top mod, as when they can't be merged.
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap) {
@@ -29,6 +33,17 @@ void cfg_set(const char *name, const char *value) { (void)name; (void)value; }
 int cfg_save(void) { return 1; }
 const char *romfs_mount_name(void) { return "rom"; }
 int map_overlay_claims(const char *key) { (void)key; return 0; }   // no map pieces in this test
+// File patches (runtime/file_patch.c) stand in: one whose key holds "fail" can't be served (made from another copy);
+// the others serve "patched:<mod>:<key>". The lower patches left out of the last call are kept.
+static int patch_lower = -1;
+void file_patch_forget(void) {}
+int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
+    (void)patch_host;
+    patch_lower = lower;
+    if (strstr(key, "fail")) return 0;
+    snprintf(out, cap, "patched:%s:%s", mod, key);
+    return 1;
+}
 
 static int checks, failures;
 static void verify(int yes, const char *what) {
@@ -132,6 +147,26 @@ int main(void) {
     game_reads();
     wait_merge();
     verify(prepared == 3, "merged once it stayed put");
+
+    // file patches against whole copies, a above b: the higher mod's file wins whichever kind it is; in one mod the
+    // patch wins; a patch that can't be served leaves the next whole copy, or the game's own when there is none
+    char out[ROMFS_MOD_PATH_CAP];
+    verify(romfs_mod_file("rom:/f/whole.bin", out, sizeof out) && ends(out, "/a/romfs/f/whole.bin"),
+           "a higher mod's whole copy wins over a lower mod's patch");
+    verify(romfs_mod_file("rom:/f/p.bin", out, sizeof out) && !strcmp(out, "patched:a:f/p.bin") && patch_lower == 0,
+           "a higher mod's patch wins over a lower mod's whole copy");
+    verify(romfs_mod_file("rom:/f/both.bin", out, sizeof out) && !strcmp(out, "patched:a:f/both.bin"),
+           "a mod with both a patch and a whole copy gets its patch used");
+    verify(romfs_mod_file("rom:/f/two.bin", out, sizeof out) && !strcmp(out, "patched:a:f/two.bin") && patch_lower == 1,
+           "of two mods' patches the top one is used and the lower one counted");
+    verify(romfs_mod_file("rom:/f/fail.bin", out, sizeof out) && ends(out, "/b/romfs/f/fail.bin"),
+           "a patch that can't be served leaves the lower mod's whole copy");
+    verify(!romfs_mod_file("rom:/f/failonly.bin", out, sizeof out),
+           "a patch that can't be served and no whole copy: the game's own copy");
+    // the archive's claim (romfs_mod_declines asks lookup without a buffer) agrees with the open
+    verify(lookup("f/fail.bin", NULL, 0, NULL) && lookup("f/p.bin", NULL, 0, NULL),
+           "claimed: a patch that can't be served above a whole copy, and one that can");
+    verify(!lookup("f/failonly.bin", NULL, 0, NULL), "not claimed: a patch that can't be served and no whole copy");
 
     if (!failures) printf("ok %d\n", checks);
     return failures;
