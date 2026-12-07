@@ -18,9 +18,14 @@ static PlatFile *open_slowly(const char *path);
 // OPEN_MAX: the process's open-file limit as the overlay sees it (Linux outside Steam: often 1024)
 static int64_t open_max(void);
 #define plat_open_files_max open_max
+// the background opens' thread is kept to join it once THREADS' readers are done, instead of detached
+static PlatThread *prefetcher;
+static void keep_thread(PlatThread *t) { prefetcher = t; }
+#define plat_thread_detach keep_thread
 #include "../runtime/map_overlay.c"
 #undef plat_file_open_shared
 #undef plat_open_files_max
+#undef plat_thread_detach
 static int64_t open_max(void) { return getenv("OPEN_MAX") ? atoll(getenv("OPEN_MAX")) : plat_open_files_max(); }
 static PlatFile *open_slowly(const char *path) {
     if (getenv("SLOW_OPEN")) plat_sleep_ms(3);
@@ -136,7 +141,6 @@ static void read_all(void *arg) {
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     prefetch_off = getenv("PREFETCH_OFF") != NULL;
-    prefetch_join = 1;
     if (getenv("RETRY_MS")) piece_retry_ms = atoi(getenv("RETRY_MS"));
     const char *names[5] = {"wismhd", "winvhe", "wismda", "winvda", "ma00a_grd"};
     // not a map file: never claimed, and nothing built for it

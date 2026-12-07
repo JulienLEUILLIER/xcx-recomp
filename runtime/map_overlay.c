@@ -2100,8 +2100,6 @@ static int build(void) {   // 1 when the overlay is on
 // joined: it touches only each piece's file, state and tries, and nothing frees mods[] or their pieces after the build.
 static PlatFile *piece_file(Piece *x);
 static int prefetch_off;           // the tests: no background opens, to race their own readers on unopened tiles
-static int prefetch_join;          // the tests: keep the thread to join it, instead of detaching it
-static PlatThread *prefetcher;
 static int prefetch_wanted(const Piece *x) {
     return served_from_file(x) && !x->eager && __atomic_load_n(&x->state, __ATOMIC_ACQUIRE) == PIECE_SHUT;
 }
@@ -2143,8 +2141,7 @@ static void build_once(void) {
             for (int i = 0; i < nmods && !prefetch_off && !tiles; i++)
                 for (int p = 0; mods[i].used && p < mods[i].npaths && !tiles; p++) tiles = prefetch_wanted(&mods[i].paths[p]);
             PlatThread *t = tiles ? plat_thread_new(prefetch, NULL, "map pieces") : NULL;
-            if (t && prefetch_join) prefetcher = t;
-            else if (t) plat_thread_detach(t);
+            if (t) plat_thread_detach(t);
         }
     }
     plat_mutex_unlock(&lock);
