@@ -103,10 +103,15 @@ what is in `mods/`:
 - A region mod's paint files, `zone/zone0001/<name>.json` ([region-paint.md](region-paint.md)), are installed as they
   come and painted onto the game's region map by the game at start-up. The layout check counts them as the game's
   when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks.
+- A zone's placement records as JSON, `gimmick/<zone>/arrangement_<x>/<name>.json`
+  ([placement-files.md](placement-files.md)), are installed as they come and combined into the game's
+  `gimmick/<zone>/arrangement_<x>.gimk` by the game when the zone loads. The layout check counts them as the game's
+  when that placement file is a game file, so they are named as placement records, not as files the game lacks.
 - A file patch, `<path>.xpatch` ([file-patches.md](file-patches.md)), is installed as it comes and put on the game's
   own copy of `<path>` when the game opens it. The layout check counts it as the game's when `<path>` is a file of the
   game's archive (`sts.arh`), so a mod of only patches is placed as surely and its patches are named as file patches;
-  a patch of any other file (a loose file of the RomFS too) is never used and is named with the files the game lacks.
+  a patch of any other file (a loose file of the RomFS too), or of a placement file the same package has records
+  for, is never used and is named with the files the game lacks.
 - `python -m installer.mods --dest DIR install ID --file A --file B` installs a library entry from downloaded files
   from a console, as the window does.
 - Archives: zip through Python's `zipfile`, RAR 4 and 5 through `bin/xcx-unpack` (`installer/unpack.c` over the RAR

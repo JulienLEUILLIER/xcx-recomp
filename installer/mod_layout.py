@@ -11,8 +11,9 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
      tables into that file at start-up (runtime bdat merge), so a mod of only tables is placed as surely. So does a
      placement file's records as JSON, gimmick/<zone>/arrangement_<x>/<any>.json, when
      gimmick/<zone>/arrangement_<x>.gimk is a game file (the game combines them into it when the zone loads;
-     docs/placement-files.md), and a file patch, <path>.xpatch, when <path> is a game file (runtime file patches,
-     docs/file-patches.md).
+     docs/placement-files.md), map pieces, map/ma9990.pieces/<file>, when map/ma9990.wismhd is a game file, a region
+     paint file, zone/zone0001/<name>.json, when zone/zone0001.atr is a game file (docs/region-paint.md), and a file
+     patch, <path>.xpatch, when <path> is a file of the game's archive (runtime file patches, docs/file-patches.md).
      Sure when at least one file matched. Two folders side by side that match as well as each other are two
      versions of the mod in one archive: the player picks one (LayoutError 'layout.several' with the choices, then
      plan(..., top=choice)).
