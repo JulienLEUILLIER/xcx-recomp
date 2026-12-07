@@ -40,6 +40,8 @@ holding up to about 85 bytes per byte (180 MB for 2 MB, 1 GB for 10 MB).
   instead of a lower mod's whole copy. A mod that ships both a patch and a whole copy of one file gets its patch used.
   When the top patch can't be used, the top whole copy below it is read (the same mod's or a lower one's), or the
   game's own copy when there is none.
+- **Map pieces win.** A world map file served from map pieces ([map-mods.md](map-mods.md)) is built from the game's
+  copy and every mod's pieces, so a patch of it is not used; the log and the Mods tab name it.
 - **Files of the game's archive** (`sts.arh` / `sts.ard`, where most of the game's files are). A patch for a file the
   archive doesn't have is not used. That includes the RomFS's loose files (the movies and some sounds): change those
   with a whole copy instead. Setup lists such a patch with the files that are not the game's.

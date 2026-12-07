@@ -85,6 +85,7 @@
 #include <string.h>
 #include <zstd.h>
 
+#include "file_patch.h"
 #include "fs.h"
 #include "host.h"
 #include "mod_zip.h"
@@ -1893,10 +1894,15 @@ static int build(void) {   // 1 when the overlay is on
                 if (f < 2 * NFILE) snprintf(key, sizeof key, "%s", f < NFILE ? hd_key[f] : da_key[f - NFILE]);
                 else snprintf(key, sizeof key, "map/mapcoli/%s.wihkar", colis[f - 2 * NFILE].name);
                 char rel[96];
+                if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base) continue;
+                // pieces win over a file patch (<key>.xpatch, runtime/file_patch.c) too: a patch is made against the
+                // game's bytes, and the served file is built from those and every mod's pieces
+                snprintf(rel, sizeof rel, "romfs/%s" FILE_PATCH_EXT, key);
+                if (find_ci(base, rel, path, sizeof path, &kind) && kind == PLAT_FS_FILE)
+                    say(1, "%s: its patch %s" FILE_PATCH_EXT " is left out (map pieces are on); make it pieces with "
+                           "tools/map_pieces.py", ids[i], key);
                 snprintf(rel, sizeof rel, "romfs/%s", key);
-                if ((size_t)snprintf(base, sizeof base, "%s/%s", root, ids[i]) >= sizeof base ||
-                    !find_ci(base, rel, path, sizeof path, &kind) || kind != PLAT_FS_FILE)
-                    continue;
+                if (!find_ci(base, rel, path, sizeof path, &kind) || kind != PLAT_FS_FILE) continue;
                 int own = 0;   // the mod's own pieces of that file are used: the copy is for builds without pieces
                 for (int j = 0; j < nmods && !own; j++) {
                     const Mod *m = &mods[j];
