@@ -95,10 +95,39 @@ so they don't depend on the region.
   game's own. Wrecks and enemies a mod adds to a continent's own files are there while that continent's objects are
   loaded (see Limits).
 
+## The minimap's picture
+
+The field minimap (on foot, in a Skell and in flight alike) draws 256 x 256 pixel tiles of 2 m from a fixed corner
+at (-9984, -9984): the tile under a spot is column `floor((x + 9984) / 512)`, row `floor((z + 9984) / 512)` (north is
+-z). The game's grid is 39 x 39 cells, so past its world map the minimap is an empty disc. A mod draws its land on the
+minimap with tiles of its own, outside its RomFS:
+
+    <mod>/minimap/<col>_<row>.dds      decimal column and row, e.g. minimap/99_12.dds
+
+The folder's name is `minimap` in lowercase (Linux tells cases apart); the `.dds` may be in any case. Each is a 256 x
+256 BC7 DDS (DX10 header, `BC7_UNORM` or `BC7_UNORM_SRGB`, or the `BC7U` FourCC) with all 9 mips; any other file named
+`.dds` is left out with a log line saying why. The game's own tiles are one color (16, 88, 120) on transparency: the
+land's fill faint, contour lines stronger, the coastline almost opaque.
+
+While an enabled mod has tiles, the runtime serves `ui/seg/minimap01.seg` (the grid: a flag per cell that has a
+picture) grown to the largest column and row a tile needs, the game's cells keeping their flags, and for each mod tile
+`ui/image/minimap01_<col><row>.wilay`, made from a game tile's header with the mod's blocks as its texture, under
+`<profile>/minimap-tiles/`. A tile over one of the game's cells replaces the game's picture there. A cell that two
+mods ship belongs to the higher mod in `romfs-enabled.txt` (the log names the one left out). A tile wins over any mod's
+whole copy of that cell's `.wilay`, a higher mod's too, as map pieces win over a whole map file: a whole copy can't be
+combined with tiles. A mod that ships its own `minimap01.seg` has it grown instead of the game's, when it is a grid.
+Without mod tiles nothing is served and the game reads its own files.
+
+The game reads the grid when a field loads and keeps it. Tiles that change with the mods (a mod turned on or off in
+the Mods tab) are sure to show from the next field load; until then a cell the old grid flagged and no mod has any
+more gets a blank tile (the game tile's file with every block zero, which draws nothing), so the game never asks for a
+file that isn't there (a flagged cell with no file stops it with a crash). A DDS edited while the game runs is read
+again when the mods change or at the next start.
+
 ## Setting
 
 `region_tables` in `xcx.ini`, or `XCX_REGION_TABLES`: `1` (default) on, `0` off. Off, a mod's `SEG_TerminalZone<id>`
-is not looked for and the game runs as without this feature. Read once a boot.
+is not looked for, the minimap's tiles aren't served, and the game runs as without this feature. Read once a boot.
 
 ## How it works
 
@@ -165,6 +194,15 @@ game.
 - Region sets: one more table lookup per mod region once a boot, 1620 bytes per set, and four checks for a mod's file
   once a boot and whenever a set is about to be loaded. A collection point's update makes one or two short calls into
   the runtime, with or without sets.
+- Minimap tiles: every RomFS open and archive lookup compares its path with the minimap's (a short lowercase copy and
+  two compares). A minimap path also takes a lock; while the grid for the enabled mods isn't made yet it looks for a
+  mod's copy of the grid first. With mod tiles, the first minimap lookup after start-up or a change of the mods lists
+  the mods' `minimap` folders and reads each tile's DDS header (on Windows tens of microseconds a file, so about 0.25
+  s at the most, 8192 tiles) and makes the grid (2 to 6 ms in our runs with one to five tiles, the game's grid, a tile
+  read from its archive and the blank tile included); a tile's file is made when the game first asks for it (a 90 KB
+  read, the texture laid out, a write without a flush: 1 to 2.5 ms). Memory: 200 KB for the cell index and 200 KB for
+  the game's and the flagged cells once a mod has tiles, 1.1 KB per tile; none without. Files written: the grid (a few
+  KB) and 92 KB per tile, each generation of the mods under names of its own, cleared at the next start.
 - Enemy Index, with mod regions: when the filter first opens, one table lookup and a cell read per `BTL_EnBookZone`
   row, once a boot; while the list is filtered, a checked mod region box costs one cell read per enemy, as the game's
   own region boxes.
@@ -198,5 +236,12 @@ game.
 - Regions 0 and 20 get no Enemy Index checkbox: 0 most likely means "no zone", and the story and add-on bosses share
   20, so their enemies stay under "Other". Only a mod region gets one: a `BTL_EnBookZone` row for a zone without
   hexagons changes nothing.
+- Minimap tiles: rows stay below 100 and columns below 1000, since a tile's file name is its column and row written
+  together and two cells would share one name past that: the grid reaches about 41 km south of Mira's center and about
+  500 km east of it. Nothing covers z below -9984 (north of the game's map), where a row would be negative. The map
+  screen (Y) is a different picture and isn't changed.
+- The Mods tab lists a mod with a `romfs` folder or a `mod.ini`, so a mod of minimap tiles alone needs one of them
+  (an empty `romfs` folder will do). The Setup's Add zip keeps only a mod's RomFS files, so a mod's `minimap` folder
+  is copied into the mods folder by hand.
 - A region whose hexagons the game can't find (no `SEG_TerminalZone<id>`) is not a mod region, even if other tables
   name it.
