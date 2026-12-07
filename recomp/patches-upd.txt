@@ -264,6 +264,18 @@ site xcx60 main 2ea58 1e204100 @page:x9 bd404d20 1e201900
 # about 4 times as fast at 120 fps and left it early. The 1.0 is the patch page's +0x4c (30 / frame rate); the skipped
 # frames are already 30 fps frames. x9 is not used in the function.
 site xcx60 main 2cbba8 1e2e1001 @page:x9 bd404d21
+# Talk text (#380: text boxes filled faster, and gestures ended earlier, the higher the frame rate). A window's text
+# reveals its characters as its time grows (main+0x919b28: shown = rate * time, the rate being the Text Speed option in
+# characters per second). The time gains two steps each frame: the menus' frame step (main+0x922870, real time since
+# #63) and the window's own update (main+0x7201cc for the talk window, main+0x728414 for the message window), which
+# hands the text a block from the window (+0x68) whose step at +0x70 is 0.1, set once when the window is made
+# (main+0x720110, main+0x728368). That 0.1 a frame is a fixed share of a 30 fps frame, so per second the time gained
+# 1 + 0.1 * frame rate: 4 at the console's 30 fps, 7 at 60 and 13 at 120, and the text ran ahead with the frame rate.
+# Before each hand-off the step becomes 0.1 * 30 / frame rate (the patch page's +0x4c), so the time gains 4 a second
+# at every frame rate, the console's pace. x9, x10, s0 and s1 are free: the tail call that follows reads only x0 and
+# x1, and the text update loads s0 before it reads it.
+site xcx60 main 72020c 9101a261 @page:x9 bd404d20 529999aa 72a7b98a 1e270141 1e210800 bd007260 9101a261
+site xcx60 main 728434 9101a261 @page:x9 bd404d20 529999aa 72a7b98a 1e270141 1e210800 bd007260 9101a261
 # The event scripts' frame wait (#106): the script builtin frame(n) (main+0x3f4a40) keeps n 30 fps frames as n * 4096
 # in its slot and takes 4096 off per update (main+0x3f4a8c), resuming the script when the count runs out. Scripts time
 # overlays and steps of a scene with it (openChapterTitle, frame(n), closeChapterTitle), so above 30 fps the Chapter
