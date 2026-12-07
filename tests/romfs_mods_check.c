@@ -1,10 +1,11 @@
 // runtime/romfs_mods.c's "what changed since start-up" on its own, for tests/romfs_mods_test.py, which makes a mods
 // folder (XCX_MOD_DIR) with mods a and b, each with a copy of bdat/x.bdat, both on. The game reading the table is
-// romfs_mod_file; the Mods tab looking at the files is romfs_mods_check_files. Checks that mod files are looked at
-// only after a list change and when the Mods tab asks (never on the game's own timer), that one look serves every
-// row, that bdat_merge_auto waits until the files have stayed put, and that a merge made ahead isn't made again and
-// again. Then the rules between file patches and whole copies (the test's mods hold f/...; a above b). Prints
-// "ok <checks>" or a FAIL line per check that fails.
+// romfs_mod_file; the Mods tab looking at the files is romfs_mods_check_files. Checks that mod files are looked at only
+// after a list change and when the Mods tab asks (never on the game's own timer), that one look serves every row, that
+// bdat_merge_auto waits until the files have stayed put, and that a merge made ahead isn't made again and again. Then
+// the rules between file patches and whole copies (the test's mods hold f/...; a above b), and the other parts' claims
+// on the archive's lookups (twenty parts, any number; asked when no mod has a file, and when no mod has any file at
+// all). Prints "ok <checks>" or a FAIL line per check that fails.
 #include <stdarg.h>
 #include "../runtime/romfs_mods.c"
 
@@ -58,6 +59,13 @@ static void verify(int yes, const char *what) {
         printf("FAIL %s\n", what);
     }
 }
+
+#define PART(n) static int part##n(const char *key) { return !strcmp(key, "part" #n); }
+PART(0) PART(1) PART(2) PART(3) PART(4) PART(5) PART(6) PART(7) PART(8) PART(9)
+PART(10) PART(11) PART(12) PART(13) PART(14) PART(15) PART(16) PART(17) PART(18) PART(19)
+static int (*const parts[])(const char *) = {part0, part1, part2, part3, part4, part5, part6, part7, part8, part9,
+                                             part10, part11, part12, part13, part14, part15, part16, part17, part18,
+                                             part19};
 
 static void put(const char *rel, const char *text) {   // a file under the mods folder, written whole
     char path[4200];
@@ -172,6 +180,29 @@ int main(void) {
     verify(lookup("f/fail.bin", NULL, 0, NULL) && lookup("f/p.bin", NULL, 0, NULL),
            "claimed: a patch that can't be served above a whole copy, and one that can");
     verify(!lookup("f/failonly.bin", NULL, 0, NULL), "not claimed: a patch that can't be served and no whole copy");
+
+    // other parts' claims: any number of them, a part added twice kept once
+    verify(!claimed_also("part0"), "no claim before any part is added");
+    for (int i = 0; i < 20; i++) romfs_mods_claim_also(parts[i]);
+    romfs_mods_claim_also(parts[4]);
+    romfs_mods_claim_also(NULL);
+    int all = 1, nodes = 0;
+    for (int i = 0; i < 20; i++) {
+        char key[16];
+        snprintf(key, sizeof key, "part%d", i);
+        all &= claimed_also(key);
+    }
+    for (Claim *c = claims_head; c; c = c->next) nodes++;
+    verify(all, "each of twenty parts claims its file");
+    verify(nodes == 20, "a part added twice is kept once");
+    verify(!claimed_also("part20") && !claimed_also(""), "a file no part serves is not claimed");
+    char k1[1026] = "part3", k2[1026] = "part20";
+    verify(declines_key(k1, 77) == (uint64_t)(uintptr_t)k1 && !k1[6], "a part's file no mod has is claimed and listed");
+    size_t had = nfiles;
+    nfiles = 0;
+    verify(declines_key(k1, 77) == (uint64_t)(uintptr_t)k1, "with no mod file at all, a part's file is claimed");
+    verify(declines_key(k2, 77) == 77, "with no mod file at all, a file no part serves is the game's");
+    nfiles = had;
 
     if (!failures) printf("ok %d\n", checks);
     return failures;

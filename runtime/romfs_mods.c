@@ -227,10 +227,11 @@ static int valid_id(const char *id, size_t n) {
 }
 
 // Rebuilds the file map from the list file's text (NUL-terminated).
-static uint32_t generation;   // bumped at each rebuild: the enabled list changed, or a mod was updated in place
+// Bumped at each rebuild (the enabled list changed, or a mod was updated in place), under lock with the new map: a part
+// that sees the new number and then looks a file up (lookup takes lock) gets the new map's answer, never the old one's.
+static uint32_t generation;
 
 static void rebuild(const char *list) {
-    __atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED);
     Walk w = {0};
     int mods = 0;
     char line[256], ids[MOD_CAP][65];
@@ -268,6 +269,7 @@ static void rebuild(const char *list) {
     size_t nold = nfiles;
     files = w.v;
     nfiles = w.n;
+    __atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED);
     npatches = 0;
     for (size_t i = 0; i < w.n; i++) npatches += (size_t)ends(w.v[i].key, FILE_PATCH_EXT);
     size_t table_patches = 0;
@@ -721,8 +723,48 @@ static uint32_t world_loads;    // world files loaded after a title file: one pe
 int romfs_mods_at_title(void) { return __atomic_load_n(&at_title, __ATOMIC_RELAXED); }
 uint32_t romfs_mods_world_loads(void) { return __atomic_load_n(&world_loads, __ATOMIC_RELAXED); }
 
-static int (*claim_also)(const char *key);
-void romfs_mods_claim_also(int (*claims)(const char *key)) { __atomic_store_n(&claim_also, claims, __ATOMIC_RELEASE); }
+// The other parts' claims (romfs_mods_claim_also): a list that only grows, pushed at its head with a compare-and-swap.
+// Parts add themselves at boot or when they first have something to serve while game threads may be walking the list
+// in romfs_mod_declines, so a walker sees either the old head or a complete node. Nodes are never freed. There is no
+// limit: a part past a fixed count would be left out, and every file it serves with it. The check for a part already
+// added isn't atomic with the push: two threads adding the same part at once can add it twice, and its claim is then
+// only asked twice.
+typedef struct Claim {
+    int (*claims)(const char *key);
+    struct Claim *next;
+} Claim;
+static Claim *claims_head;
+void romfs_mods_claim_also(int (*claims)(const char *key)) {
+    if (!claims) return;
+    for (Claim *c = __atomic_load_n(&claims_head, __ATOMIC_ACQUIRE); c; c = c->next)
+        if (c->claims == claims) return;
+    Claim *n = malloc(sizeof *n);
+    if (!n) {
+        rt_log("romfs mods: no memory for another part's claims on file lookups");
+        return;
+    }
+    n->claims = claims;
+    n->next = __atomic_load_n(&claims_head, __ATOMIC_ACQUIRE);
+    while (!__atomic_compare_exchange_n(&claims_head, &n->next, n, 1, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+}
+static int claimed_also(const char *key) {
+    for (Claim *c = __atomic_load_n(&claims_head, __ATOMIC_ACQUIRE); c; c = c->next)
+        if (c->claims(key)) return 1;
+    return 0;
+}
+
+// A file no mod has that another part serves (claimed_also): one is ended as the archive's list (a second zero) and
+// claimed. Claimed each time its panel or minimap loads: logged a few times on a count of its own, so a long session
+// keeps the mods' own claim lines.
+static int claimed_by_part(char *one) {
+    if (!claimed_also(one)) return 0;
+    static uint32_t also_logs;
+    if (__atomic_fetch_add(&also_logs, 1, __ATOMIC_RELAXED) < 6) rt_log("romfs mods: %s served by the runtime for mods", one);
+    one[strlen(one) + 1] = 0;
+    return 1;
+}
+
+static uint64_t declines_key(char *one, uint64_t list);
 
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     maybe_reload();
@@ -751,7 +793,13 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
         one[strlen(one) + 1] = 0;
         return (uint64_t)(uintptr_t)one;
     }
-    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return list;
+    return declines_key(one, list);
+}
+
+// romfs_mod_declines past the map pieces, on the key one: a mod's file, or another part's claim, or list (the game's).
+static uint64_t declines_key(char *one, uint64_t list) {
+    // with no mod file at all, only the other parts' claims can take it (a mod of minimap tiles alone has no RomFS file)
+    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
     if (is_table(one)) {
         // A data table is claimed only once there is a file to serve for it: the merge (or the reuse of one made
         // before) runs here, before the game is told to open its rom:/ path. When nothing can be served (the profile
@@ -763,15 +811,7 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
         const char *mount = romfs_mount_name();
         if (!lookup(one, host, sizeof host, mount && *mount ? mount : NULL)) return list;
     } else if (!lookup(one, NULL, 0, NULL)) {
-        int (*also)(const char *) = __atomic_load_n(&claim_also, __ATOMIC_ACQUIRE);   // romfs_mods_claim_also
-        if (!also || !also(one)) return list;
-        // claimed each time its panel opens: logged a few times on a count of its own, so a long session keeps the
-        // mods' own claim lines
-        static uint32_t also_logs;
-        if (__atomic_fetch_add(&also_logs, 1, __ATOMIC_RELAXED) < 6)
-            rt_log("romfs mods: %s served for mod regions", one);
-        one[strlen(one) + 1] = 0;
-        return (uint64_t)(uintptr_t)one;
+        return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
     }
     one[strlen(one) + 1] = 0;
     if (__atomic_fetch_add(&claim_logs, 1, __ATOMIC_RELAXED) < 64) rt_log("romfs mods: %s from a mod", one);
