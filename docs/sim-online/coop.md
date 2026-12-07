@@ -87,6 +87,109 @@ Three of the game's answers read `online_session()` (`sim_connected`, `sim_user_
 yes for either side's squad, so in Hybrid the game sees "in a squad" whichever side holds it, and doesn't post "squad
 will be disbanded" notices to an add-on's squad.
 
+**The add-on's side of the contract.** Call `online_ext_session(1)` when your session starts (once players can see each
+other, after a pending `join`) and `online_ext_session(0)` when it ends, whichever way it ends. `online_ext_on()` then
+says whether your session is on, whatever `online_session()` reports (it reports a simulated squad first, which in
+Hybrid can last until the title). Gate your own hooks on `online_ext_on()`, not on `online_session() == SESSION_EXT`.
+
+In Simulated and Hybrid, simulated online's patch set answers two of the game's online questions in place of the
+game's own code, so a provider of yours is not asked them:
+
+| Question | Where | Our answer while your session is on |
+|---|---|---|
+| "Connected?" | `main+0x4dd310` (`sim_connected`) | yes. It also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
+| "Logged in?" | `main+0x4e3ae4`, our patch on its second instruction `main+0x4e3ae8` (`sim_logged_in`) | yes, with or without your session: Connect to Server is simulated online's in both modes (the routing table above). |
+
+In Co-op the patch set is off and the game's own code asks your provider.
+
+## The session test: one answer table
+
+The game asks one question before it shares something with the other players of a play session: `main+0x45e710`,
+"is a session up?". Offline the answer is no. About 68 places ask, and each decides for itself what "up" changes: send
+an event to the other players instead of acting here, skip growth the session would hand out, and so on. An add-on that
+runs the game's own play session makes the answer "up" everywhere, which is not what every caller should get. More
+than one add-on may want to steer it, and simulated online needs a few answers of its own. So there is one hook, owned
+by the host runtime, and one table that every owner adds rows to, rather than one hook per owner fighting over the
+function.
+
+- **The hook.** An entry hook at `main+0x45e710` (`recomp/session_test.py`, in `recomp/hook_checks.py` `MODULES`, so
+  a code patch on that instruction is refused). While `online_ext_on()` is false it returns at once: the game answers
+  as shipped. While it is true, the call's answer comes from the table (`runtime/session_answers.c`). This is the only
+  hook on the function: an add-on adds rows and never hooks it itself. With no add-on's session on, the hook costs two
+  function calls and one flag read per call.
+- **Rows.** An owner registers once by name and adds rows, each keyed by the caller's return address as an offset in
+  `main`, with an answer: `SESSION_UP`, `SESSION_DOWN` or `SESSION_KEEP` (the game's own answer, which with your session
+  on is your provider's):
+
+  ```c
+  int me = session_answer_owner("my co-op");             // the same id for the same name; up to 8 owners
+  session_answer_row(me, 0x123456, SESSION_DOWN, NULL, 0, "why, for the log");
+  ```
+
+  A row can have a `when(c, site)` test; while it says no, the row is skipped. It gets the call's registers and stack
+  as the hook sees them (the caller's arguments in `c->x[0..7]`, its stack at `c->sp`), so a row can answer for some
+  calls from a caller and not others. Rows are added, never removed (up to 256): to
+  switch a row off, give it a `when()`. Registering works at any time and from any thread. The table keeps pointers,
+  so the owner's name, each row's `why` and its `when()` must stay valid for the whole run (string literals, static
+  data). A refused row (no such owner, an answer that is not up, down or keep, a site that is not 4-aligned, a full
+  table) returns 0 and the log says why.
+- **Which row answers.** The first row that applies to the caller: rows marked `SESSION_ROW_OWN_CALLS` first, then the
+  others, each group in registration order. No row: the game's own answer. An own-calls row is one whose `when()` is
+  true only while its owner's own call into the game runs, so it can't take anyone else's calls. When a later
+  row at the same caller gives a different answer, the first still answers and the log says so once:
+  `session test: main+0x...: A answers up, B would answer down; A's row comes first`. Rows that agree don't clash, and
+  an own-calls row that answers is the only row asked.
+- **The key is `x30` at the entry.** Callers that reach the test through a tail call (`b`, not `bl`) pass on their own
+  caller's return address: the functions at `main+0x4dfad4` and `main+0x17f588` do (their `b` at `0x4dfad8` and
+  `0x17f5c4`), so the keys for them are their callers' return addresses. `main+0x17f588` is reached only through a
+  function pointer, so its callers show in the log below, not in a search for calls. It also asks the test itself with
+  a `bl` (key `0x17f5ac`) and returns the opposite of that answer.
+- **The log.** Each caller is logged once per owner and answer it gets while a session is on (`session test: caller
+  main+0x... gets up (who)`), so a row that answers only now and then shows when it does. When `online_ext_session(1)`
+  comes, the whole table is logged and the per-caller notes start over, so each session's run shows which callers came
+  up and who answered. Call it from your own thread: the table can be a few hundred lines.
+
+No rows are registered yet, and nothing turns an add-on's session on, so the game's answer stands. Simulated online's
+own rows (offline growth, its own buffs' follow-ups) come with the features that need them, and an add-on's rows with
+the add-on. A deny list and an allow list both fit: rows for the callers you name, and the game's
+answer (your provider's) for the rest; or rows that answer up for the callers you name and down for the others you know
+of.
+
+## Held party entries: who may write which party entry
+
+The game's party is four 8-byte entries at game data `+0x1b5dc` (`{kind, id}`: kind 1 your avatar, 2 a story
+character, 3 a hired avatar whose id is its hire slot). A held entry belongs to the add-on whose session is on. No
+other code of ours puts a member there or writes it to the save's party list while it is held; keeping the game's own
+party changes (the party menu, the story) off held entries is the holder's job. Which entries to hold, and who stands in
+each, is the add-on's choice: this layer does not know which entry is the local player, how many players a room has, or
+what a held entry shows (`runtime/party_slots.c`):
+
+```c
+int party_slot_hold(unsigned mask);   // hold exactly the entries in mask (bits 0-3); a later call replaces the set;
+                                      // 0 = a bit above 3 (nothing changes)
+void party_slot_release(void);        // no entry held (the session ended)
+int party_slot_reserved(int slot);    // entry slot is held
+unsigned party_slots_reserved(void);  // the held set, bit s for entry s
+int party_slot_listen(void (*fn)(int slot, int reserved));   // told of each entry held (1) or freed (0);
+                                                             // 0 = no room (4 listeners at most)
+```
+
+- Hold before your session starts, and again whenever your set changes. `party_slot_hold` replaces the whole set:
+  entries that left it are announced free (0) first, lowest first, then entries that joined it are announced held (1).
+  Entries in both sets are not announced. Listeners hear a change before the call returns, with the set already
+  updated.
+- Holding claims an entry; it does not empty it. A listener that had put someone in an entry (a simulated hire) takes
+  them back when it hears 1. Any other occupant (a story character) is the holder's to retire through the game, which
+  takes time, and to restore after `party_slot_release`, when listeners hear 0 for every entry.
+- A save write must skip held entries (check `party_slot_reserved`), so a body that exists only for the session never
+  reaches the save.
+- Listeners run on the thread that made the change (for the release at the title, the thread that reads the
+  controller). One change and its listener calls finish before the next change starts, so listeners hear changes in
+  order. A listener must not hold or release entries itself, and it must stay valid for the whole run.
+- Held entries end with the world: the first controller read after the game goes back to the title releases them all,
+  so hold them again for the next world once the title shows. Entries held from then on, before a save loads, stay held
+  into the world.
+
 ## Wording
 
 Our wording applies only to what simulated online serves (`runtime/sim_text.c`). Five lines of the game's text are
