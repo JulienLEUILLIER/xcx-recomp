@@ -3,7 +3,8 @@
 Game-file mods change the game's data by shipping a whole `bdat/common.bdat` (and `bdat/<language>/common_ms.bdat`
 for text). When two or more enabled mods have the same one (or one mod whose numbers were moved, [mod-ids.md](mod-ids.md)),
 the game merges them (`runtime/bdat_merge.c`) instead of
-using only the top mod's copy. The merged file and a report of what happened go to `<profile>/bdat-merge/`.
+using only the top mod's copy. The merged file and a report of what happened go to `<profile>/bdat-merge/`. The
+world's region map is put together the same way from region mods' paint files ([region-paint.md](region-paint.md)).
 
 The merge follows four aims, in this order of weight when they pull apart:
 

@@ -317,10 +317,25 @@ EDGES = [
     ('newer', "xcx-map-pieces 2\n", {}, 'pieces.txt line 1: map pieces of a newer format (version 2)'),
 ]
 def bodies_edit(data, edit):
-    """A bodies file read, changed by edit(piece) and written again (a hand-made file, for the checks)."""
+    """A bodies file read, changed by edit(piece) and written again as version 2 (whole records: a hand-made file, for
+    the checks); a version 3 file's changed records are first made from the made-up collision's own."""
     p = mp.read_bodies('b.bin', data)
+    v = mp.coli_view(coli_file(coli_data(), COLI_ITEMS, COLI_PATCHES, COLI_ENTRIES))
+    mp.expand_over(p, v['data'], v['items'][p['array']][1])
     edit(p)
     return mp.bodies_bytes(p)
+
+
+def run_past(data):
+    """A version 3 bodies file whose first changed body's first run reaches past its record."""
+    p = mp.read_bodies('b.bin', data)
+    assert p['runs'] and p['runs'][0], 'the low mod changes a game body as runs'
+    o, b = p['runs'][0][0]
+    p['runs'][0][0] = (p['esize'] - 1, b if len(b) > 1 else b + b)
+    head = mp.COLI_HEAD + 4 + len(p['recs']) + 4 * len(p['over'])
+    runs = b''.join(mp.runs_bytes(r) for r in p['runs'])
+    end = head + mp.u32(data, 36)
+    return data[:36] + struct.pack('<I', len(runs)) + data[40:head] + runs + data[end:]
 
 
 def unaligned(p):
@@ -363,6 +378,9 @@ COLI_EDGES = [
      "b.bin: a pointer field of a changed mapcoli/ma00a_grd body isn't the game's"),
     ('coli-empty', COLI_BODIES, lambda lo, top: bodies_edit(lo, lambda p: p.update(array=5, over=[])),
      "b.bin: its bodies don't fit this game's mapcoli/ma00a_grd"),
+    ('coli-many', COLI_BODIES, lambda lo, top: bodies_edit(lo, lambda p: p.update(over=p['over'] * 3)),
+     "b.bin: its bodies don't fit this game's mapcoli/ma00a_grd"),
+    ('coli-run', COLI_BODIES, lambda lo, top: run_past(lo), 'b.bin: a changed body run outside its record'),
     ('coli-none', "xcx-map-pieces 1\nmade-from mapcoli/ma09a_grd 1 0123456789abcdef\nbodies mapcoli/ma09a_grd b.bin {bn}\n",
      None, 'this game has no map/mapcoli/ma09a_grd.wihkar it can read'),
 ]
