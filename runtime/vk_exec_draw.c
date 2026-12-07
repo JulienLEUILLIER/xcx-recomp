@@ -1235,6 +1235,51 @@ static void feedback_written(VkExec *ex, const VkPipeState *s, uint32_t reads) {
     ex->fb_read |= reads;
 }
 
+// ---- draw barriers (XCX_VK_DRAW_BARRIER, issue 220)
+// On RDNA 4 (RX 9070; RADV 26.2 and 26.3, AMD's driver 26.11) patches of grass in the G-buffer pass (seven colour
+// targets and depth) turned black for a frame or two, more often the denser the grass. Draws of a pass may overlap on
+// the GPU, and Vulkan keeps their attachment writes in order without a barrier; the picture was right only when draws
+// of that pass overlapped less: RADV_DEBUG=syncshaders (a wait for idle after each draw), or a new pass before every
+// draw, before every 8th one, or before each draw whose program differs from the previous draw's. A new pass every 64
+// draws did not help, nor one before only the draws that write storage, sample an attachment or sample another image
+// over an attachment's memory, nor the write-after-read barrier after the draws that sample an attachment
+// (feedback_war), nor a game resolution of 1920x1080. Turning colour compression off (RADV_DEBUG=nodcc) made it rarer.
+// A by-region barrier inside the pass (fragment stages only) was enough on RADV 26.2, whose barriers all waited for
+// the earlier fragment work before the next draw began; RADV 26.3 makes such a barrier wait only before the next
+// draw's depth test (radv_cmd_buffer.c radv_dst_stage_to_acquire_point), and the grass flickered again. So the next
+// draw's work before the depth test (its vertex stage, or the binning of its primitives) takes part; what exactly is
+// not known. A by-region barrier may name no earlier stage inside a pass, so the pass ends and begins again instead:
+// its full barrier (vk_exec_pass_begin) makes every later command wait.
+// It goes before every draw of a pass with at least four colour targets (the G-buffer) whose program differs from the
+// previous draw's. Standing in dense grass at grass distance 3, 5160x2160 on the RX 9070 under RADV 26.3: 6.6 ms of GPU
+// time a frame without it, 8.6 ms with it. A by-region barrier that also names the vertex stage as a destination (out
+// of what Vulkan allows inside a pass, but RADV 26.3 then waits before the next draw begins) stopped the flicker too,
+// at 7.7 ms. XCX_VK_DRAW_BARRIER=0/1 forces it off or on; default on RDNA 4.
+enum { DRAW_BARRIER_TARGETS = 4 };
+
+static int draw_barrier_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = cfg_get("XCX_VK_DRAW_BARRIER");
+        on = e && *e ? strcmp(e, "0") != 0 : vk_caps.rdna4;
+        rt_log("vk_exec: draw barriers: %s", on ? "a new pass at each program change in G-buffer passes" : "off");
+    }
+    return on;
+}
+
+// Before the pipeline lookup of a draw with shaders vs and fs (prepare_draw): a new pass when the draw follows another
+// of the open pass, the pass has DRAW_BARRIER_TARGETS colour targets or more and the program changes.
+static void draw_barrier_prepare(VkExec *ex, const GfxShader *vs, const GfxShader *fs) {
+    static uint32_t last_pass;                // pass_serial of the last draw
+    static const GfxShader *last_vs, *last_fs;
+    if (!draw_barrier_on() || !ex->in_pass) return;
+    if (last_pass == ex->pass_serial && ex->pass_ncolor >= DRAW_BARRIER_TARGETS && (vs != last_vs || fs != last_fs)) {
+        vk_exec_pass_end(ex);
+        vk_exec_pass_begin(ex);
+    }
+    last_pass = ex->pass_serial, last_vs = vs, last_fs = fs;
+}
+
 static void tex_info_full(VkExec *ex, const GfxShaderRes *r, uint64_t h, int storage, int separate,
                           VkDescriptorImageInfo *out, VkImage *image);
 
@@ -2002,6 +2047,14 @@ static uint64_t guest_fnv(const uint8_t *p, uint32_t n) {
     return h;
 }
 
+int vk_exec_guest_hash(const prog_t *p, int nvn_stage, uint64_t *h, uint32_t *len) {
+    const uint8_t *ctl, *code;
+    *h = 0, *len = 0;
+    if (!p || !find_stage(p, nvn_stage, &ctl, &code, len)) return 0;
+    *h = guest_fnv(code, *len);
+    return 1;
+}
+
 // The game's draws the Effects rows look for, recognised by the FNV-1a hash of each program's guest shader code (2.0.0),
 // not of our translation, which changes with the translator. One table and one memo for all of them, so a program is
 // hashed once, whichever row asks first. A miss (another game version) only leaves the game's own draw.
@@ -2223,7 +2276,9 @@ static int light_copy(VkExec *ex, float scale, VkDescriptorBufferInfo *out) {
 }
 
 // Pass, shaders, pipeline, fixed state and resources for a draw. 0: the draw is skipped.
-static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
+// inst and ind only go to the frame dump: the draw's instance count (direct draws), and an indirect draw's argument
+// address (0 for a direct draw).
+static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart, uint32_t inst, uint64_t ind) {
     if (ex->render_disabled) return 0;
     cb_res(ex);
     dummies_init();
@@ -2274,9 +2329,12 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     }
     if (!vs || (has_fs && !fs)) return 0;
     if (has_fs && rain_droplets_hidden(ex)) return 0;   // the camera rain droplets, when the setting hides them
-    if (TEST_HOOKS_ON() && __atomic_load_n(&g_test_hide_ui, __ATOMIC_RELAXED) && ex->color[0].tex &&
-        test_hooks_ui_hidden(ex->color[0].tex->mem) && hide_ui_skips(ex))
-        return 0;   // XCX_HIDE_UI
+    if (TEST_HOOKS_ON()) {   // one test for both
+        if (g_test_draw_hide && test_draw_hidden(vs, has_fs ? fs : NULL, ex->prog)) return 0;   // XCX_DRAW_HIDE
+        if (__atomic_load_n(&g_test_hide_ui, __ATOMIC_RELAXED) && ex->color[0].tex &&
+            test_hooks_ui_hidden(ex->color[0].tex->mem) && hide_ui_skips(ex))
+            return 0;   // XCX_HIDE_UI
+    }
     int fx_ovr = 0;   // the Effects rows: a c3 copy bound for this draw (Bloom's, the lighting's floor)
     VkDescriptorBufferInfo fx_info = {0};
     if (has_fs) {
@@ -2297,6 +2355,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
         }
     }
     if (vk_dlss_skip_draw(ex)) return 0;   // the game's FXAA scaling, whose target DLSS wrote (vk_dlss.c)
+    draw_barrier_prepare(ex, vs, fs);
     uint32_t fb_reads;
     int fb_war;
     uint32_t fbl = feedback_prepare(ex, fs, &fb_reads, &fb_war);
@@ -2401,7 +2460,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     if ((fbl & ex->fb_dirty) || fb_war) feedback_barrier(ex);
     feedback_written(ex, &s, fb_reads);
     bind_vertex_buffers(ex);
-    if (vk_dump_armed) vk_dump_draw(ex, &s, p, info);
+    if (vk_dump_armed) vk_dump_draw(ex, &s, p, info, (uint32_t)count, inst, ind);
     if (vk_hdr_track) vk_hdr_draw(ex, info);
     vk_exec_oq_draw(ex);
     return 1;
@@ -3307,9 +3366,10 @@ static void bind_index(VkExec *ex, const void *data, uint64_t bytes, VkIndexType
 
 static void op_draw(VkExec *ex, const p_draw *d) {
     c0_binst = (uint32_t)d->base_instance;
-    if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, 0)) return;
+    uint32_t inst = d->instances > 0 ? (uint32_t)d->instances : 1;
+    if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, 0, inst, 0)) return;
     vk_exec_frame.draws++;
-    uint32_t inst = d->instances > 0 ? (uint32_t)d->instances : 1, first = (uint32_t)d->first, n = (uint32_t)d->count;
+    uint32_t first = (uint32_t)d->first, n = (uint32_t)d->count;
     if (d->prim == NVN_DRAW_PRIMITIVE_QUADS && n >= 4) {   // quads become two triangles each
         uint32_t q = n / 4;
         uint32_t *ix = malloc(sizeof *ix * 6 * q);
@@ -3359,7 +3419,8 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
     static const uint32_t isize[3] = {1, 2, 4};
     if (d->itype < 0 || d->itype > 2) return warn_once(W_INDEX, "index type %d is unknown: draw skipped", d->itype);
     int restart = restart_for(ex, d->prim, d->itype);
-    if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, restart)) return;
+    uint32_t inst = d->instances > 0 ? (uint32_t)d->instances : 1;
+    if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, restart, inst, 0)) return;
     vk_exec_frame.draws++;
     uint64_t bytes = (uint64_t)d->count * isize[d->itype];
     VkMemSpan sp;
@@ -3384,8 +3445,7 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
         }
         bind_index(ex, ix, sizeof *ix * 6 * q, VK_INDEX_TYPE_UINT32);
         free(ix);
-        vkCmdDrawIndexed(ex->cb, 6 * q, d->instances > 0 ? (uint32_t)d->instances : 1, 0, d->base_vertex,
-                         (uint32_t)d->base_instance);
+        vkCmdDrawIndexed(ex->cb, 6 * q, inst, 0, d->base_vertex, (uint32_t)d->base_instance);
         ex->recorded++;
         return;
     }
@@ -3410,8 +3470,7 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
         vk_mem_count(sp.cls, VK_MUSE_IB, bytes);
         VK_MEM_BOUND(sp);
     }
-    vkCmdDrawIndexed(ex->cb, (uint32_t)d->count, d->instances > 0 ? (uint32_t)d->instances : 1, 0, d->base_vertex,
-                     (uint32_t)d->base_instance);
+    vkCmdDrawIndexed(ex->cb, (uint32_t)d->count, inst, 0, d->base_vertex, (uint32_t)d->base_instance);
     ex->recorded++;
     if (d->itype != NVN_INDEX_TYPE_UNSIGNED_BYTE) mvobj_draw(ex, d, sp.buffer, sp.offset);
 }
@@ -3428,7 +3487,7 @@ static void op_draw_idx_ind(VkExec *ex, const p_draw_idx_ind *d) {
         return warn_once(W_INDIRECT, "indirect draw arguments at %#llx are not backed or not aligned: draws skipped", (unsigned long long)d->ind);
     if (!vk_mem_resolve(d->ibuf, 1, &ib) || ib.offset % (d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? 2 : 4))
         return warn_once(W_INDEX, "index buffer %#llx is not backed or not aligned: indirect draws skipped", (unsigned long long)d->ibuf);
-    if (!prepare_draw(ex, d->prim, 0x7fffffff, restart_for(ex, d->prim, d->itype))) return;
+    if (!prepare_draw(ex, d->prim, 0x7fffffff, restart_for(ex, d->prim, d->itype), 0, d->ind)) return;
     vk_exec_frame.draws++;
     VK_MEM_USE(ip);
     VK_MEM_USE(ib);

@@ -103,6 +103,10 @@ what is in `mods/`:
 - A region mod's paint files, `zone/zone0001/<name>.json` ([region-paint.md](region-paint.md)), are installed as they
   come and painted onto the game's region map by the game at start-up. The layout check counts them as the game's
   when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks.
+- A file patch, `<path>.xpatch` ([file-patches.md](file-patches.md)), is installed as it comes and put on the game's
+  own copy of `<path>` when the game opens it. The layout check counts it as the game's when `<path>` is a file of the
+  game's archive (`sts.arh`), so a mod of only patches is placed as surely and its patches are named as file patches;
+  a patch of any other file (a loose file of the RomFS too) is never used and is named with the files the game lacks.
 - `python -m installer.mods --dest DIR install ID --file A --file B` installs a library entry from downloaded files
   from a console, as the window does.
 - Archives: zip through Python's `zipfile`, RAR 4 and 5 through `bin/xcx-unpack` (`installer/unpack.c` over the RAR
@@ -137,14 +141,20 @@ what is in `mods/`:
   of them have are merged instead (`runtime/bdat_merge.c`), table by table and row by row against the game's own
   copy, the higher mod winning where two change the same thing; the rules are in [bdat-merge.md](bdat-merge.md). The
   merged file and a report of every change left out or settled by priority go to `<profile>/bdat-merge/`, and the
-  Mods tab shows them; `tests/bdat_merge_test.py` covers the rules.
+  Mods tab shows them; `tests/bdat_merge_test.py` covers the rules. Content mods' region, flag, reward, site and row
+  numbers are handed out first, so two of them can sit side by side ([mod-ids.md](mod-ids.md)).
+- A mod that changes the world map ships only the pieces it changed, in `romfs/map/ma9990.pieces/`; the game puts the
+  map together from its own files and every enabled mod's pieces, the higher mod winning where two change the same
+  entry: [map-mods.md](map-mods.md). The map is put together once per start, so turning such a mod on or off applies
+  at the next start.
 
 Saves are never touched. The game uses a game-file mod's copy the next time it loads the file, so data read at
-start-up (the bdat tables) needs a restart.
+start-up (the bdat tables, map pieces) needs a restart.
 
-Game-file mods keep their own flags and survey reward marks in a file next to each save slot, never in the game's
-save: [mod-state.md](mod-state.md). A game-file mod can also add map regions of its own, with hexagons, a survey rate,
-rewards and rows in the survey panels: [regions.md](regions.md).
+Game-file mods keep their own flags and survey reward marks in a file next to each save slot, never in the game's save:
+[mod-state.md](mod-state.md). A game-file mod can also add map regions of its own, with hexagons, a survey rate, rewards
+and rows in the survey panels: [regions.md](regions.md). A file of the game's archive that a mod changes only a little
+can ship as a patch of the game's copy instead of the whole file: [file-patches.md](file-patches.md).
 
 The game's F1 menu has the same manager on its **Mods** tab (`runtime/mod_library.c`: WinHTTP downloads on Windows,
 curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout. Both write
@@ -368,7 +378,9 @@ For a release:
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
    creates a draft release with the three packages and generated notes; put the printed notes above them and edit.
 3. Prove the packages locally. `--prove` reads `generated/upd`, `build/extracted/upd` and `build/upd/shaders`, which are
-   game-derived, so it never runs on a runner. Its shader probes need a census: make one once, from the shaders a local
+   game-derived, so it never runs on a runner. It runs the probes, and `--probe-kernel` once more under each mitigation
+   `tools/mitigated_run.py` can force (Windows; one the PC cannot enforce, such as shadow
+   stacks without a CPU that has them, prints "not run here"). Its shader probes need a census: make one once, from the shaders a local
    2.0.0 build met in play (`build/upd/shader-programs.bin`). Download both packages from the draft, then:
 
    ```sh

@@ -24,6 +24,10 @@ static int test_write_ok = 1;   // what romfs_mods_move and romfs_mods_set answe
 extern "C" {
 __attribute__((weak)) void modlib_snapshot(ModLibView *v) { *v = test_view; }
 __attribute__((weak)) void modlib_refresh(void) {}
+// the test hooks are off here (XCX_NAV_TRACE's call sits behind TEST_HOOKS_ON())
+__attribute__((weak)) int g_test_hooks;
+__attribute__((weak)) int test_key_set(const char *) { return 0; }
+__attribute__((weak)) void rt_log(const char *, ...) {}
 __attribute__((weak)) void modlib_install(const char *) {}
 __attribute__((weak)) void modlib_remove(const char *) {}
 static char lib_off[65];   // modlib_set_enabled(id, 0): the library's own switch
@@ -46,6 +50,10 @@ __attribute__((weak)) int romfs_mods_move(const char *id, int up) {
 __attribute__((weak)) int romfs_mods_tables_changed(void) { return test_changed; }
 static int test_file_checks;   // romfs_mods_check_files calls: one per refresh, never one per row
 __attribute__((weak)) void romfs_mods_check_files(void) { test_file_checks++; }
+// runtime/map_overlay.c's Mods tab lines: no map pieces in this test
+__attribute__((weak)) int map_overlay_state(void) { return 0; }
+__attribute__((weak)) int map_overlay_line(int, char *, size_t, int *) { return 0; }
+__attribute__((weak)) int map_overlay_changed(void) { return 0; }
 static int test_ahead, premerges;   // romfs_mods_premerge_state; calls of romfs_mods_premerge
 static const char *test_next[4];
 static int test_nnext;
@@ -71,6 +79,7 @@ __attribute__((weak)) int bdat_merge_mod_lines(const char *id, int next, char (*
 }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return test_auto; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int on) { test_auto = on; }
+__attribute__((weak)) int mod_ids_status(int, char *, size_t, int *) { return 0; }
 __attribute__((weak)) int bdat_merge_next_status(int i, char *out, size_t cap, int *kind) {
     if (i < 0 || i >= test_nnext) return 0;
     snprintf(out, cap, "%s", test_next[i]);

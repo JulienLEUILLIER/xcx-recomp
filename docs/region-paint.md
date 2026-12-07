@@ -60,7 +60,9 @@ map is put together from the game's own copy:
 3. The result is kept in `<profile>/bdat-merge/` and used again while its inputs stay the same, as the data tables are
    ([bdat-merge.md](bdat-merge.md)).
 
-One mod with a whole copy and no paint anywhere: its copy is used as it is.
+One mod with a whole copy and no paint anywhere: its copy is used as it is. A file patch of the map
+(`zone/zone0001.atr.xpatch`, [file-patches.md](file-patches.md)) is used only then, while nothing is painted; once
+the map is painted, a patch of it is not used and the log says so. Paint files are the way to change some cells.
 
 ## The report
 
