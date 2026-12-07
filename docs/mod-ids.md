@@ -38,7 +38,8 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
   game's region list a mod takes over, [regions.md](regions.md)) is the mod's land as it is: never handed out or moved.
   Ids 80, 90 and 100 are never handed out: the game's zone table (`gimmick/world_info.bin`) keys story versions of its
   zones by them, so a region with one of those ids would load that version's placement files. A region whose own id is
-  one of them moves.
+  one of them moves. `"after"` or `"before"` (optional) places it in the map's lists next to a game region or another
+  region ([regions.md](regions.md), "Placing a region in the lists").
 - **Flags** (0xC000 to 0xFFFE) and **rewards** (0x8000 to 0xFFFF): `id` / `index` is optional. Without one, the name
   is used only through `@flag:` / `@reward:` cells (below). The hand-out gives flags from 0xC000 to 0xFDFF: 0xFE00 to
   0xFEFF are the mod regions' own discovery flags (0xFE00 + the region id, [regions.md](regions.md)).
