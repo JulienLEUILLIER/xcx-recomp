@@ -42,10 +42,10 @@ unless an add-on registers them. Later parts add options to the list of those si
 
 ## Cost and limits
 
-- **Off:** the patch set is not applied, so the game's online code runs as shipped; no text copy is made and nothing
+- **Off (default):** the patch set is not applied, so the game's online code runs as shipped; no text copy is made and nothing
   under `<profile>\sim-online\` is read or written. The host functions are registered at start either way, and the
   poll on each controller read returns at once.
-- **Simulated (default):** at start, one copy of the English text file with our five lines in: a read of the player's
+- **Simulated:** at start, one copy of the English text file with our five lines in: a read of the player's
   copy (the game's or a text mod's), one write of the same size; the log line `sim online: text: ...` gives its time.
   In play the hooked functions answer from memory, and the poll on each controller read is a few loads; together well
   under a microsecond a frame. The online page's state machine runs instead of waiting for a server, as it does on a

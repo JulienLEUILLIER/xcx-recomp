@@ -8,7 +8,7 @@ Server fails, and a large part of the game's design goes unused.
 Simulated online fills that gap. The game believes it is online: simulated online answers the questions its server used
 to answer, on this computer. Nothing connects to the internet, and the game's screens stay the game's.
 
-It works with game version 2.0.0 and is on by default (Online mode Simulated). One setting turns it off. Its cost and
+It works with game version 2.0.0 and is off by default. One setting turns it on: Online mode, Simulated. Its cost and
 limits are in [design.md](design.md#cost-and-limits).
 
 This first part is the online shell: Connect to Server works and Join Your Division puts you in a squad, with nobody

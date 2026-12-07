@@ -13,14 +13,14 @@ One row in the F1 menu, **Game > Online > Online mode**, read at start:
 
 | Mode | What the player gets |
 |---|---|
-| Off | the game's online as shipped (it can't connect offline) |
-| Simulated (default) | the Online options simulated online answers, served by it |
+| Off (default) | the game's online as shipped (it can't connect offline) |
+| Simulated | the Online options simulated online answers, served by it |
 | Co-op | the options the co-op add-on registered served by it, the rest the game's |
 | Hybrid | the options the add-on registered served by it, Connect to Server and Join Your Division simulated, the rest the game's |
 
 To pick a mode for testing:
 
-- `xcx.ini`, section `[game]`: `online_mode = off | simulated | coop | hybrid` (unset or another value: Simulated,
+- `xcx.ini`, section `[game]`: `online_mode = off | simulated | coop | hybrid` (unset or another value: Off,
   with a log line for another value).
 - or the environment variable `XCX_ONLINE_MODE` with the same values, which wins over `xcx.ini`.
 
