@@ -9,7 +9,7 @@
 #include "cfg.h"
 #include "host.h"
 #include "vk.h"
-#include "vk_dlss.h"
+#include "vk_upscale.h"
 #include "platform/platform.h"
 
 static VkCtx g_vk;
@@ -101,7 +101,7 @@ static int create_instance(void) {
         g_surface_caps2 = 1;
     }
 #endif
-    vk_dlss_instance_exts(ext, &n_ext, 24);   // NGX's, with upscaler = dlss (vk_dlss.c)
+    vk_upscale_instance_exts(ext, &n_ext, 24);   // the temporal upscaler's: NGX's with upscaler = dlss (vk_upscale.c)
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "XCX Recomp",
                              .pEngineName = "XCX Recomp", .apiVersion = VK_API_VERSION_1_3};
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
@@ -328,7 +328,10 @@ static int create_device(void) {
         ext[n_ext++] = "VK_EXT_full_screen_exclusive";   // the name lives in vulkan_win32.h
     }
 #endif
-    vk_dlss_device_exts(ep, ne, ext, &n_ext, 47);   // NGX's (vk_dlss.c); the two slots after them stay for the library
+    // the temporal upscaler's extensions (NGX's with upscaler = dlss, vk_upscale.c; the two slots after them stay for
+    // the library) and feature structures, chained before the library's so that it stays last
+    vk_upscale_device_exts(ep, ne, ext, &n_ext, 47);
+    vk_upscale_device_features(ep, ne, &tail);
     // Graphics pipeline library: chained last so it can be dropped again when vk_caps_gpl declines it.
     void **gpl_link = NULL;
     if (has_ext(ep, ne, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) && has_ext(ep, ne, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) {
@@ -448,7 +451,7 @@ int vk_init(void) {
     plat_mutex_lock(&g_lock);
     if (!g_ready) {
         memset(&g_vk, 0, sizeof g_vk);
-        if (create_instance() && pick_device() && create_device()) g_ready = 1, vk_headroom_start(), vk_dlss_init();
+        if (create_instance() && pick_device() && create_device()) g_ready = 1, vk_headroom_start(), vk_upscale_init();
         else destroy_all();
     }
     int ok = g_ready;
