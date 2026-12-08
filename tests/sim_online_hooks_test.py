@@ -1,16 +1,16 @@
 """Simulated online's code patches stay clear of the native Online screen hooks.
 
-jmars125/xcx-recomp#142 (Lua mod hooks for the game's Online screens) wraps the entries of a few main-module functions
-with checked hooks, and its generator stops when a code patch sits on a hooked function's first instruction or on one
-of the call sites it checks. Simulated online patches some of the same functions (recomp/patches-upd.txt, set
-sim_online), so its sites go one instruction in: the hook runs first and our patch answers when it doesn't
-(docs/sim-online/hooks.md). This check keeps it that way. Once recomp/native_ui.py exists in this tree it
-reads the hooks from there; until then it uses the entries and call-site words as #142 had them on 2026-11-22.
+jmars125/xcx-recomp#419-#422 (Lua mod hooks for the game's Online screens, split from #142) wrap the entries of a few
+main-module functions with checked hooks, and their generator stops when a code patch sits on a hooked function's first
+instruction or on one of the call sites they check. Simulated online patches some of the same functions
+(recomp/patches-upd.txt, set sim_online), so its sites go one instruction in: the hook runs first and our patch answers
+when it doesn't (docs/sim-online/hooks.md). This check keeps it that way. Once recomp/native_ui.py exists in this tree
+it reads the hooks from there; until then it uses the entries and call-site words as #142 had them on 2026-11-22.
 
-Second check: the text rows. #142 borrows a few rows of the game's text in memory (spare rows of the main message
+Second check: the text rows. #420 borrows a few rows of the game's text in memory (spare rows of the main message
 table, the offline toast's row of the notice table: runtime/message_text.h there), and simulated online rewrites a few
 rows of its own in the text file at start (runtime/sim_text.c). One owner per row: this fails when a sim_text.c line
-lands on a borrowed row. sim_text.c keys rows by their id hash and #142 by row id, so the ids of our rows are recorded
+lands on a borrowed row. sim_text.c keys rows by their id hash and #420 by row id, so the ids of our rows are recorded
 below (read once from the game's English common_ms.bdat); a sim_text.c line not recorded here fails too, until its id
 is added.
 
@@ -111,7 +111,8 @@ def main():
             text_bad.append(f'runtime/sim_text.c:{n}: table {table:#010x} row hash {key:#010x} has no recorded id: add it '
                             'to ROW_IDS (from the game\'s common_ms.bdat) so the overlap check can see it')
         elif rid in rows.get(table, ()):
-            text_bad.append(f'runtime/sim_text.c:{n}: table {table:#010x} row {rid:#x} is a row #142 borrows')
+            text_bad.append(f'runtime/sim_text.c:{n}: table {table:#010x} row {rid:#x} '
+                            'is a row the card hooks (#420) borrow')
     bad += text_bad
     if not text_bad:
         print(f'ok: {len(lines)} sim_text.c lines clear of {sum(map(len, rows.values()))} borrowed rows ({rows_source})')

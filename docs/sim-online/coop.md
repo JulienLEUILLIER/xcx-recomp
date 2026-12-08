@@ -61,7 +61,7 @@ of simulated online adds its options to that list.
 
 - **Each of our answers checks first.** A host function that answers an option starts with `sim_owns(option)`. When the
   option is routed elsewhere it gives the game's own offline answer: a request that fails, a reply that times out, a
-  "no". So a hook on the screens above it (the layer jmars125/xcx-recomp#142 works at) sees the game behave as shipped
+  "no". So a hook on the screens above it (the layer jmars125/xcx-recomp#419-#422 work at) sees the game behave as shipped
   and can step in. Three sites serve no single option and apply while the patch set is on, whoever holds the squad: "is
   the online manager up?", Accept and Recruit's not-connected path, and the stand-in sessions a feature opens once it is
   connected.
@@ -228,7 +228,7 @@ typedef struct {
 } OnlineAddon;
 
 int  online_addon_register(const OnlineAddon *addon);  // at start, before the Online mode applies; 1 = accepted
-const OnlineAddon *online_addon(void);                 // the registered add-on, for #142's card hooks; NULL without one
+const OnlineAddon *online_addon(void);                 // the registered add-on, for #420's card hooks; NULL without one
 void online_ext_session(int on);                       // the add-on's squad began (1) or ended (0)
 int  online_session(void);                             // SESSION_NONE / SESSION_SIM / SESSION_EXT, a simulated squad first
 int  online_ext_on(void);                              // 1 while the add-on's squad is on: what the add-on gates on
@@ -250,13 +250,14 @@ What it does:
    the add-on registered, and only in Co-op and Hybrid; in Simulated and Off the add-on serves nothing. The log line at
    start shows the routes, and `online: add-on <name> registered, serving friends create passcode` shows what it
    registered.
-4. **The handlers.** #142's card hooks read `online_addon()` and call `create`, `join`, `friends` or `leave` for a card
-   routed to `ext`; the hooks and the Lua side are #142's. `create` writes the squad's passcode into the card hook's
-   buffer, `passcode_cap` bytes long (the buffer's size, not a player count: the party size stays the add-on's own).
-   `join` answers 1 (joined), 0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on calls
-   `online_ext_session(1)` once it has joined, so the game sees the squad from that moment, and reports a failure
-   through #142's own report call; nothing on our side waits for a second answer. Only #142's card hooks call the
-   handlers, so the routing doesn't change with this.
+4. **The handlers.** The squad screen's card hooks (#420) read `online_addon()` and call `create`, `join`, `friends`
+   or `leave` for a card routed to `ext`; the hooks and the Lua side are #420's. `create` writes the squad's passcode
+   into the card hook's buffer, `passcode_cap` bytes long (the buffer's size, not a player count: the party size stays
+   the add-on's own). `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
+   0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on calls `online_ext_session(1)` once its
+   squad is up, so the game sees the squad from that moment, and reports a failure through the card hooks' own report
+   call; nothing on our side waits for a second answer. Only the card hooks call the handlers, so the routing doesn't
+   change with this.
 
 ## Who works on which files
 
@@ -268,7 +269,7 @@ So the two never step on each other:
 | Its patch set | `recomp/patches-upd.txt`, set `sim_online` | simulated online |
 | The routing table | `runtime/online_route.c` (the table, `online_addon_register`, `online_addon`, `online_coop_available`), `runtime/sim_online.c` (`online_owners_init`, `online_session`, `online_ext_session`, `online_ext_on`), the `OnlineAddon` struct and the `OPT_*` / `OWN_*` / `SESSION_*` enums in `runtime/host.h` | shared: changed together |
 | The overlap check | `tests/sim_online_hooks_test.py` | simulated online; reads co-op's catalog |
-| Native screen hooks (#142) | its pull request's files | co-op |
+| Native screen hooks (#419-#422) | their pull requests' files | co-op |
 | Co-op's add-on | its own folder, its native provider and Lua mod | co-op |
 
 Before changing the other side's files, ask first. That goes for:
@@ -279,22 +280,23 @@ Before changing the other side's files, ask first. That goes for:
 
 A short note in the pull request or the discussion is enough.
 
-## The overlap check with #142
+## The overlap check with the native screen hooks
 
-#142 adds checked entry hooks: its generator stops when a code patch sits on a hooked function's first instruction or on
+The native screen hooks (#419, extended by #420-#422) add checked entry hooks: their generator stops when a code patch sits on a hooked function's first instruction or on
 one of the instruction words it checks. Simulated online patches some of the same functions, so its sites sit inside
 them: the hook at the entry runs first, and our patch answers only when the hook doesn't. Two sites are there for this:
 the squad screen's idle "online available?" (its call to the manager, main+0xc8880) and the online manager's "logged in"
 (one instruction in, after the frame push, main+0x4e3ae8).
 
-`tests/sim_online_hooks_test.py` keeps it that way. It reads #142's catalog from `recomp/native_ui.py` when that file
-is in the tree; otherwise it uses #142's hook entries and checked words as a built-in list. It fails when a
-`sim_online` site is a hooked entry or a checked word.
+`tests/sim_online_hooks_test.py` keeps it that way. It reads the hook catalog from `recomp/native_ui.py` (#419) when
+that file is in the tree; otherwise it uses a built-in list, the hook entries and checked words as #142 had them. It
+fails when a `sim_online` site is a hooked entry or a checked word.
 
-It also checks the text rows, one owner per row. #142 borrows five rows of the game's text in memory: the main message
+It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow five rows of
+the game's text in memory: the main message
 table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec` and `0x12f1`, and the notice table (`0x65CE551F`) row `0x23e`. Simulated
 online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a `sim_text.c` line lands on a borrowed
-row. `sim_text.c` keys rows by their id hash and #142 by row id, so the test records the id of each of our lines (in
+row. `sim_text.c` keys rows by their id hash and the card hooks by row id, so the test records the id of each of our lines (in
 `ROW_IDS`, read once from the game's English text file); a line it has no id for fails until its id is added. No game
 files needed:
 

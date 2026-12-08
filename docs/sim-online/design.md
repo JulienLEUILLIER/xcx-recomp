@@ -17,7 +17,7 @@ anywhere; sockets, name lookups and TLS still fail on the host as before.
   gets the address of a host function (`hostfn_register`), which does the work and returns to the game's caller.
   The online manager's "logged in" and Quick Assignment's request are the two answers this part gives; the sessions
   and the other squad cards get stand-ins or the game's offline answers (see [hooks.md](hooks.md)).
-- **Hook order with other hooks.** Our two sites in functions the native UI hook catalog of jmars125/xcx-recomp#142
+- **Hook order with other hooks.** Our two sites in functions the native UI hook catalog of jmars125/xcx-recomp#419-#422
   hooks sit inside them (one at the function's call to the manager, one after its frame push), so a checked entry hook
   at the function start runs first. `tests/sim_online_hooks_test.py` checks that our sites and the catalog never
   overlap.
