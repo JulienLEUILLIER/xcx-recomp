@@ -20,7 +20,7 @@ typedef struct {
     size_t used, peak, attempts, denied;
     ModView view;
     int action_field;
-    char action_id[65];ModServiceEvent service_event;
+    char action_id[65];unsigned action_wait;ModServiceEvent service_event;
     int refs[6], failed, initialized, phase, instructions, logs;
 } ModState;
 struct ModRuntime {
@@ -150,7 +150,8 @@ static int invoke(lua_State *L) {
         if(f->type==MOD_BOOL)lua_pushboolean(L,f->value);else if(f->type==MOD_ENUM)lua_pushstring(L,f->options[f->value].id);else lua_pushinteger(L,f->value);
         lua_setfield(L,-2,"value");
     }
-    if(slot==4){lua_newtable(L);lua_pushstring(L,m->action_id);lua_setfield(L,-2,"action");}
+    if(slot==4){lua_newtable(L);lua_pushstring(L,m->action_id);lua_setfield(L,-2,"action");
+        if(m->action_wait){lua_pushinteger(L,m->action_wait);lua_setfield(L,-2,"wait");}} // a card action: the number of the wait it answers
     if(slot==5){ModServiceEvent *e=&m->service_event;lua_newtable(L);char handle[64];opaque(handle,sizeof handle,e->terminal?e->result.generation:e->status.generation,e->terminal?e->result.owner:e->status.owner,0);lua_pushstring(L,handle);lua_setfield(L,-2,"handle");lua_pushstring(L,e->terminal?"result":"status");lua_setfield(L,-2,"kind");
         if(e->terminal){char request[64];opaque(request,sizeof request,e->result.generation,e->result.owner,e->result.request);lua_pushstring(L,request);lua_setfield(L,-2,"request");lua_pushstring(L,e->result.result==XMP_OK?"ok":e->result.result==XMP_INVALID?"rejected":"failed");lua_setfield(L,-2,"result");lua_pushstring(L,e->result.message);lua_setfield(L,-2,"message");}
         else{lua_pushstring(L,e->status.text);lua_setfield(L,-2,"message");}
@@ -251,7 +252,7 @@ static int action_intent(ModRuntime *rt,const ModIntent *intent) {
         if(unavailable(rt,m)){m->phase=10;fail(m,"dependency unavailable");return 0;}
         for(int j=0;j<m->view.button_count;++j){ModButton *b=&m->view.buttons[j];if(strcmp(b->id,intent->action)||!b->enabled||m->refs[4]==LUA_NOREF)continue;
             sync_view(m);if(b->provider&&(!m->view.provider_available||m->view.provider_pending))return 0;
-            strcpy(m->action_id,b->id);rt->aggregate-=100;call(m,invoke,0,0,10);sync_view(m);mod_ui_publish(&m->view);return 1;
+            strcpy(m->action_id,b->id);m->action_wait=intent->wait;rt->aggregate-=100;call(m,invoke,0,0,10);sync_view(m);mod_ui_publish(&m->view);return 1;
         }
     }return 0;
 }
@@ -407,8 +408,9 @@ static int menu_register(lua_State *L){
  const char *error=mod_menu_register(&e);if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}lua_pushboolean(L,1);return 1;
 }
 
-// host.native_ui.report("ok" | "failed" [, text]): the registered owner's answer to the native option it was asked to run (host
-// or join), shown by the game's own windows. A failure may carry the text of the message window (1 to 75 printable ASCII
+// host.native_ui.report("ok" | "failed" [, text [, wait]]): the registered owner's answer to the native option it was asked to run (host
+// or join), shown by the game's own windows. The action's event carries `wait`, the number of the wait it answers; pass it back so a
+// late answer of an earlier attempt cannot settle a later one. Only a wait that is open takes an answer, and takes one. A failure may carry the text of the message window (1 to 75 printable ASCII
 // characters, a newline is allowed); without one the game's own failure text is shown. Returns true when accepted. Another
 // mod, or no registration, gets false.
 static int native_ui_report(lua_State *L){
@@ -422,7 +424,12 @@ static int native_ui_report(lua_State *L){
   if(status!=MOD_NATIVE_FAILED)return luaL_error(L,"native_ui report text goes only with \"failed\"");
   if(!mod_native_ui_text_valid(text))return luaL_error(L,"native_ui report text must be 1 to %d printable ASCII characters (a newline is allowed)",MOD_NATIVE_TEXT_MAX);
  }
- lua_pushboolean(L,mod_native_ui_report_message(m->package->id,status,text));return 1;
+ unsigned wait=0;
+ if(!lua_isnoneornil(L,3)){
+  if(!lua_isinteger(L,3)||lua_tointeger(L,3)<=0||lua_tointeger(L,3)>0xffffffffLL)return luaL_error(L,"native_ui report wait must be the wait number of the action's event");
+  wait=(unsigned)lua_tointeger(L,3);
+ }
+ lua_pushboolean(L,mod_native_ui_report_message(m->package->id,wait,status,text));return 1;
 }
 
 // host.native_ui.toast(text): the game's own toast (the red offline-refusal one) with the

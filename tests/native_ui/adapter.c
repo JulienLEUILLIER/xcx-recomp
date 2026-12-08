@@ -84,10 +84,10 @@ static int state_hook(uint64_t caller){Cpu c={0};c.x[0]=(uint64_t)view_page;c.x[
 static unsigned view_state(void){return LD8((uint64_t)view_page+0x94);}
 // The failure window's message post: the hook never answers, it may only rewrite the id at +8 of the argument.
 static unsigned post_message(uint64_t caller,unsigned id){uint64_t arg=(uint64_t)view_page+0x200;ST16(arg+8,id);Cpu c={0};c.sp=arg-0x348;c.x[1]=arg;c.x[30]=caller;assert(!rt_native_ui_hook(6,&c));return LD16(arg+8);} // the argument is a local of the caller's frame
-static unsigned confirms; // accepted Confirms, each queues one native intent and wakes the worker once
-static int confirm_option(unsigned state){ST8((uint64_t)view_page+0x94,state);dialog_answer=1;ModIntent i;int ok=state_hook(0x7000000000ull+0x71631c)&&view_state()==(state==0xb?0xcu:0xfu)&&mod_ui_intent_pop(&i);if(ok)confirms++;return ok;}
+static unsigned confirms,last_wait; // accepted Confirms, each queues one native intent and wakes the worker once; the wait number that intent carries
+static int confirm_option(unsigned state){ST8((uint64_t)view_page+0x94,state);dialog_answer=1;ModIntent i;int ok=state_hook(0x7000000000ull+0x71631c)&&view_state()==(state==0xb?0xcu:0xfu)&&mod_ui_intent_pop(&i);if(ok){confirms++;last_wait=i.wait;}return ok;}
 // Confirms the option, reports a failure with the text (NULL: none) and returns the id the failure window ends up posting.
-static unsigned fail_with(unsigned state,const char *text){assert(confirm_option(state));assert(mod_native_ui_report_message("alpha",MOD_NATIVE_FAILED,text));assert(state_hook(0x7000000000ull+0x71631c)&&view_state()==0x17);return post_message(0x7000000000ull+0x716cb8,0x12f5);}
+static unsigned fail_with(unsigned state,const char *text){assert(confirm_option(state));assert(mod_native_ui_report_message("alpha",0,MOD_NATIVE_FAILED,text));assert(state_hook(0x7000000000ull+0x71631c)&&view_state()==0x17);return post_message(0x7000000000ull+0x716cb8,0x12f5);}
 static int input(unsigned selected,uint32_t buttons,uint64_t caller){
  Cpu c={0};ST32((uint64_t)view_page+0x90,selected);pad=buttons;c.x[0]=(uint64_t)view_page;c.x[30]=caller;return rt_native_ui_hook(4,&c);
 }
@@ -141,7 +141,7 @@ int main(void){
   unsigned creates=fake_calls[2];
   assert(confirm_option_fake(0xb)&&fake_calls[2]==creates+1&&mod_native_ui_result()==MOD_NATIVE_PENDING&&state_hook(B+0x71631c)&&view_state()==0xc);
   assert(!mod_native_ui_report("alpha",MOD_NATIVE_OK)&&state_hook(B+0x71631c)&&view_state()==0xc); // no Lua owner: the Lua report refuses, the wait goes on
-  assert(!mod_native_ui_addon_report(7,NULL)&&!mod_native_ui_addon_report(MOD_NATIVE_OK,"text")&&!mod_native_ui_addon_report(MOD_NATIVE_FAILED,"")&&mod_native_ui_result()==MOD_NATIVE_PENDING);
+  assert(!mod_native_ui_addon_report(0,7,NULL)&&!mod_native_ui_addon_report(0,MOD_NATIVE_OK,"text")&&!mod_native_ui_addon_report(0,MOD_NATIVE_FAILED,"")&&mod_native_ui_result()==MOD_NATIVE_PENDING);
   assert(online_addon_report(ONLINE_ADDON_OK,NULL)&&state_hook(B+0x71631c)&&view_state()==0); // host.h's report: a native add-on needs no mod_native_ui.h calls
   // Join: a handler answering 1 is answered by the hook itself; a pending one waits for the report, and a failure shows the game's own window.
   unsigned joins=fake_calls[3];fake_ret[3]=1;assert(confirm_option_fake(0xe)&&fake_calls[3]==joins+1&&mod_native_ui_result()==MOD_NATIVE_OK&&state_hook(B+0x71631c)&&view_state()==0);
@@ -152,11 +152,25 @@ int main(void){
   unsigned posts=toast_posts;assert(online_addon_toast("From a native add-on.")&&!online_addon_toast("")&&!online_addon_toast("two\nlines"));
   assert(!state_hook(B+0x71631c)&&toast_posts==posts+1&&row_says(MESSAGE_TOAST_ROW,"From a native add-on."));
   fake_now+=TOAST_NS;assert(!state_hook(B+0x71631c)&&row_says(MESSAGE_TOAST_ROW,NULL));
-  // The wait for a pending answer ends after 20 seconds of real time, whatever the frame rate.
-  fake_ret[2]=2;assert(confirm_option_fake(0xb));
+  // A report is accepted only while a wait is open: none is open now (the waits above are settled), so every answer is refused.
+  assert(!online_addon_report(ONLINE_ADDON_OK,NULL)&&!online_addon_report(ONLINE_ADDON_FAILED,"Too late.")&&!mod_native_ui_addon_report(0,MOD_NATIVE_OK,NULL));
+  // Each wait takes one answer: the first stands, a second (either kind) is refused and changes nothing.
+  fake_ret[3]=2;assert(confirm_option_fake(0xe)&&online_addon_report(ONLINE_ADDON_FAILED,NULL)&&!online_addon_report(ONLINE_ADDON_OK,NULL)&&!online_addon_report(ONLINE_ADDON_FAILED,"Second.")&&mod_native_ui_result()==MOD_NATIVE_FAILED);
+  assert(state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
+  assert(!online_addon_report(ONLINE_ADDON_OK,NULL)); // the settled wait is closed
+  // The wait for a pending answer ends after 20 seconds of real time, whatever the frame rate. The timeout tells the add-on once (leave),
+  // closes the wait (a late answer is refused) and a retry opens a new one.
+  unsigned leaves=fake_leaves;fake_ret[2]=2;assert(confirm_option_fake(0xb));
   for(unsigned i=0;i<100000&&view_state()==0xc;++i)assert(state_hook(B+0x71631c)); // many frames, no time passing: still waiting
-  assert(view_state()==0xc);fake_now+=20000000000ull-1;assert(state_hook(B+0x71631c)&&view_state()==0xc);
-  fake_now+=1;assert(state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0);
+  assert(view_state()==0xc&&fake_leaves==leaves);fake_now+=20000000000ull-1;assert(state_hook(B+0x71631c)&&view_state()==0xc&&fake_leaves==leaves);
+  fake_now+=1;assert(state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5&&fake_leaves==leaves+1);
+  assert(!state_hook(B+0x71631c)&&view_state()==0x17&&fake_leaves==leaves+1); // the failure window is up: leave is not called again
+  ST8((uint64_t)view_page+0x94,0);
+  assert(!online_addon_report(ONLINE_ADDON_OK,NULL)&&mod_native_ui_result()==MOD_NATIVE_PENDING); // a late answer: no wait is open
+  assert(confirm_option_fake(0xb)&&mod_native_ui_result()==MOD_NATIVE_PENDING&&online_addon_report(ONLINE_ADDON_OK,NULL)&&state_hook(B+0x71631c)&&view_state()==0);
+  assert(fake_leaves==leaves+1); // a settled retry does not call leave
+  // A handler that refuses (0) is a failure the add-on knows about: no leave.
+  fake_ret[2]=0;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0x17&&fake_leaves==leaves+1);ST8((uint64_t)view_page+0x94,0);fake_ret[2]=2;
   fake_ret[1]=fake_ret[2]=fake_ret[3]=-1;
  }
  // From here the fixture stands in for host.online.register_addon: the add-on's handlers hand the cards to a Lua mod's actions.
@@ -225,9 +239,9 @@ int main(void){
  // The registry refuses a text that is empty, too long, not printable, with ok, or from another mod; a refused report changes nothing.
  {char longer[MESSAGE_TEXT_MAX+2];memset(longer,'a',sizeof longer);longer[sizeof longer-1]=0;char exact[MESSAGE_TEXT_MAX+1];memset(exact,'b',sizeof exact);exact[sizeof exact-1]=0;
   assert(confirm_option(0xb));
-  assert(!mod_native_ui_report_message("alpha",MOD_NATIVE_FAILED,"")&&!mod_native_ui_report_message("alpha",MOD_NATIVE_FAILED,longer)&&!mod_native_ui_report_message("alpha",MOD_NATIVE_FAILED,"bad\x01text")&&!mod_native_ui_report_message("alpha",MOD_NATIVE_FAILED,"caf\xc3\xa9"));
-  assert(!mod_native_ui_report_message("alpha",MOD_NATIVE_OK,"text")&&!mod_native_ui_report_message("beta",MOD_NATIVE_FAILED,"text")&&mod_native_ui_result()==MOD_NATIVE_PENDING);
-  assert(mod_native_ui_report_message("alpha",MOD_NATIVE_FAILED,exact)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)<=message_text_row(2)->id); // the longest text fits
+  assert(!mod_native_ui_report_message("alpha",0,MOD_NATIVE_FAILED,"")&&!mod_native_ui_report_message("alpha",0,MOD_NATIVE_FAILED,longer)&&!mod_native_ui_report_message("alpha",0,MOD_NATIVE_FAILED,"bad\x01text")&&!mod_native_ui_report_message("alpha",0,MOD_NATIVE_FAILED,"caf\xc3\xa9"));
+  assert(!mod_native_ui_report_message("alpha",0,MOD_NATIVE_OK,"text")&&!mod_native_ui_report_message("beta",0,MOD_NATIVE_FAILED,"text")&&mod_native_ui_result()==MOD_NATIVE_PENDING);
+  assert(mod_native_ui_report_message("alpha",0,MOD_NATIVE_FAILED,exact)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)<=message_text_row(2)->id); // the longest text fits
   assert(row_says(0,exact)||row_says(1,exact)||row_says(2,exact));}
  // The toast: the owner asks, the state hook (any state) takes the text once, writes it into the toast row, requests the game's
  // toast with id 0x241 on the message manager, and puts the row back later. One toast at a time; the latest text waits.
@@ -267,7 +281,20 @@ int main(void){
  fake_now+=20000000000ull-1;assert(state_hook(B+0x71631c)&&view_state()==0xf); // no answer: waits the full 20 seconds of real time...
  fake_now+=1;assert(state_hook(B+0x71631c));                                   // ...then gives up with the game's own failure message
  assert(view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);
+ // The timeout told the add-on to leave, once: with the Lua add-on behind it that is the mod's leave action (it carries no wait).
+ assert(mod_ui_intent_pop(&intent)&&!strcmp(intent.action,"leave")&&!intent.wait&&!mod_ui_intent_pop(&intent));confirms++;
  ST8((uint64_t)view_page+0x94,0xc);assert(!state_hook(B+0x71631c)); // not waiting for a mod: the original state runs
+ ST8((uint64_t)view_page+0x94,0);
+ // One answer per wait: each wait has a number and the action of the card carries it. The answer of the attempt that timed out, handed back
+ // late, settles neither the closed wait nor the retry's; the retry's own number does.
+ {unsigned first=last_wait,leaves=fake_leaves;assert(first&&!mod_native_ui_report_message("alpha",first,MOD_NATIVE_OK,NULL)&&!mod_native_ui_report("alpha",MOD_NATIVE_OK));
+  assert(confirm_option(0xe)&&last_wait&&last_wait!=first&&mod_native_ui_result()==MOD_NATIVE_PENDING);
+  assert(!mod_native_ui_report_message("alpha",first,MOD_NATIVE_OK,NULL)&&!mod_native_ui_addon_report(first,MOD_NATIVE_OK,NULL)&&!mod_native_ui_report_message("alpha",first,MOD_NATIVE_FAILED,"Late.")&&mod_native_ui_result()==MOD_NATIVE_PENDING);
+  assert(state_hook(B+0x71631c)&&view_state()==0xf);
+  assert(mod_native_ui_report_message("alpha",last_wait,MOD_NATIVE_OK,NULL)&&!mod_native_ui_report_message("alpha",last_wait,MOD_NATIVE_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0&&fake_leaves==leaves);
+  assert(!mod_native_ui_report_message("alpha",last_wait,MOD_NATIVE_OK,NULL)); // answered and closed
+  // A new attempt takes a number again, and the report that names the open wait or none at all settles it.
+  assert(confirm_option(0xb)&&last_wait&&mod_native_ui_report("alpha",MOD_NATIVE_OK)&&state_hook(B+0x71631c)&&view_state()==0);}
  ST8((uint64_t)view_page+0x94,0);
  // An owner that faulted at the dialog: the add-on's handler refuses, nothing is queued, and the wait ends as the game's failure window.
  ST8((uint64_t)view_page+0x94,0xb);dialog_answer=1;publish(MOD_FAULTED);assert(state_hook(B+0x71631c)&&view_state()==0xc&&!mod_ui_intent_pop(&intent));
@@ -351,7 +378,7 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
  assert(!mod_native_ui_confirm(2)&&!mod_native_ui_has_action(2)&&!mod_native_ui_report("alpha",MOD_NATIVE_OK)&&!mod_native_ui_toast("alpha","Hello"));
  mod_native_ui_reset();assert(!strcmp(mod_native_ui_register(&request),"unsupported"));
  // A native intent from a stopped host or an unknown action is refused.
- mod_native_ui_support(1);assert(!mod_native_ui_register(&request));assert(!mod_ui_native_intent_submit("alpha","missing")&&!mod_ui_native_intent_submit("beta","host"));
- mod_ui_shutdown();assert(!mod_ui_native_intent_submit("alpha","host"));
+ mod_native_ui_support(1);assert(!mod_native_ui_register(&request));assert(!mod_ui_native_intent_submit("alpha","missing",0)&&!mod_ui_native_intent_submit("beta","host",0));
+ mod_ui_shutdown();assert(!mod_ui_native_intent_submit("alpha","host",0));
  puts("native ui adapter: callers, story/online/flag/idle answers, confirm edge, animation, inert options, owner fault, withdrawal");
 }

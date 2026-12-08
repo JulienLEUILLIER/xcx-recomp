@@ -72,9 +72,10 @@ static int dialog_option(unsigned option) {
 extern uint64_t (*rt_native_ui_read64)(uint64_t); // defined below; the tests replace it
 // Calls the add-on's handler for a card on the game thread: create(buffer, its size), join(text) or friends(). The return
 // is the handler's: 0 refused, 1 done now, anything else pending (the answer comes later through the mod's report calls, read with
-// mod_native_ui_result). A 1 for Create or Join is answered here with mod_native_ui_addon_report (ok); when that report is
-// refused the call counts as a 0. No handler is a 0.
-static int card_call(unsigned option, const char *text) {
+// mod_native_ui_result). A 1 for Create or Join is answered here with mod_native_ui_addon_report (ok) for the wait `wait` the caller
+// opened; when that report is refused the call counts as a 0. No handler is a 0. A handler that goes through a mod's action
+// (host.online.register_addon) hands the open wait's number to the action (mod_native_ui_confirm).
+static int card_call(unsigned option, const char *text, unsigned wait) {
     const OnlineAddon *a = online_addon();
     char code[MOD_NATIVE_CODE_MAX + 1] = "";
     int r = 0;
@@ -84,7 +85,7 @@ static int card_call(unsigned option, const char *text) {
     else if (option == MOD_NATIVE_PLAY_WITH_FRIENDS && a->friends) r = a->friends();
     code[sizeof code - 1] = 0;
     if (r != 1 || option == MOD_NATIVE_PLAY_WITH_FRIENDS) return r; // nothing waits for the friends option: no answer to give
-    if (!mod_native_ui_addon_report(MOD_NATIVE_OK, NULL)) {
+    if (!mod_native_ui_addon_report(wait, MOD_NATIVE_OK, NULL)) {
         rt_log("native ui: the add-on's answer for option %u was refused by the registry", option);
         return 0;
     }
@@ -104,7 +105,7 @@ static int squad_input(Cpu *c) {
     if (route == OWN_SIM) { atomic_store(&confirm_down, 0); return 0; }
     if (atomic_exchange(&confirm_view, view) != view) atomic_store(&confirm_down, 0);
     if (atomic_exchange(&confirm_down, 1)) return 1; // held; still skipped
-    if (route == OWN_EXT && card_handler(selected) && card_call(selected, NULL)) {
+    if (route == OWN_EXT && card_handler(selected) && card_call(selected, NULL, 0)) {
         // The original handler starts a Confirm with the button's "push" then "sel_loop" animation; replay only that so
         // the press is visible. The strings are the ones the original passes (+717560).
         call(c, 0x55faf4, 3, view + 0x48 + ((uint64_t)selected << 4), MAIN + 0x176ac54, MAIN + 0x178bee1);
@@ -283,8 +284,8 @@ static int local_failure; // the add-on refused: the wait ends as a failure, aft
 // handler ends the wait as a failure through the same road as a bad passcode; a 1 was answered by card_call already; anything else is
 // pending and the wait reads mod_native_ui_result(). Returns the handler's value.
 static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text) {
-    mod_native_ui_begin(); // no answer or text left over from an earlier wait
-    int r = card_call(option, text);
+    unsigned wait = mod_native_ui_begin(); // a new wait, with a number: no answer or text is left over, and the earlier wait takes no more answers
+    int r = card_call(option, text, wait);
     local_failure = r == 0;
     waiting_option = (int)option;
     waiting_since = kern_now_ns();
@@ -319,6 +320,11 @@ static int squad_state(Cpu *c) {
     if ((state == STATE_CREATE_WAIT || state == STATE_JOIN_WAIT) && waiting_option >= 0) {
         unsigned result = local_failure ? MOD_NATIVE_FAILED : mod_native_ui_result();
         if (result == MOD_NATIVE_PENDING && kern_now_ns() - waiting_since < WAIT_NS) return 1;
+        // The wait ends here, whatever the answer: closing it first means no later report settles it or a retry. An answer that came in
+        // between the read above and the close is the answer.
+        unsigned ended = mod_native_ui_end();
+        if (!local_failure) result = ended;
+        int timed_out = result == MOD_NATIVE_PENDING;
         local_failure = 0;
         int create = waiting_option == MOD_NATIVE_CREATE_PRIVATE;
         waiting_option = -1;
@@ -333,6 +339,10 @@ static int squad_state(Cpu *c) {
             ST8(view + 0x94, STATE_FAILED);
             rt_log("native ui: %s %s; showing the game's failure message", create ? "host" : "join",
                    result == MOD_NATIVE_FAILED ? "failed" : "did not answer");
+            // The game now calls the attempt failed, so the add-on is told to drop it (leave), once; it must not go on to host a squad
+            // that the game reported as failed. A refused or reported failure needs no such call: the add-on knows.
+            const OnlineAddon *a = online_addon();
+            if (timed_out && a && a->leave) a->leave();
         }
         return 1;
     }

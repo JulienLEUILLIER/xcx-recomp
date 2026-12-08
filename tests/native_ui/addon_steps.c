@@ -1,6 +1,6 @@
 // Test double for the Online routing (runtime/online_route.c) and the extra steps of the Lua driver that exercise the add-on
 // behind host.online.register_addon. online_addon_register records the struct it is given; no game, no Lua of its own.
-// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | oreport=<0|1>[:failure text] | atoast=<text>
+// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | oreport=<0|1>[:failure text] | atoast=<text> | wait=begin | wait=end | wait=result
 // ADDON_TEST_TAKEN=1 pretends another add-on registered first.
 #include "host.h"
 #include "mod_native_ui.h"
@@ -52,7 +52,7 @@ int addon_step(const char *arg) {
     if (!strncmp(arg, "areport=", 8)) {
         unsigned status = (unsigned)atoi(arg + 8);
         const char *colon = strchr(arg + 8, ':');
-        int r = mod_native_ui_addon_report(status, colon ? colon + 1 : NULL);
+        int r = mod_native_ui_addon_report(0, status, colon ? colon + 1 : NULL);
         printf("areport %d result=%u\n", r, mod_native_ui_result());
         return 1;
     }
@@ -60,6 +60,13 @@ int addon_step(const char *arg) {
         const char *colon = strchr(arg + 8, ':');
         int r = online_addon_report(atoi(arg + 8), colon ? colon + 1 : NULL);
         printf("oreport %d result=%u\n", r, mod_native_ui_result());
+        return 1;
+    }
+    if (!strncmp(arg, "wait=", 5)) { // the card hooks' answer wait: begin opens a new one with a number, end closes it
+        if (!strcmp(arg + 5, "begin")) printf("wait begin %u\n", mod_native_ui_begin());
+        else if (!strcmp(arg + 5, "end")) printf("wait end %u\n", mod_native_ui_end());
+        else if (!strcmp(arg + 5, "result")) printf("wait result %u\n", mod_native_ui_result());
+        else return 0;
         return 1;
     }
     if (!strncmp(arg, "atoast=", 7)) {

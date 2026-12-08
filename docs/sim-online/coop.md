@@ -264,10 +264,12 @@ What it does:
    the add-on's own). `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
    0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
    `online_addon_report(ok, text)` (`runtime/host.h`; `text` is the optional words of a failure window) and shows its own
-   toast with `online_addon_toast(text)`. The report is what ends the wait. `online_ext_session(1)` is separate: it tells
-   the game the squad is up, and an add-on that only calls it gets the failure window after 20 seconds. Nothing on our
-   side waits for a second answer, and a pending answer that does not come ends after 20 seconds as a failure. Only the
-   card hooks call the handlers, so the routing doesn't change with this.
+   toast with `online_addon_toast(text)`. The report is what ends the wait, and each wait takes one answer: a report with
+   no wait open, or a second one for the same wait, is refused. `online_ext_session(1)` is separate: it tells the game the
+   squad is up, and an add-on that only calls it gets the failure window after 20 seconds. A pending answer that does not
+   come ends after 20 seconds as a failure, and the card hooks then call `leave` once, so the add-on drops the attempt
+   and does not host a squad the game called failed. Only the card hooks call the handlers, so the routing doesn't
+   change with this.
 
 ## Who works on which files
 

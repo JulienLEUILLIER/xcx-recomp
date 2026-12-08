@@ -23,13 +23,17 @@ int mod_native_ui_confirm(unsigned option);
 void mod_native_ui_invalidate(void);
 // 1 when the healthy registered mod binds an action to the option; readable from the guest UI thread.
 int mod_native_ui_has_action(unsigned option);
-// What the mod reported after its action ran: the guest UI thread starts a wait with _begin, the mod answers with _report
-// (only the registered owner may), and the UI thread reads the answer with _result. A failure may carry the text of the
+// What the mod reported after its action ran: the guest UI thread starts a wait with _begin (it returns the wait's number and opens it;
+// a new wait replaces the one before), the mod answers with _report (only the registered owner may), and the UI thread reads the answer
+// with _result and closes the wait with _end (it returns the final answer, or MOD_NATIVE_PENDING when none came). A report is accepted
+// only while its wait is open and has no answer yet, so each wait takes one answer. `wait` in the report calls is the number _begin
+// returned, which the card's action carries (the Lua event's `wait`); 0 means "the open wait". A failure may carry the text of the
 // message window to show (see runtime/message_text.h): 1 to MOD_NATIVE_TEXT_MAX characters, printable ASCII or a newline.
 enum { MOD_NATIVE_PENDING, MOD_NATIVE_OK, MOD_NATIVE_FAILED, MOD_NATIVE_TEXT_MAX = 75, MOD_NATIVE_TOAST_MAX = 46 };
-void mod_native_ui_begin(void);
-int mod_native_ui_report(const char *owner, unsigned status); // 1 when accepted
-int mod_native_ui_report_message(const char *owner, unsigned status, const char *text); // text only with FAILED, may be NULL
+unsigned mod_native_ui_begin(void);
+unsigned mod_native_ui_end(void);
+int mod_native_ui_report(const char *owner, unsigned status); // for the open wait; 1 when accepted
+int mod_native_ui_report_message(const char *owner, unsigned wait, unsigned status, const char *text); // text only with FAILED, may be NULL
 int mod_native_ui_text_valid(const char *text);
 unsigned mod_native_ui_result(void);
 void mod_native_ui_message(char *out, size_t cap); // the text of the last report, "" when it had none
@@ -50,7 +54,8 @@ void mod_native_ui_set_wake(void (*callback)(void));
 // NULL when accepted, else the errors of mod_native_ui_register or "refused" (an add-on already registered, or the Online mode already
 // applied); a refusal takes the add-on's part of the registration back.
 const char *mod_native_ui_register_addon(const ModNativeUi *request);
-// An answer from runtime code (the card hooks, or a native add-on), accepted whenever online_addon() is registered: no Lua owner
-// or epoch is involved (the Lua report keeps its owner check). status is MOD_NATIVE_OK or MOD_NATIVE_FAILED; text, only with
-// FAILED, may be NULL (see mod_native_ui_report_message). 1 when accepted. A native add-on's toast is online_addon_toast (host.h).
-int mod_native_ui_addon_report(unsigned status, const char *text);
+// An answer from runtime code (the card hooks, or a native add-on), accepted while online_addon() is registered and a wait is open: no
+// Lua owner or epoch is involved (the Lua report keeps its owner check). wait is the number of the wait it answers, 0 for the open one
+// (online_addon_report in host.h has no number to hand back). status is MOD_NATIVE_OK or MOD_NATIVE_FAILED; text, only with FAILED, may
+// be NULL (see mod_native_ui_report_message). 1 when accepted. A native add-on's toast is online_addon_toast (host.h).
+int mod_native_ui_addon_report(unsigned wait, unsigned status, const char *text);

@@ -19,7 +19,7 @@ class Registration(unittest.TestCase):
                 (p / 'main.lua').write_text(
                     "return {init=function() host.settings.register{version=1,id='page',title='Page',fields={{id='flag',label='Flag',type='bool',default=false}},"
                     "actions={{id='host',label='Host'},{id='join',label='Join'}}};" + extra + " end,"
-                    "events={['host.started']=function() " + event + " end,['ui.action']=function(e) host.ui.status('ran '..e.action..(e.text and (' with '..e.text) or '')) end},shutdown=function() end}")
+                    "events={['host.started']=function() " + event + " end,['ui.action']=function(e) local ok;if e.wait then ok=host.native_ui.report('ok',nil,e.wait) end;host.ui.status('ran '..e.action..(e.text and (' with '..e.text) or '')..(e.wait and (' wait='..e.wait..' accepted='..tostring(ok)) or '')) end},shutdown=function() end}")
             env = os.environ.copy()
             if unsupported: env['NATIVE_TEST_UNSUPPORTED'] = '1'
             if taken: env['ADDON_TEST_TAKEN'] = '1'
@@ -73,9 +73,29 @@ class Registration(unittest.TestCase):
             source = mods / 'hello/main.lua'; source.write_text(source.read_text().replace("host.ui.status('Choose Say hello.')", snippet + "\n  host.ui.status('Choose Say hello.')"))
             r = subprocess.run([os.environ['NATIVE_TEST_EXE'], str(mods), str(settings)], capture_output=True, text=True, timeout=6)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertEqual(r.stderr, ''); self.assertNotIn(' error ', r.stdout); self.assertIn('features 1', r.stdout)
-    def test_owner_reports_the_session_answer(self):
-        out = self.run_mod('assert(' + REGISTER + ')', event='assert(host.native_ui.report("ok")==true);assert(host.native_ui.report("failed")==true)')
+    def test_report_needs_an_open_wait(self):
+        # A report settles a wait that is open. None is open at start, so the owner's answers are refused (false, no error).
+        out = self.run_mod('assert(' + REGISTER + ')', event='assert(host.native_ui.report("ok")==false);assert(host.native_ui.report("failed")==false);assert(host.native_ui.report("ok",nil,1)==false)')
         self.assertNotIn(' error ', out)
+    def test_action_carries_the_wait_and_the_report_hands_it_back(self):
+        both = 'assert(' + ADDON + ')'
+        out = self.run_mod(both, steps=('close', 'wait=begin', 'addon=create', 'pump=60', 'wait=result'))   # the action's event has the wait number
+        self.assertIn('wait begin 1', out); self.assertIn('text=ran host wait=1 accepted=true', out); self.assertIn('wait result 1', out)
+        out = self.run_mod(both, steps=('close', 'wait=begin', 'addon=join', 'pump=60', 'wait=result'))
+        self.assertIn('text=ran join wait=1 accepted=true', out); self.assertIn('wait result 1', out)
+        # A new wait opened before the action runs: its answer, carrying the old number, is refused and settles nothing.
+        out = self.run_mod(both, steps=('close', 'wait=begin', 'addon=create', 'wait=begin', 'pump=60', 'wait=result'))
+        self.assertIn('text=ran host wait=1 accepted=false', out); self.assertIn('wait result 0', out)
+        out = self.run_mod(both, steps=('close', 'wait=begin', 'addon=create', 'wait=end', 'pump=60', 'wait=result'))   # the wait closed meanwhile
+        self.assertIn('text=ran host wait=1 accepted=false', out); self.assertIn('wait result 0', out)
+        out = self.run_mod(both, steps=('close', 'addon=create', 'pump=60'))   # no wait open: the action has no wait to carry
+        self.assertIn('text=ran host', out); self.assertNotIn('wait=', out)
+        out = self.run_mod('assert(' + ADDON.replace('create="host"', 'friends="host",create="host"') + ')', steps=('close', 'wait=begin', 'addon=friends', 'pump=60', 'wait=result'))   # friends has no wait
+        self.assertIn('text=ran host', out); self.assertNotIn('wait=1', out); self.assertIn('wait result 0', out)
+    def test_report_rejects_a_bad_wait(self):
+        for call in ('report("ok", nil, 0)', 'report("ok", nil, -1)', 'report("ok", nil, "1")', 'report("ok", nil, 1.5)', 'report("ok", nil, 4294967296)'):
+            out = self.run_mod('assert(' + REGISTER + ')', event='host.native_ui.' + call)
+            self.assertIn('alpha error event', out, call)
     def test_report_refuses_other_mods(self):
         out = self.run_mod('assert(' + REGISTER + ')', second='assert(host.native_ui.report("ok")==false)')
         self.assertNotIn(' error ', out)
@@ -142,24 +162,29 @@ class Registration(unittest.TestCase):
         self.assertNotIn(' error ', out)
     def test_addon_report_answers_from_runtime_code(self):
         both = 'assert(' + ADDON + ')'
-        out = self.run_mod(both, steps=('areport=1',)); self.assertIn('areport 1 result=1', out)
-        out = self.run_mod(both, steps=('areport=2',)); self.assertIn('areport 1 result=2', out)
+        out = self.run_mod(both, steps=('wait=begin', 'areport=1')); self.assertIn('areport 1 result=1', out)
+        out = self.run_mod(both, steps=('wait=begin', 'areport=2')); self.assertIn('areport 1 result=2', out)
         for bad in ('0', '3', '7'):
-            out = self.run_mod(both, steps=('areport=' + bad,)); self.assertIn('areport 0 result=0', out, bad)   # rejected: nothing changes
-        out = self.run_mod('', steps=('areport=1',)); self.assertIn('areport 0 result=0', out)   # without a registration nothing can be answered
-        out = self.run_mod(both, steps=('areport=2:It did not work.',)); self.assertIn('areport 1 result=2', out)   # a failure may carry its text
+            out = self.run_mod(both, steps=('wait=begin', 'areport=' + bad)); self.assertIn('areport 0 result=0', out, bad)   # rejected: nothing changes
+        out = self.run_mod('', steps=('wait=begin', 'areport=1')); self.assertIn('areport 0 result=0', out)   # without a registration nothing can be answered
+        out = self.run_mod(both, steps=('wait=begin', 'areport=2:It did not work.')); self.assertIn('areport 1 result=2', out)   # a failure may carry its text
         for bad in ('areport=1:text', 'areport=2:bad\x01text', 'areport=2:'):
-            out = self.run_mod(both, steps=(bad,)); self.assertIn('areport 0 result=0', out, bad)   # text only with a failure, and it must be valid
-        out = self.run_mod(both, steps=('cancel', 'areport=1')); self.assertIn('areport', out)
+            out = self.run_mod(both, steps=('wait=begin', bad)); self.assertIn('areport 0 result=0', out, bad)   # text only with a failure, and it must be valid
+        out = self.run_mod(both, steps=('cancel', 'wait=begin', 'areport=1')); self.assertIn('areport', out)
+        # One answer per wait, and only while it is open: no wait, a closed wait and a second answer are all refused.
+        out = self.run_mod(both, steps=('areport=1',)); self.assertIn('areport 0 result=0', out)
+        out = self.run_mod(both, steps=('wait=begin', 'wait=end', 'areport=1')); self.assertIn('areport 0 result=0', out)
+        out = self.run_mod(both, steps=('wait=begin', 'areport=2', 'areport=1')); self.assertIn('areport 1 result=2', out); self.assertIn('areport 0 result=2', out)
     def test_native_addon_report_in_host_h(self):
         # online_addon_report(ok, text) with host.h's own values (0 failed, 1 ok): the same answers as mod_native_ui_addon_report.
         both = 'assert(' + ADDON + ')'
-        out = self.run_mod(both, steps=('oreport=1',)); self.assertIn('oreport 1 result=1', out)
-        out = self.run_mod(both, steps=('oreport=0',)); self.assertIn('oreport 1 result=2', out)
-        out = self.run_mod(both, steps=('oreport=0:It did not work.',)); self.assertIn('oreport 1 result=2', out)
+        out = self.run_mod(both, steps=('wait=begin', 'oreport=1')); self.assertIn('oreport 1 result=1', out)
+        out = self.run_mod(both, steps=('wait=begin', 'oreport=0')); self.assertIn('oreport 1 result=2', out)
+        out = self.run_mod(both, steps=('wait=begin', 'oreport=0:It did not work.')); self.assertIn('oreport 1 result=2', out)
         for bad in ('oreport=1:text', 'oreport=0:bad\x01text', 'oreport=0:'):
-            out = self.run_mod(both, steps=(bad,)); self.assertIn('oreport 0 result=0', out, bad)
-        out = self.run_mod('', steps=('oreport=1',)); self.assertIn('oreport 0 result=0', out)   # no add-on registered
+            out = self.run_mod(both, steps=('wait=begin', bad)); self.assertIn('oreport 0 result=0', out, bad)
+        out = self.run_mod('', steps=('wait=begin', 'oreport=1')); self.assertIn('oreport 0 result=0', out)   # no add-on registered
+        out = self.run_mod(both, steps=('oreport=1',)); self.assertIn('oreport 0 result=0', out)   # no wait open
     def test_addon_toast_from_runtime_code(self):
         out = self.run_mod('assert(' + ADDON + ')', steps=('atoast=From native code',)); self.assertIn('atoast 1', out)
         out = self.run_mod('assert(' + ADDON + ')', steps=('atoast=',)); self.assertIn('atoast 0', out)

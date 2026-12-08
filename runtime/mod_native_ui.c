@@ -6,12 +6,13 @@
 #include <stdio.h>
 #include <string.h>
 static atomic_flag guard=ATOMIC_FLAG_INIT;static int toast_waiting;
+static int wait_open;static unsigned wait_number; // the answer wait, see mod_native_ui_begin
 static ModNativeUi registered;static int supported;static uint64_t epoch=1;
 static atomic_uint published;static void (*wake)(void);
 static void lock(void){while(atomic_flag_test_and_set_explicit(&guard,memory_order_acquire)){};}
 static void unlock(void){atomic_flag_clear_explicit(&guard,memory_order_release);}
 void mod_native_ui_set_wake(void (*callback)(void)){lock();wake=callback;unlock();}
-void mod_native_ui_reset(void){lock();toast_waiting=0;registered=(ModNativeUi){0};supported=0;atomic_store(&published,0);if(epoch!=UINT64_MAX)++epoch;unlock();}
+void mod_native_ui_reset(void){lock();toast_waiting=0;wait_open=0;registered=(ModNativeUi){0};supported=0;atomic_store(&published,0);if(epoch!=UINT64_MAX)++epoch;unlock();}
 void mod_native_ui_support(int yes){lock();supported=epoch==UINT64_MAX?-1:yes;if(supported<=0)atomic_store(&published,0);unlock();}
 // The registry lock is held. The first request sets the owner; the same owner may add features it does not hold yet (the
 // add-on's registration and a later feature's are two Lua calls); anything else is "full".
@@ -33,10 +34,12 @@ unsigned mod_native_ui_features(void){return atomic_load_explicit(&published,mem
 static int healthy(const ModNativeUi *r){ModSnapshot s;mod_ui_snapshot(&s);for(int i=0;i<s.count;++i)if(!strcmp(r->owner,s.mods[i].id)&&s.mods[i].status==MOD_LOADED)return 1;return 0;}
 int mod_native_ui_confirm(unsigned option){
     if(option>=MOD_NATIVE_ACTIONS)return 0;
-    lock();ModNativeUi r=registered;int ok=supported>0&&r.epoch==epoch;unlock();
+    lock();ModNativeUi r=registered;int ok=supported>0&&r.epoch==epoch;
+    unsigned wait=wait_open&&(option==MOD_NATIVE_CREATE_PRIVATE||option==MOD_NATIVE_PLAY_PRIVATE)?wait_number:0; // the wait this card's action answers
+    unlock();
     if(!ok||!(r.features&MOD_NATIVE_ADDON)||!r.owner[0]||!r.action[option][0]||!healthy(&r))return 0;
     // An owner that faulted or stopped never gets the action; the screen stays inert instead.
-    if(!mod_ui_native_intent_submit(r.owner,r.action[option]))return 0;
+    if(!mod_ui_native_intent_submit(r.owner,r.action[option],wait))return 0;
     lock();void (*notify)(void)=wake;unlock();if(notify)notify();return 1;
 }
 int mod_native_ui_has_action(unsigned option){
@@ -45,18 +48,24 @@ int mod_native_ui_has_action(unsigned option){
     return ok&&(r.features&MOD_NATIVE_ADDON)&&r.owner[0]&&r.action[option][0]&&healthy(&r);
 }
 static atomic_uint answer;static char reported[MOD_NATIVE_TEXT_MAX+1];
+// One answer per wait. mod_native_ui_begin opens a wait with a new number; the lock is held for everything below. A report settles the
+// wait only while it is open and unanswered, and only when it names that wait's number (0 names the open one: the native add-on's
+// report carries no number, see host.h).
+static int takes_answer(unsigned wait){return wait_open&&(!wait||wait==wait_number)&&atomic_load(&answer)==MOD_NATIVE_PENDING;}
 int mod_native_ui_text_valid(const char *text){return message_text_valid(text);}
-void mod_native_ui_begin(void){lock();reported[0]=0;unlock();atomic_store(&answer,MOD_NATIVE_PENDING);}
-int mod_native_ui_report_message(const char *owner,unsigned status,const char *text){
+unsigned mod_native_ui_begin(void){
+    lock();reported[0]=0;if(++wait_number==0)wait_number=1;wait_open=1;atomic_store(&answer,MOD_NATIVE_PENDING);unsigned n=wait_number;unlock();return n;
+}
+unsigned mod_native_ui_end(void){lock();wait_open=0;unsigned r=atomic_load(&answer);unlock();return r;}
+int mod_native_ui_report_message(const char *owner,unsigned wait,unsigned status,const char *text){
     if(status!=MOD_NATIVE_OK&&status!=MOD_NATIVE_FAILED)return 0;
     if(text&&(status!=MOD_NATIVE_FAILED||!message_text_valid(text)))return 0; // a text explains a failure
-    lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0]&&!strcmp(registered.owner,owner);
-    if(ok){if(text)snprintf(reported,sizeof reported,"%s",text);else reported[0]=0;}
+    lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0]&&!strcmp(registered.owner,owner)&&takes_answer(wait);
+    if(ok){if(text)snprintf(reported,sizeof reported,"%s",text);else reported[0]=0;atomic_store(&answer,status);} // the text first: the status publishes it
     unlock();
-    if(ok)atomic_store(&answer,status); // the text first: the status publishes it
     return ok;
 }
-int mod_native_ui_report(const char *owner,unsigned status){return mod_native_ui_report_message(owner,status,NULL);}
+int mod_native_ui_report(const char *owner,unsigned status){return mod_native_ui_report_message(owner,0,status,NULL);}
 static char toast[MESSAGE_TOAST_MAX+1];
 int mod_native_ui_toast_valid(const char *text){return message_text_toast_valid(text);}
 int mod_native_ui_toast(const char *owner,const char *text){
@@ -109,13 +118,14 @@ const char *mod_native_ui_register_addon(const ModNativeUi *r){
     return NULL;
 }
 // An answer from a registered add-on, Lua or native: no Lua owner or epoch is involved. A text explains a failure, as for report_message.
-int mod_native_ui_addon_report(unsigned status,const char *text){
+int mod_native_ui_addon_report(unsigned wait,unsigned status,const char *text){
     if(status!=MOD_NATIVE_OK&&status!=MOD_NATIVE_FAILED)return 0;
     if(text&&(status!=MOD_NATIVE_FAILED||!message_text_valid(text)))return 0;
     if(!online_addon())return 0;
-    lock();if(text)snprintf(reported,sizeof reported,"%s",text);else reported[0]=0;unlock();
-    atomic_store(&answer,status); // the text first: the status publishes it
-    return 1;
+    lock();int ok=takes_answer(wait);
+    if(ok){if(text)snprintf(reported,sizeof reported,"%s",text);else reported[0]=0;atomic_store(&answer,status);}
+    unlock();
+    return ok;
 }
 // host.h: a native add-on answers with its own OK and FAILED values, so it needs no mod_native_ui.h.
-int online_addon_report(int ok,const char *text){return mod_native_ui_addon_report(ok?MOD_NATIVE_OK:MOD_NATIVE_FAILED,text);}
+int online_addon_report(int ok,const char *text){return mod_native_ui_addon_report(0,ok?MOD_NATIVE_OK:MOD_NATIVE_FAILED,text);}
