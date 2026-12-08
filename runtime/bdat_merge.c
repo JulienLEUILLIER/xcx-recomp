@@ -3142,7 +3142,7 @@ static int gimk_float(const JNode *v, float *f) {
 // One record object (a record by label, or with label NULL a group's point) into r.
 static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, size_t cap, const char *what) {
     static const char *const FIELDS[6] = {"x", "y", "z", "rx", "ry", "rz"};
-    static const char *const KNOWN[] = {"label", "index", "x",    "y",    "z",   "rx",
+    static const char *const KNOWN[] = {"label", "index", "zone", "x",    "y",    "z",   "rx",
                                         "ry",    "rz",    "size", "kind", "type", "like"};
     memset(r, 0, sizeof *r);
     r->index = -1;
@@ -3151,7 +3151,7 @@ static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, siz
         snprintf(why, cap, "%s: not an object", what);
         return 0;
     }
-    if (!key_known(o, KNOWN + !by_label * 2, sizeof KNOWN / sizeof *KNOWN - !by_label * 2, why, cap, what)) return 0;
+    if (!key_known(o, KNOWN + !by_label * 3, sizeof KNOWN / sizeof *KNOWN - !by_label * 3, why, cap, what)) return 0;
     if (by_label) {
         const JNode *lab = jget(o, "label", 5), *ix = jget(o, "index", 5);
         if (!lab || lab->type != J_STR || !lab->len || lab->len > 16) {
@@ -3170,6 +3170,15 @@ static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, siz
                 return 0;
             }
             r->index = (int)ix->i;
+        }
+        const JNode *zn = jget(o, "zone", 4);
+        if (zn) {
+            if (!whole_in(zn, 0, 0xFFFFFFFFll)) {
+                snprintf(why, cap, "%s: \"zone\" is not a whole number from 0", what);
+                return 0;
+            }
+            r->zone = (uint32_t)zn->i;
+            r->set |= BDAT_GIMK_ZONE;
         }
     }
     for (int f = 0; f < 6; f++) {
