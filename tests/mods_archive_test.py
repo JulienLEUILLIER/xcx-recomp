@@ -116,6 +116,50 @@ class PlanTest(unittest.TestCase):
         self.assertEqual((p.how, p.top), ('guessed', 'tweaks mod'))
         self.assertFalse(p.sure)
 
+    def test_mod_root_files(self):
+        # what the game reads from mods/<id>/ beside romfs/ (mod.json, cheats/) comes from beside the archive's romfs
+        # folder, in any case, and is installed in the game's spelling; the same names elsewhere stay left out
+        en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        p = mod_layout.plan(members('My Mod/romfs/bdat/common.bdat', 'My Mod/Mod.JSON', 'My Mod/Cheats/EC4E.txt',
+                                    'My Mod/readme.txt', 'other/mod.json'), self.G)
+        self.assertEqual((p.how, p.root, p.files),
+                         ('romfs', 'My Mod', {'My Mod/romfs/bdat/common.bdat': 'bdat/common.bdat'}))
+        self.assertEqual(p.root_files, {'My Mod/Mod.JSON': 'mod.json', 'My Mod/Cheats/EC4E.txt': 'cheats/EC4E.txt'})
+        self.assertEqual(sorted(p.left_out), [('My Mod/readme.txt', 'doc'), ('other/mod.json', 'doc')])
+        self.assertFalse(mod_layout.needs_confirm(p))
+        lines = mod_layout.describe(p, lambda i, **k: en[i].format(**k))
+        self.assertTrue(any('cheats/EC4E.txt, mod.json' in line for line in lines), lines)
+        # the Switch layout, and romfs at the archive's top
+        p = mod_layout.plan(members('atmosphere/contents/0100453019AA8000/romfs/bdat/common.bdat',
+                                    'atmosphere/contents/0100453019AA8000/mod.json'), self.G)
+        self.assertEqual(p.root_files, {'atmosphere/contents/0100453019AA8000/mod.json': 'mod.json'})
+        p = mod_layout.plan(members('romfs/mod/bdat/common.bdat', 'mod.json', 'romfs/mod.json'), self.G)
+        self.assertEqual((p.how, p.root_files), ('loader', {'mod.json': 'mod.json'}))
+        self.assertEqual(p.files['romfs/mod.json'], 'mod.json')   # inside romfs it is a game file, as before
+        # one folder in two spellings is one folder, as on Windows
+        p = mod_layout.plan(members('My Mod/romfs/bdat/common.bdat', 'my mod/RomFS/chr/np/a.wimdo', 'MY MOD/mod.json'),
+                            self.G)
+        self.assertEqual((p.root, p.root_files), ('My Mod', {'MY MOD/mod.json': 'mod.json'}))
+        # two romfs folders (two versions in one archive): no folder is the mod's, so nothing is taken from beside them
+        p = mod_layout.plan(members('a/romfs/bdat/common.bdat', 'b/romfs/chr/np/a.wimdo', 'a/mod.json'), self.G)
+        self.assertEqual((p.root, p.root_files, p.left_out), (None, {}, [('a/mod.json', 'doc')]))
+
+    def test_mod_root_files_without_romfs(self):
+        # no romfs folder: they sit in the folder read as the top of the game's folders, matched or guessed
+        names = ('tweaks mod/bdat/common.bdat', 'tweaks mod/mod.json', 'tweaks mod/cheats/EC4E.txt')
+        for g, how in ((self.G, 'matched'), (None, 'guessed')):
+            p = mod_layout.plan(members(*names), g)
+            self.assertEqual((p.how, p.top, p.files), (how, 'tweaks mod', {names[0]: 'bdat/common.bdat'}))
+            self.assertEqual(p.root_files, {names[1]: 'mod.json', names[2]: 'cheats/EC4E.txt'})
+            self.assertEqual((p.added, p.left_out), ([], []))
+        # an archive of only such files holds no game files
+        with self.assertRaises(mod_layout.LayoutError) as e:
+            mod_layout.plan(members('mod.json', 'cheats/EC4E.txt'), self.G)
+        self.assertEqual(e.exception.id, 'mods.zip_no_romfs')
+        with self.assertRaises(mod_layout.LayoutError) as e:
+            mod_layout.plan(members('romfs/bdat/common.bdat', 'cheats/a.txt', 'Cheats/A.txt'), self.G)
+        self.assertEqual(e.exception.id, 'mods.zip_duplicate')
+
     def test_loose_and_added_files(self):
         p = mod_layout.plan(members('bdat/common.bdat', 'README.md'), self.G)
         self.assertEqual((p.how, p.top, p.left_out), ('matched', '', [('README.md', 'doc')]))
@@ -326,6 +370,24 @@ class ManualTest(unittest.TestCase):
         mods.install(self.dest, self.entry, file=self.zip)
         self.assertTrue((self.dest / 'mods' / 'tweaks' / 'romfs' / 'bdat' / 'common.bdat').is_file())
 
+    def test_mod_root_files_are_installed(self):
+        # #374: a content mod's mod.json (the names its data tables use) and its cheats/ go to mods/<id>/, nested
+        # however deep the archive has them; from Add archive and from a manual library entry alike
+        path = Path(self.tmp.name) / 'Region Mod v2.zip'
+        with zipfile.ZipFile(path, 'w') as z:
+            z.writestr('Region Mod v2/Region Mod/romfs/bdat/common.bdat', b'table')
+            z.writestr('Region Mod v2/Region Mod/mod.json', b'{"regions": ["glacier"]}')
+            z.writestr('Region Mod v2/Region Mod/cheats/EC4ED46BBC4A9EBB.txt', b'[cheat]')
+            z.writestr('Region Mod v2/readme.txt', b'read me')
+        data = path.read_bytes()
+        entry = dict(self.entry, id='region', file=path.name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        mods.install(self.dest, entry, file=path)
+        for mid in (mods.add_archive(self.dest, path), 'region'):
+            folder = self.dest / 'mods' / mid
+            self.assertEqual(sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()),
+                             ['cheats/EC4ED46BBC4A9EBB.txt', 'library.ini', 'mod.json', 'romfs/bdat/common.bdat'])
+            self.assertEqual((folder / 'mod.json').read_bytes(), b'{"regions": ["glacier"]}')
+
     def test_index_keeps_complete_manual_entries(self):
         index = Path(self.tmp.name) / 'index.json'
         broken = dict(self.entry, id='broken', page='http://example.invalid')
@@ -458,6 +520,24 @@ class RarTest(unittest.TestCase):
         out = self.root / 'picked-one'
         out.mkdir()
         self.assertEqual(archive.run_tool(exe, 'extract', path, out, 1 << 20, names), {'files': 1, 'bytes': 29})
+
+    def test_mod_root_files_from_a_rar(self):
+        # xcx-unpack writes the game files to romfs/ and mod.json beside it in one pass, as the zip path does
+        src = fixture('test_read_format_rar5_stored.rar', self.root)
+        path = rar5_renamed(src, b'helloworld.txt', b'MyMod/mod.json', self.root / 'root.rar')
+        self.assertEqual([m.name for m in archive.members(path, self.layout)], ['MyMod/mod.json'])
+        p = mod_layout.Plan({}, 'romfs', root='MyMod', root_files={'MyMod/mod.json': 'mod.json'})
+        folder = self.root / 'rar-mod'
+        folder.mkdir()
+        self.assertEqual(mods.unpack_romfs(path, folder, plan=p, layout=self.layout), 1)
+        self.assertEqual([q.name for q in folder.iterdir()], ['mod.json'])
+        self.assertEqual((folder / 'mod.json').stat().st_size, 29)
+        path = rar5_renamed(src, b'helloworld.txt', b'romfs/bdat/x.b', self.root / 'game.rar')
+        p = mod_layout.plan(archive.members(path, self.layout))
+        folder = self.root / 'rar-game'
+        folder.mkdir()
+        self.assertEqual(mods.unpack_romfs(path, folder, plan=p, layout=self.layout), 1)
+        self.assertTrue((folder / 'romfs' / 'bdat' / 'x.b').is_file())
 
     def test_refuses_links_and_passwords(self):
         for name, error in (('test_read_format_rar5_symlink.rar', 'mods.zip_unsafe'),
