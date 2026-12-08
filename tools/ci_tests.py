@@ -59,7 +59,7 @@ TESTS = [
     (['tests/menu/load_menu_check.py'], LINUX, [], "the Load menu hooks on synthetic memory (it maps memory at the "
      "game's addresses: POSIX only)"),
     (['tests/online_route_test.py', '-v'], BOTH, [], "the Online routing table and the co-op add-on registration"),
-    (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of #142"),
+    (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
     (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
 ]

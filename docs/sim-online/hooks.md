@@ -17,7 +17,7 @@ in a `br` for this (`recomp/patches.py`). A host function that answers an Online
 (`sim_owns`, [coop.md](coop.md)); an option that isn't ours gets the game's offline answer. The functions for options
 this build doesn't serve (Play with Friends and the private squads) give those offline answers in every mode.
 
-Two sites share entry points with the native UI hook catalog of jmars125/xcx-recomp#142. They sit on the second
+Two sites share entry points with the native UI hook catalog of jmars125/xcx-recomp#419-#422. They sit on the second
 instruction, after the game's frame push, so a checked entry hook at the function start runs first; the host function
 pops the frame itself. `tests/sim_online_hooks_test.py` checks that our sites and the catalog never overlap.
 

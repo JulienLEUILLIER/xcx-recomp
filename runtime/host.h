@@ -353,14 +353,14 @@ int sim_owns(int opt);                                      // we answer that op
 int online_coop_available(void);                            // a co-op add-on registered (online_route.c)
 // A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
 // native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
-// it registered; #142's card hooks reach its handlers through online_addon(). name must outlive the run. join answers 2
-// (pending) while it still connects: the add-on then calls online_ext_session(1) once joined, and a failure goes
-// through #142's own report call.
+// it registered; the squad screen's card hooks (jmars125/xcx-recomp#420) reach its handlers through online_addon().
+// name must outlive the run. create and join answer 2 (pending) while they still connect: the add-on then calls
+// online_ext_session(1) once the squad is up, and a failure goes through the card hooks' own report call.
 typedef struct {
     unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
     const char *name;                                  // for the log
     unsigned options;                                  // 1u << OPT_* for each Online option served
-    int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, passcode filled in
+    int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, passcode filled in, 2 = pending
     int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // the player left the add-on's squad
