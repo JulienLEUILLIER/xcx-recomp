@@ -21,6 +21,7 @@
 #include "dev_warp.h"
 #include "fs.h"
 #include "gfx.h"
+#include "minimap_tiles.h"
 #include "mod_state.h"
 #include "nvn_api.h"
 #include "test_hooks.h"
@@ -537,6 +538,7 @@ void rt_boot(void) {
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
     }
     voice_lang_init();
+    minimap_tiles_init();   // the field minimap's grid and tiles for mods' tiles (runtime/minimap_tiles.c)
     cheats_start();
     achievements_start();
     dev_state_start();
