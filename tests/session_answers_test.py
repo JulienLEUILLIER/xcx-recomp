@@ -1,4 +1,4 @@
-"""runtime/session_answers.c through tests/session_answers_check.c: the answer table for the game's session test
+"""runtime/session_answers.c through tests/session_answers_check.c: the answer table for the game's online checks
 (owners, rows, the order they are tried in, clashes, the entry hook). No game files.
 
     python tests/session_answers_test.py       (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without

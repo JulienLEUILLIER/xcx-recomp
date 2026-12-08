@@ -31,7 +31,7 @@ pops the frame itself. `tests/sim_online_hooks_test.py` checks that our sites an
 
 The game's session test, main+0x45e710 ("is a play session up?"), has an entry hook owned by the host runtime
 (`recomp/session_test.py`, `runtime/session_answers.c`), not a patch. It answers only while a co-op add-on's session is
-on, from the rows its owners register. See [coop.md](coop.md), "The session test".
+on, from the rows its owners register. See [coop.md](coop.md), "The answer table for the game's online checks".
 
 ## `sim_online`: the online manager and the screens that ask it
 

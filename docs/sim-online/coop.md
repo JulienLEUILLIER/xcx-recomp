@@ -102,52 +102,62 @@ game's own code, so a provider of yours is not asked them:
 
 In Co-op the patch set is off and the game's own code asks your provider.
 
-## The session test: one answer table
+## The answer table for the game's online checks
 
-The game asks one question before it shares something with the other players of a play session: `main+0x45e710`,
-"is a session up?". Offline the answer is no. About 68 places ask, and each decides for itself what "up" changes: send
-an event to the other players instead of acting here, skip growth the session would hand out, and so on. An add-on that
-runs the game's own play session makes the answer "up" everywhere, which is not what every caller should get. More
-than one add-on may want to steer it, and simulated online needs a few answers of its own. So there is one hook, owned
-by the host runtime, and one table that every owner adds rows to, rather than one hook per owner fighting over the
-function.
+The game asks a few online questions before it shares something with the other players of a play session. The first
+one this table answers is the session test, `main+0x45e710`, "is a session up?". Offline the answer is no. About 68
+places ask, and each decides for itself what "up" changes: send an event to the other players instead of acting here,
+skip growth the session would hand out, and so on. An add-on that runs the game's own play session makes the answer
+"up" everywhere, which is not what every caller should get. More than one add-on may want to steer it, and simulated
+online needs a few answers of its own. So there is one table, owned by the host runtime, that every owner adds rows
+to, rather than one hook per owner fighting over the function. A row names the check (the main offset of the function
+the game asks) and the caller, so the game's other checks of the same kind ("connected?", "logged in?") fit the same
+table, the same clash rules and the same log once something hooks them.
 
 - **The hook.** An entry hook at `main+0x45e710` (`recomp/session_test.py`, in `recomp/hook_checks.py` `MODULES`, so
   a code patch on that instruction is refused). While `online_ext_on()` is false it returns at once: the game answers
   as shipped. While it is true, the call's answer comes from the table (`runtime/session_answers.c`). This is the only
   hook on the function: an add-on adds rows and never hooks it itself. With no add-on's session on, the hook costs two
   function calls and one flag read per call.
-- **Rows.** An owner registers once by name and adds rows, each keyed by the caller's return address as an offset in
-  `main`, with an answer: `SESSION_UP`, `SESSION_DOWN` or `SESSION_KEEP` (the game's own answer, which with your session
-  on is your provider's):
+- **Other checks.** A hook on another check asks the table the same way, at its entry:
+  `session_answer_call(c, check)` gives `SESSION_UP`, `SESSION_DOWN`, or `SESSION_KEEP` for the game's own answer
+  (always while no add-on's session is on), and logs each caller once. The session test's hook is its first user;
+  this is also the call the connect and session hooks of jmars125/xcx-recomp#419 and #422 can make for their checks
+  (`main+0xc8960`, `main+0xc8908`, `main+0x4e3ae4`), so their per-caller answers and the session test's share one
+  table and one log. No rows for those checks come with this: they come with the hooks that ask.
+- **Rows.** An owner registers once by name and adds rows, each keyed by the check and by the caller's return address
+  as an offset in `main`, with an answer: `SESSION_UP`, `SESSION_DOWN` or `SESSION_KEEP` (the game's own answer, which
+  with your session on is your provider's):
 
   ```c
   int me = session_answer_owner("my co-op");             // the same id for the same name; up to 8 owners
-  session_answer_row(me, 0x123456, SESSION_DOWN, NULL, 0, "why, for the log");
+  session_answer_row(me, SESSION_TEST_CHECK, 0x123456, SESSION_DOWN, NULL, 0, "why, for the log");
   ```
 
   A row can have a `when(c, site)` test; while it says no, the row is skipped. It gets the call's registers and stack
   as the hook sees them (the caller's arguments in `c->x[0..7]`, its stack at `c->sp`), so a row can answer for some
-  calls from a caller and not others. Rows are added, never removed (up to 256): to
-  switch a row off, give it a `when()`. Registering works at any time and from any thread. The table keeps pointers,
-  so the owner's name, each row's `why` and its `when()` must stay valid for the whole run (string literals, static
-  data). A refused row (no such owner, an answer that is not up, down or keep, a site that is not 4-aligned, a full
-  table) returns 0 and the log says why.
-- **Which row answers.** The first row that applies to the caller: rows marked `SESSION_ROW_OWN_CALLS` first, then the
-  others, each group in registration order. No row: the game's own answer. An own-calls row is one whose `when()` is
-  true only while its owner's own call into the game runs, so it can't take anyone else's calls. When a later
-  row at the same caller gives a different answer, the first still answers and the log says so once:
-  `session test: main+0x...: A answers up, B would answer down; A's row comes first`. Rows that agree don't clash, and
-  an own-calls row that answers is the only row asked.
-- **The key is `x30` at the entry.** Callers that reach the test through a tail call (`b`, not `bl`) pass on their own
-  caller's return address: the functions at `main+0x4dfad4` and `main+0x17f588` do (their `b` at `0x4dfad8` and
-  `0x17f5c4`), so the keys for them are their callers' return addresses. `main+0x17f588` is reached only through a
-  function pointer, so its callers show in the log below, not in a search for calls. It also asks the test itself with
-  a `bl` (key `0x17f5ac`) and returns the opposite of that answer.
-- **The log.** Each caller is logged once per owner and answer it gets while a session is on (`session test: caller
-  main+0x... gets up (who)`), so a row that answers only now and then shows when it does. When `online_ext_session(1)`
-  comes, the whole table is logged and the per-caller notes start over, so each session's run shows which callers came
-  up and who answered. Call it from your own thread: the table can be a few hundred lines.
+  calls from a caller and not others. Rows are added, never removed (up to 256, for all checks together): to switch a
+  row off, give it a `when()`. Registering works at any time and from any thread. The table keeps pointers, so the
+  owner's name, each row's `why` and its `when()` must stay valid for the whole run (string literals, static data). A
+  refused row (no such owner, an answer that is not up, down or keep, a check that is not 4-aligned, a site that is
+  not 4-aligned, a full table) returns 0 and the log says why.
+- **Which row answers.** The first row that applies to the check and caller: rows marked `SESSION_ROW_OWN_CALLS`
+  first, then the others, each group in registration order. No row: the game's own answer. An own-calls row is one
+  whose `when()` is true only while its owner's own call into the game runs, so it can't take anyone else's calls.
+  When a later row for the same check and caller gives a different answer, the first still answers and the log says
+  so once: `session answers: main+0x45e710 from main+0x...: A answers up, B would answer down; A's row comes first`.
+  Rows that agree don't clash, rows for another check never do, and an own-calls row that answers is the only row
+  asked.
+- **The caller is `x30` at the entry.** Callers that reach a check through a tail call (`b`, not `bl`) pass on their
+  own caller's return address: for the session test the functions at `main+0x4dfad4` and `main+0x17f588` do (their
+  `b` at `0x4dfad8` and `0x17f5c4`), so the keys for them are their callers' return addresses. `main+0x17f588` is
+  reached only through a function pointer, so its callers show in the log below, not in a search for calls. It also
+  asks the test itself with a `bl` (key `0x17f5ac`) and returns the opposite of that answer.
+- **The log.** Each check and caller is logged once per owner and answer it gets while a session is on
+  (`session answers: main+0x45e710 from main+0x... gets up (who)`), so a row that answers only now and then shows when
+  it does. When `online_ext_session(1)` comes, the whole table is logged and the per-caller notes start over, so each
+  session's run shows which callers came up and who answered. Call it from your own thread: the table can be a few
+  hundred lines.
 
 No rows are registered yet, and nothing turns an add-on's session on, so the game's answer stands. Simulated online's
 own rows (offline growth, its own buffs' follow-ups) come with the features that need them, and an add-on's rows with

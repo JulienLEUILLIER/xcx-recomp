@@ -374,15 +374,20 @@ enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
 int online_session(void);                                   // who holds the squad session now (SESSION_*)
 void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
 int online_ext_on(void);                                    // an external owner's session is on, whatever online_session says
-// The game's session test main+0x45e710 (session_answers.c, docs/sim-online/coop.md): while online_ext_on, owners'
-// rows answer it per caller (the return address as a main offset); no row = the game's own answer.
+// The answer table for the game's online checks (session_answers.c, docs/sim-online/coop.md): while online_ext_on,
+// owners' rows answer a check (the main offset of the function asked) per caller (the return address as a main
+// offset); no row = the game's own answer. The session test main+0x45e710 is asked through it by its entry hook.
 enum { SESSION_KEEP = -1, SESSION_DOWN = 0, SESSION_UP = 1 };
 enum { SESSION_ROW_OWN_CALLS = 1 };                         // the row answers only calls its owner made (tried first)
+enum { SESSION_TEST_CHECK = 0x45e710 };                     // the session test, "is a play session up?"
 int session_answer_owner(const char *name);                 // an owner id (the same for the same name), -1 when full
 // when(c, site): the call's registers and stack as the hook sees them; 0 = the row doesn't apply to this call.
-int session_answer_row(int owner, uint32_t site, int answer, int (*when)(Cpu *c, uint32_t site), unsigned flags,
-                       const char *why);
-int session_answer_for(Cpu *c, uint32_t site, const char **who);   // SESSION_* for this call, and whose row it is
+int session_answer_row(int owner, uint32_t check, uint32_t site, int answer, int (*when)(Cpu *c, uint32_t site),
+                       unsigned flags, const char *why);
+int session_answer_for(Cpu *c, uint32_t check, uint32_t site, const char **who);   // SESSION_* and whose row it is
+// A hook on check asks here, at its entry: the answer for this call (its caller from x30), logged once per caller;
+// SESSION_KEEP while no add-on's session is on, or when no row applies.
+int session_answer_call(Cpu *c, uint32_t check);
 void session_answers_log(void);                             // the rows, in the log
 // Party entries held by a co-op add-on (party_slots.c): entries 0..PARTY_SLOTS-1 of the party at game data +0x1b5dc.
 enum { PARTY_SLOTS = 4 };
