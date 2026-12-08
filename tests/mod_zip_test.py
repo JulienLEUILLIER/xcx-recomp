@@ -1,10 +1,10 @@
 """The F1 Mods tab's library install, runtime/mod_zip.c mod_zip_unpack_romfs, through tests/mod_zip_check.c on zips
-built here: game files below the romfs folder go to romfs/, the mod's own files (MOD_ROOT: mod.json, cheats/) from the
-folder that holds the romfs folder go beside it in the game's spelling, as Setup's planner (installer/mod_layout.py)
-places them; a zip with several romfs folders keeps none; root files alone are no mod; the same file twice in any case,
-unsafe names (by Setup's own rule, installer/archive.py safe_name), another game's title id, paths too deep and links
-refuse the zip. The cases that install plain names are checked against installer/mod_layout.py's plan of the same
-names. No game files.
+built here: game files below the romfs folder go to romfs/, the mod's own files (MOD_ROOT: mod.json, cheats/, minimap/)
+from the folder that holds the romfs folder go beside it in the game's spelling, as Setup's planner
+(installer/mod_layout.py) places them; a zip with several romfs folders keeps none; root files alone are no mod; the
+same file twice in any case, unsafe names (by Setup's own rule, installer/archive.py safe_name), another game's title
+id, paths too deep and links refuse the zip. The cases that install plain names are checked against
+installer/mod_layout.py's plan of the same names. No game files.
 
     python tests/mod_zip_test.py -v       (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                            one, unless XCX_REQUIRE_CLANG=1 makes that a failure)
@@ -101,9 +101,10 @@ class ModZip(unittest.TestCase):
         self.assertEqual(said, 'error: ' + why)
 
     def test_root_files_beside_top_romfs(self):
-        self.installs(['romfs/bdat/a.bdat', 'mod.json', 'cheats/EC4E.txt', 'readme.txt', 'exefs/main.npdm'],
+        self.installs(['romfs/bdat/a.bdat', 'mod.json', 'cheats/EC4E.txt', 'Minimap/6_34.dds', 'readme.txt',
+                       'exefs/main.npdm'],
                       {'romfs/bdat/a.bdat': 'romfs/bdat/a.bdat', 'mod.json': 'mod.json',
-                       'cheats/EC4E.txt': 'cheats/EC4E.txt'})
+                       'cheats/EC4E.txt': 'cheats/EC4E.txt', 'minimap/6_34.dds': 'Minimap/6_34.dds'})
 
     def test_nested_folder_any_case(self):
         # the mod's folder is the parent of the romfs folder; the entries get the game's spelling, the rest stays

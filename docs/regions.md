@@ -290,7 +290,8 @@ game.
   500 km east of it. Nothing covers z below -9984 (north of the game's map), where a row would be negative. The map
   screen (Y) is a different picture and isn't changed.
 - The Mods tab lists a mod with a `romfs` folder or a `mod.ini`, so a mod of minimap tiles alone needs one of them
-  (an empty `romfs` folder will do). The Setup's Add zip keeps only a mod's RomFS files, so a mod's `minimap` folder
-  is copied into the mods folder by hand.
+  (an empty `romfs` folder will do). Setup's Add archive and the F1 Mods tab keep a mod's `minimap` folder from beside
+  its `romfs` folder ([installer.md](installer.md)), but they refuse an archive with no game file in it, so a mod of
+  tiles alone is copied into the mods folder by hand. Releases up to 0.1.23 keep only the RomFS files.
 - A region whose hexagons the game can't find (no `SEG_TerminalZone<id>`) is not a mod region, even if other tables
   name it.
