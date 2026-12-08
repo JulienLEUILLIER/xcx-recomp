@@ -1,0 +1,136 @@
+# 05 · Native Online screens v1
+
+A loaded Lua mod can ask the game to reuse two of its own Online screens as the front end of the mod: the **connect entry** in the Online menu, and the four-card **squad screen** behind it. The game draws, animates and navigates the screens; the mod decides what each choice does. This page is the whole contract; the mod never touches game memory.
+
+This works only on XCX DE 2.0.0, whose code the generator checks before it adds the hooks (`recomp/native_ui.py`). On any other build `register` returns `nil,'unsupported'` and the game behaves exactly as before.
+
+**No game text lives in this repository.** The docs, comments and tests describe the game's windows in plain words instead of quoting them, and the code finds the few game rows it borrows by table shape, row ID, length and hash (see "How the borrowed rows are found" below). Please keep it that way: describe a window, do not quote it.
+
+## Register during init
+
+Call after `host.settings.register`, from `init` (or the startup table the host passes to it):
+
+```lua
+local ok,reason=host.native_ui.register {
+ version=1,
+ online_entry=true
+}
+if not ok then host.log('Native Online screens unavailable: '..reason) end
+local added,why=host.online.register_addon {
+ version=1,
+ create='host',
+ join='join',
+ leave='leave'
+}
+if not added then host.log('Online add-on not registered: '..why) end
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Must be `1`. Anything else returns `nil,'unsupported'`. |
+| `online_entry` | `true` lets the connect entry be selected before the story would normally allow it. |
+
+The connect entry is the one feature this call requests. A successful call returns `true`; expected rejection returns `nil,reason`:
+
+| Reason | Meaning |
+| --- | --- |
+| `unsupported` | Unknown version, or an executable without the checked hooks |
+| `full` | Another mod already holds the native-screen registration, or this mod already holds the feature it asked for |
+| `unavailable` | Called outside init, or the host is shutting down |
+
+Malformed values (a non-boolean `online_entry`, an action that is empty, longer than 64 bytes, not a string, or contains a NUL) raise a protected Lua error and fault the owner. There is one owner per process, no unregister, and it is claimed first come, first served, like the menu row. The same mod may call `host.native_ui.register` and `host.online.register_addon` in either order; each adds what the other did not ask for.
+
+## Register the add-on
+
+The cards of the squad screen belong to the co-op add-on that the Online mode routes them to (`docs/sim-online/coop.md`). A mod registers as that add-on with one call during init:
+
+```lua
+local ok,reason=host.online.register_addon {
+ version=1,
+ create='host',
+ join='join',
+ friends='friends',
+ leave='leave'
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Must be `1`. Anything else returns `nil,'unsupported'`. |
+| `create`, `join`, `friends` | The id of a **button of your own page** (the `actions` you gave `host.settings.register`) that each handler runs. One of the three is needed. They are the add-on's `create`, `join` and `friends` handlers and serve the create, passcode and friends cards (`OPT_CREATE`, `OPT_PASSCODE`, `OPT_FRIENDS`). The first card (the quick match into a public squad) has no handler. |
+| `leave` | The button that runs when the player leaves the add-on's squad (the add-on's `leave` handler). |
+
+The runtime fills one `OnlineAddon` (`runtime/host.h`) with C handlers that run the named button as an ordinary `ui.action` for your mod, and passes it to `online_addon_register` (see "The registration call" in `docs/sim-online/coop.md`). It returns `true`, or `nil,reason`:
+
+| Reason | Meaning |
+| --- | --- |
+| `unsupported` | Unknown version, or an executable without the checked hooks |
+| `full` | Another mod holds the registration, or this mod already registered an add-on |
+| `unavailable` | Called outside init, or the host is shutting down |
+| `refused` | The Online routing took no add-on: one is registered already, or the Online mode already applied |
+
+A refused call takes the add-on's part of the registration back. Malformed values (an action that is not a string, empty, longer than 64 bytes or containing a NUL, or none of `create`, `join` and `friends`) raise a protected Lua error and fault the owner.
+
+## What happens when the player confirms a card
+
+**Create card and join card.** The game raises its own confirmation window first (create asks to confirm making a private squad; join asks to confirm joining with a passcode). Cancel or Back closes it and nothing happens. Confirm queues the mapped button as an ordinary `ui.action` for your mod, exactly like pressing it on the Mods page, **without opening the Mods overlay**, and the squad screen waits for your answer for up to 20 seconds. The action runs on the mod worker; Lua never runs inside the game's UI thread. Answer with `host.native_ui.report`:
+
+```lua
+host.native_ui.report('ok')                          -- the screen returns to the four cards
+host.native_ui.report('failed')                      -- the game shows its own failure window
+host.native_ui.report('failed', 'Could not reach the host.')  -- the same window with your own words
+```
+
+A plain `failed` shows the game's own failure text for that card (create has one, join has another), each in the game's own message window. **A failure may carry the text to show:** 1 to 75 printable ASCII characters (a newline is allowed), valid only with `failed`; anything else raises a Lua error. The window is still the game's own (its frame, fonts and buttons); only the words come from the mod. The game has no way to take free text in that window, so the runtime keeps a small pool of three spare rows of the main message table (friends-list notices that no native screen of ours shows: ids `0x12ea`, `0x12eb`, `0x12ec`) and writes the text into one of them in the copy of the table the game holds in memory, in place and zero-filled, then lets the window show that row (`runtime/message_text.h`, `custom_message_id` in `runtime/native_ui_adapter.c`). Nothing is written to disk. The same text reuses its row, a new text takes the least recently used one, so up to three different texts are available at the same time and an older one is replaced when a fourth is used. The rows are looked for when the player confirms create or join (the first search can take a moment); if they are not found (another language, a modified table; at most four searches are made in a session) the game's own text is shown instead. Answering the window returns to the four cards (the game's own offline-fallback failure window is not used, because it leaves the squad screen). No answer in time is treated as `failed`. `report` returns `true` when it was accepted and `false` for any mod that does not hold the registration, or when the text is not valid for the status; a mod that faulted or stopped receives nothing and the screen goes back to the four cards.
+
+**A toast with your own words.** While the native squad screen is open, `host.native_ui.toast(text)` shows the game's own toast (the red "not available offline" one) with the mod's text, for example while the action runs:
+
+```lua
+host.native_ui.toast('Creating a squad...')           -- the game's toast, your words
+host.native_ui.toast('[ST:col p1=red ]Oops')          -- the game's own text markup passes through (this one is red)
+```
+
+The text is 1 to 46 printable ASCII characters on one line (a longer one, a newline or anything else raises a Lua error); it returns true when accepted and false for another mod or no registration. The game has no way to take free text in a toast either, so the runtime borrows the text of that offline toast itself: it writes your words over that row of the game's notice table in memory (row `0x23e` of the notice table, found like the spare rows above), raises the toast the way the game's own squad screen code does (request `0x241` on the game's message manager), and puts the original text back four seconds of real time later (the toast itself is on screen for two to three). The game reads the text when the toast is shown, not when it is requested, so the row has to stay changed for that time. Consequences: only one toast shows at a time (a request made meanwhile waits and the latest one wins); the toast comes from the squad screen hooks, so it appears only while that screen is open; pressing the first or second card during those seconds shows your text instead of the offline text; the put-back also runs from those hooks, so a press inside those four seconds shows your text (the toast itself is up for two to three; in a test run a press right after it went away already showed the offline text), and if the player leaves the squad screen inside the four seconds the row stays changed until the screen is opened again, and the other screens that raise the same offline toast (the game requests `0x241` from at least three other places) would show your text meanwhile; and if the row is not found (another language, a modified table) the request is dropped and the log says so. Nothing is written to disk.
+
+**First card and second card.** The second card (the friends card) runs the `friends` button on Confirm after the game's press animation (no confirmation window, no `report`) when the add-on serves it. The first card has no handler. Without a handler, or when the button cannot run, they are answered by the game's own "not available offline" toast instead of its online code, which would crash offline. Back, direction keys and every other input still use the game's handling.
+
+Because there is no network service behind the screen, the host also answers the game's "is the online service available" questions with *yes* **only while a mod has registered the add-on**, and only from the exact call sites that the squad screen flow uses (for the card rows, only for a card the add-on has a handler for and is the create or join card). Nothing else about the game's online state, the save file or the story flags is touched.
+
+## Routing per card
+
+The screens above follow the **Online mode** (Game > Online > Online mode, or `online_mode` in `xcx.ini`). Each card asks the mode's routing table, `online_owner(OPT_*)` in `runtime/online_route.c` (`OPT_QUICK`, `OPT_FRIENDS`, `OPT_CREATE` and `OPT_PASSCODE` for the four cards; the table itself is in `docs/sim-online/coop.md`). What happens depends on who the table gives the card to:
+
+| Routed to | What runs |
+| --- | --- |
+| `OWN_EXT` (the add-on) | The add-on's handler for the card, from `online_addon()`: `create`, `join` or `friends`, and `leave` when the player leaves the add-on's squad. The add-on is the one `host.online.register_addon` registered. |
+| `OWN_SIM` (simulated online) | The game's own code. Simulated online answers its request below the screen, and the hooks here step aside. |
+| `OWN_GAME` | The game's own offline answer, which is the toast for a card that has nothing behind it. |
+
+When no card is routed to the add-on (Off, Simulated, or Co-op and Hybrid without an add-on), the squad screen hooks step aside, as if no mod had registered the add-on. The handlers a mod gave `host.online.register_addon` say which cards it serves; a card with no handler is not offered to the add-on.
+
+**The add-on's handlers.** `host.online.register_addon` (above) is the add-on's registration: the handlers it fills in hand the card to the action of your page, and answer `2` (pending) when the mod accepted the action, `0` when it did not. Until an add-on is accepted, Co-op and Hybrid run as Simulated.
+
+A handler answers `0` (failed), `1` (done now) or `2` (pending). With `0` the screen shows the game's failure window. With `2` it keeps waiting for the mod's `host.native_ui.report`, as for any mapped action. With `1` the hooks answer for the handler themselves, using the report call below.
+
+**Native code can answer too.** `mod_native_ui_addon_report` is for runtime code with no Lua side: the card hooks, for a handler that answered `1`, or a native add-on. It is added with the registration, with the signature below, and does the same checks as `report` with `ok` or `failed`, but needs no owner id:
+
+```c
+int mod_native_ui_addon_report(unsigned status);
+```
+
+`status` is the same answer code `mod_native_ui_report` takes (ok or failed). It returns 1 when the answer was accepted.
+
+## How the borrowed rows are found
+
+Three spare rows and the toast row are the only game rows the adapter ever changes. None of their text is stored here. The runtime scans the game's memory for the two message tables by **shape** (the BDAT magic, three columns, ten-byte rows, first ID 1, and 5,565 rows for the main table or 683 for the notice table, with the column types checked), reads each row by its **ID**, and touches it only when its string has the **length and FNV-1a hash** recorded in `runtime/message_text.h`. It copies the row's original bytes into memory when it finds the row, so it can put them back. In another language, or in a modified table, the hash differs and nothing is touched. `tests/native_ui/message_text_test.c` checks all of this on made-up tables; setting `XCX_MESSAGE_TABLE` to the path of your own message table file also checks the recorded lengths and hashes against it, without storing anything.
+
+## What this does not do
+
+- It does not make public matchmaking, short codes, friends lists or the first and second cards' own results work; those two cards show the game's "not available offline" toast unless you map them to an action of your own. The cards themselves are not greyed: animation names tried on them had no visible effect.
+- It adds no networking. What your action does is up to the mod and its provider.
+- It does not edit saved progression and sets no global unlock flag; the connect entry answer is a per-call override that disappears with the registration.
+- It is not a general hook API. Seven functions of one pinned build are checked by build ID, executable hash and original instruction words at generation time; another build gets no hook, and a mismatch on the pinned build stops the generation.
+
+## For maintainers
+
+`recomp/native_ui.py` is the catalogue (hook ids, entry addresses, the guarded caller of each) and the validator. The generator inserts `if (rt_native_ui_hook(id, c)) return;` at the entry of exactly those seven functions of the main module (the seventh, the game's message post, is guarded to the one call inside the failure state and only swaps that window's message id for a spare row holding the mod's text); a code patch on a checked word stops the generation (`recomp/hook_checks.py`). `runtime/native_ui_adapter.c` answers only when the caller's return address is the catalogued call site and a registration holds the matching feature. The registry is `runtime/mod_native_ui.c`; the native intent path is `mod_ui_native_intent_submit` in `runtime/mod_settings.c`. Tests: `python tests/native_ui/check.py [--sanitize]` and `tests/hook_sites_test.py`.

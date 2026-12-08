@@ -1,0 +1,112 @@
+#include "host.h"
+#include "message_text.h"
+#include "mod_native_ui.h"
+#include "mod_settings.h"
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+static atomic_flag guard=ATOMIC_FLAG_INIT;static int toast_waiting;
+static ModNativeUi registered;static int supported;static uint64_t epoch=1;
+static atomic_uint published;static void (*wake)(void);
+static void lock(void){while(atomic_flag_test_and_set_explicit(&guard,memory_order_acquire)){};}
+static void unlock(void){atomic_flag_clear_explicit(&guard,memory_order_release);}
+void mod_native_ui_set_wake(void (*callback)(void)){lock();wake=callback;unlock();}
+void mod_native_ui_reset(void){lock();toast_waiting=0;registered=(ModNativeUi){0};supported=0;atomic_store(&published,0);if(epoch!=UINT64_MAX)++epoch;unlock();}
+void mod_native_ui_support(int yes){lock();supported=epoch==UINT64_MAX?-1:yes;if(supported<=0)atomic_store(&published,0);unlock();}
+// The registry lock is held. The first request sets the owner; the same owner may add features it does not hold yet (the
+// add-on's registration and native_ui.register are two Lua calls); anything else is "full".
+static const char *install(const ModNativeUi *r){
+    if(!supported)return "unsupported";
+    if(supported<0)return "unavailable";
+    if(!registered.owner[0]){registered=*r;registered.epoch=epoch;}
+    else if(strcmp(registered.owner,r->owner)||(registered.features&r->features))return "full";
+    else{
+        registered.features|=r->features;
+        for(unsigned i=0;i<MOD_NATIVE_ACTIONS;++i)if(r->action[i][0])memcpy(registered.action[i],r->action[i],sizeof registered.action[i]);
+    }
+    atomic_store(&published,registered.features);
+    return NULL;
+}
+const char *mod_native_ui_register(const ModNativeUi *r){lock();const char *error=install(r);unlock();return error;}
+unsigned mod_native_ui_features(void){return atomic_load_explicit(&published,memory_order_acquire);}
+static int healthy(const ModNativeUi *r){ModSnapshot s;mod_ui_snapshot(&s);for(int i=0;i<s.count;++i)if(!strcmp(r->owner,s.mods[i].id)&&s.mods[i].status==MOD_LOADED)return 1;return 0;}
+int mod_native_ui_confirm(unsigned option){
+    if(option>=MOD_NATIVE_ACTIONS)return 0;
+    lock();ModNativeUi r=registered;int ok=supported>0&&r.epoch==epoch;unlock();
+    if(!ok||!(r.features&MOD_NATIVE_ADDON)||!r.owner[0]||!r.action[option][0]||!healthy(&r))return 0;
+    // An owner that faulted or stopped never gets the action; the screen stays inert instead.
+    if(!mod_ui_native_intent_submit(r.owner,r.action[option]))return 0;
+    lock();void (*notify)(void)=wake;unlock();if(notify)notify();return 1;
+}
+int mod_native_ui_has_action(unsigned option){
+    if(option>=MOD_NATIVE_ACTIONS)return 0;
+    lock();ModNativeUi r=registered;int ok=supported>0&&r.epoch==epoch;unlock();
+    return ok&&(r.features&MOD_NATIVE_ADDON)&&r.owner[0]&&r.action[option][0]&&healthy(&r);
+}
+static atomic_uint answer;static char reported[MOD_NATIVE_TEXT_MAX+1];
+int mod_native_ui_text_valid(const char *text){return message_text_valid(text);}
+void mod_native_ui_begin(void){lock();reported[0]=0;unlock();atomic_store(&answer,MOD_NATIVE_PENDING);}
+int mod_native_ui_report_message(const char *owner,unsigned status,const char *text){
+    if(status!=MOD_NATIVE_OK&&status!=MOD_NATIVE_FAILED)return 0;
+    if(text&&(status!=MOD_NATIVE_FAILED||!message_text_valid(text)))return 0; // a text explains a failure
+    lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0]&&!strcmp(registered.owner,owner);
+    if(ok){if(text)snprintf(reported,sizeof reported,"%s",text);else reported[0]=0;}
+    unlock();
+    if(ok)atomic_store(&answer,status); // the text first: the status publishes it
+    return ok;
+}
+int mod_native_ui_report(const char *owner,unsigned status){return mod_native_ui_report_message(owner,status,NULL);}
+static char toast[MESSAGE_TOAST_MAX+1];
+int mod_native_ui_toast_valid(const char *text){return message_text_toast_valid(text);}
+int mod_native_ui_toast(const char *owner,const char *text){
+    if(!message_text_toast_valid(text))return 0;
+    lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0]&&!strcmp(registered.owner,owner)&&(registered.features&MOD_NATIVE_ADDON);
+    if(ok){snprintf(toast,sizeof toast,"%s",text);toast_waiting=1;} // the latest request replaces one that has not been shown yet
+    unlock();return ok;
+}
+int mod_native_ui_take_toast(char *out,size_t cap){
+    if(!cap)return 0;lock();int had=toast_waiting;if(had){snprintf(out,cap,"%s",toast);toast_waiting=0;}unlock();return had;
+}
+unsigned mod_native_ui_result(void){return atomic_load(&answer);}
+void mod_native_ui_message(char *out,size_t cap){if(!cap)return;lock();snprintf(out,cap,"%s",reported);unlock();}
+void mod_native_ui_invalidate(void){lock();toast_waiting=0;if(epoch!=UINT64_MAX)++epoch;if(epoch==UINT64_MAX)supported=-1;atomic_store(&published,0);unlock();}
+// The add-on behind host.online.register_addon: one OnlineAddon goes to online_addon_register. Its handlers run on the game thread and hand
+// the card to the mod's mapped action; the answer comes later through the mod's report calls (or mod_native_ui_addon_report), so they
+// return 2 (pending).
+static int addon_create(char *passcode,int cap){(void)cap;if(passcode)passcode[0]=0;return mod_native_ui_confirm(MOD_NATIVE_CREATE_PRIVATE)?2:0;}
+static int addon_join(const char *code){(void)code;return mod_native_ui_confirm(MOD_NATIVE_PLAY_PRIVATE)?2:0;}
+static int addon_friends(void){return mod_native_ui_confirm(MOD_NATIVE_PLAY_WITH_FRIENDS)?2:0;}
+static void addon_leave(void){mod_native_ui_confirm(MOD_NATIVE_LEAVE);}
+static char addon_name[sizeof((ModNativeUi *)0)->owner]; // the package id; outlives the run (registered.owner is cleared by a reset)
+static OnlineAddon addon;
+// The add-on's part of the registration is taken back: its feature and its actions; the owner goes when nothing else is registered.
+static void withdraw_addon(const ModNativeUi *r){
+    lock();
+    if(registered.owner[0]&&!strcmp(registered.owner,r->owner)){
+        registered.features&=~(unsigned)MOD_NATIVE_ADDON;
+        for(unsigned i=0;i<MOD_NATIVE_OPTIONS;++i)registered.action[i][0]=0;
+        registered.action[MOD_NATIVE_LEAVE][0]=0;
+        if(!registered.features)registered=(ModNativeUi){0};
+        atomic_store(&published,registered.features);
+    }
+    unlock();
+}
+const char *mod_native_ui_register_addon(const ModNativeUi *r){
+    const char *error=mod_native_ui_register(r);
+    if(error)return error;
+    if(online_addon()){withdraw_addon(r);return "refused";} // one add-on at a time: leave the first one's name alone
+    static const unsigned bit[MOD_NATIVE_OPTIONS]={1u<<OPT_QUICK,1u<<OPT_FRIENDS,1u<<OPT_CREATE,1u<<OPT_PASSCODE};
+    unsigned options=0;for(unsigned i=0;i<MOD_NATIVE_OPTIONS;++i)if(r->action[i][0])options|=bit[i];
+    snprintf(addon_name,sizeof addon_name,"%s",r->owner);
+    addon=(OnlineAddon){.size=sizeof addon,.name=addon_name,.options=options,.create=addon_create,.join=addon_join,.friends=addon_friends,.leave=addon_leave};
+    if(!online_addon_register(&addon)){withdraw_addon(r);return "refused";}
+    return NULL;
+}
+int mod_native_ui_addon_report(unsigned status){
+    if(status!=MOD_NATIVE_OK&&status!=MOD_NATIVE_FAILED)return 0;
+    lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0];
+    if(ok)reported[0]=0;
+    unlock();
+    if(ok)atomic_store(&answer,status);
+    return ok;
+}

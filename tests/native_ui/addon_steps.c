@@ -1,0 +1,65 @@
+// Test double for the Online routing (runtime/online_route.c) and the extra steps of the Lua driver that exercise the add-on
+// behind host.online.register_addon. online_addon_register records the struct it is given; no game, no Lua of its own.
+// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>
+// ADDON_TEST_TAKEN=1 pretends another add-on registered first.
+#include "host.h"
+#include "mod_native_ui.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static OnlineAddon seen, foreign;
+static int have, calls, accepted;
+static unsigned long seen_name_len;
+
+static const OnlineAddon *taken(void) {
+    static const OnlineAddon other = {.size = sizeof(OnlineAddon), .name = "other"};
+    foreign = other;
+    return getenv("ADDON_TEST_TAKEN") ? &foreign : NULL;
+}
+
+int online_addon_register(const OnlineAddon *a) {
+    calls++;
+    if (!a || a->size < offsetof(OnlineAddon, options) + sizeof a->options) return 0;
+    if (have || taken()) return 0;
+    memset(&seen, 0, sizeof seen);
+    memcpy(&seen, a, a->size < sizeof seen ? a->size : sizeof seen);
+    seen_name_len = seen.name ? (unsigned long)strlen(seen.name) : 0;
+    have = accepted = 1;
+    return 1;
+}
+
+// The adapter fixture (tests/native_ui/adapter.c) sets this to a fake add-on whose handlers record their calls and return a chosen value.
+const OnlineAddon *addon_test_override;
+
+// The session flag simulated online keeps; the adapter fixture has its own, which records the calls.
+__attribute__((weak)) void online_ext_session(int on) { (void)on; }
+
+const OnlineAddon *online_addon(void) { return addon_test_override ? addon_test_override : have ? &seen : taken(); }
+
+int addon_step(const char *arg) {
+    if (!strncmp(arg, "addon=", 6)) {
+        const OnlineAddon *a = online_addon();
+        if (!a) { printf("addon none\n"); return 1; }
+        const char *what = arg + 6;
+        if (!strcmp(what, "create")) { char code[16] = "junk"; int r = a->create(code, 4); printf("addon create %d code=[%s]\n", r, code); }
+        else if (!strncmp(what, "join", 4)) { int r = a->join(what[4] == ':' ? what + 5 : ""); printf("addon join %d\n", r); }
+        else if (!strcmp(what, "friends")) printf("addon friends %d\n", a->friends());
+        else if (!strcmp(what, "leave")) { a->leave(); printf("addon leave\n"); }
+        else return 0;
+        return 1;
+    }
+    if (!strncmp(arg, "areport=", 8)) {
+        unsigned status = (unsigned)atoi(arg + 8);
+        int r = mod_native_ui_addon_report(status);
+        printf("areport %d result=%u\n", r, mod_native_ui_result());
+        return 1;
+    }
+    return 0;
+}
+
+void addon_summary(void) {
+    if (!have) { printf("addon registered=0 calls=%d\n", calls); return; }
+    printf("addon registered=1 calls=%d name=%s name_len=%lu options=%u size=%u create=%d join=%d friends=%d leave=%d\n", calls, seen.name,
+           seen_name_len, seen.options, seen.size, seen.create != NULL, seen.join != NULL, seen.friends != NULL, seen.leave != NULL);
+}
