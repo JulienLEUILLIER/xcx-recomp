@@ -110,9 +110,10 @@ static int squad_input(Cpu *c) {
         // the press is visible. The strings are the ones the original passes (+717560).
         call(c, 0x55faf4, 3, view + 0x48 + ((uint64_t)selected << 4), MAIN + 0x176ac54, MAIN + 0x178bee1);
         rt_log("native ui: squad screen option %u confirmed", selected);
-    } else if (selected < MOD_NATIVE_OPTIONS && (route == OWN_GAME || selected < 2)) {
-        // A card the game owns (or one of the first two cards the add-on has no handler for or refused): let the game's own handler
-        // answer as the friends option, which ends in the offline-refusal toast. First card's own original code
+    } else if (selected < MOD_NATIVE_OPTIONS && (route == OWN_GAME || selected < 2 || !card_handler(selected))) {
+        // A card the game owns, one of the first two cards the add-on has no handler for or refused, or a create or join card the add-on
+        // owns but has no handler for (its option bit is set, the handler is NULL): let the game's own handler answer as the friends
+        // option, which ends in the offline-refusal toast. Confirm is never swallowed without an answer. First card's own original code
         // dereferences a missing online result and crashes offline. The nested call has a different caller than the
         // hook's guarded one, so it is not intercepted; the highlight index is restored afterwards.
         ST32(view + 0x90, 1);

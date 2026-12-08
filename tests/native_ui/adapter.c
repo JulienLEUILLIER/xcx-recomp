@@ -357,9 +357,16 @@ int main(void){
     fake_ret[3]=2;assert(confirm_option_fake(0xe)&&mod_native_ui_result()==MOD_NATIVE_PENDING&&state_hook(B+0x71631c)&&view_state()==0xf);
     assert(mod_native_ui_report("alpha",MOD_NATIVE_FAILED)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
     fake_ret[3]=-1; }
-  // Without an add-on registered the create and join cards have no handler: the dialog is not raised, the press is swallowed and nothing is asked.
-  { addon_test_override=NULL;unsigned rr=reroutes,calls=fake_calls[2];assert(press(2)&&press(3)&&reroutes==rr&&fake_calls[2]==calls&&!online_input(2,Q,&r));
+  // Without an add-on registered the create and join cards have no handler: the dialog is not raised, nothing is asked and each press gets the game's offline toast.
+  { addon_test_override=NULL;unsigned rr=reroutes,calls=fake_calls[2];assert(press(2)&&press(3)&&reroutes==rr+2&&fake_calls[2]==calls&&!online_input(2,Q,&r));
     addon_test_override=&fake_addon;hook(2,B+0x78bab4,0,0,&r);fake_ret[2]=-1; }
+  // A card the add-on owns but has no handler for (the create and passcode bits set, the handlers NULL) goes the way of a game-owned card: the
+  // game's offline toast, not a swallowed Confirm. The dialog is not raised for it, nothing is asked of the add-on and no intent is queued.
+  { static const OnlineAddon bare={.size=sizeof(OnlineAddon),.name="bare",.options=(1u<<OPT_FRIENDS)|(1u<<OPT_CREATE)|(1u<<OPT_PASSCODE)};
+    addon_test_override=&bare;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);
+    for(unsigned card=1;card<4;++card){unsigned rr=reroutes,anim=animations,asked=fake_calls[1]+fake_calls[2]+fake_calls[3],un=unselects;
+     assert(press(card)&&reroutes==rr+1&&animations==anim&&unselects==un+(card!=1)&&fake_calls[1]+fake_calls[2]+fake_calls[3]==asked&&!online_input(card,Q,&r)&&!mod_ui_intent_pop(&intent));}
+    addon_test_override=&fake_addon;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
   // With no card on ext every squad screen hook declines; with one card on ext the screen is ours again.
   {
     const int none[3][4]={{OWN_SIM,OWN_SIM,OWN_SIM,OWN_SIM},{OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME},{OWN_SIM,OWN_GAME,OWN_SIM,OWN_GAME}};
