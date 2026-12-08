@@ -42,7 +42,7 @@ local ok,reason=host.online.register_addon {
 | --- | --- |
 | `version` | Must be `1`. Anything else returns `nil,'unsupported'`. |
 | `create`, `join`, `friends` | The id of a **button of your own page** (the `actions` you gave `host.settings.register`) that each handler runs. One of the three is needed. They are the add-on's `create`, `join` and `friends` handlers and serve the create, passcode and friends cards (`OPT_CREATE`, `OPT_PASSCODE`, `OPT_FRIENDS`). The first card (the quick match into a public squad) has no handler. |
-| `leave` | The button that runs when the player leaves the add-on's squad (the add-on's `leave` handler). |
+| `leave` | The button that the add-on's `leave` handler runs. The card hooks call that handler only when a create or join wait times out. Nothing calls it when the player leaves the squad yet; that comes with a later piece. |
 
 The runtime fills one `OnlineAddon` (`runtime/host.h`) with C handlers that run the named button as an ordinary `ui.action` for your mod, and passes it to `online_addon_register` (see "The registration call" in `docs/sim-online/coop.md`). It returns `true`, or `nil,reason`:
 
@@ -88,7 +88,7 @@ The screens above follow the **Online mode** (Game > Online > Online mode, or `o
 
 | Routed to | What runs |
 | --- | --- |
-| `OWN_EXT` (the add-on) | The add-on's handler for the card, from `online_addon()`: `create`, `join` or `friends`, and `leave` when the player leaves the add-on's squad. The add-on is the one `host.online.register_addon` registered. |
+| `OWN_EXT` (the add-on) | The add-on's handler for the card, from `online_addon()`: `create`, `join` or `friends`, and `leave` when a create or join wait times out (not yet when the player leaves the squad). The add-on is the one `host.online.register_addon` registered. |
 | `OWN_SIM` (simulated online) | The game's own code. Simulated online answers its request below the screen, and the hooks here step aside. |
 | `OWN_GAME` | The game's own offline answer, which is the toast for a card that has nothing behind it. |
 
@@ -116,6 +116,8 @@ Three spare rows and the toast row are the only game rows the adapter ever chang
 
 - It does not make public matchmaking, short codes, friends lists or the first and second cards' own results work; those two cards show the game's "not available offline" toast unless you map them to an action of your own. The cards themselves are not greyed: animation names tried on them had no visible effect.
 - It adds no networking. What your action does is up to the mod and its provider.
+- It does not show or take a passcode. `create`'s passcode buffer is dropped and `join` gets an empty string; the details screen and the keyboard of a later piece show and take it.
+- It does not call `leave` when the player leaves the squad. Only a timed-out create or join does.
 - It does not edit saved progression and sets no global unlock flag; nothing here changes the connect entry.
 - It is not a general hook API. Seven functions of one pinned build are checked by build ID, executable hash and original instruction words at generation time; another build gets no hook, and a mismatch on the pinned build stops the generation.
 

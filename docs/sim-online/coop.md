@@ -258,10 +258,12 @@ What it does:
    the add-on registered, and only in Co-op and Hybrid; in Simulated and Off the add-on serves nothing. The log line at
    start shows the routes, and `online: add-on <name> registered, serving friends create passcode` shows what it
    registered.
-4. **The handlers.** The squad screen's card hooks (#420) read `online_addon()` and call `create`, `join`, `friends`
-   or `leave` for a card routed to `ext`; the hooks and the Lua side are #420's. `create` writes the squad's passcode
-   into the card hook's buffer, `passcode_cap` bytes long (the buffer's size, not a player count: the party size stays
-   the add-on's own). `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
+4. **The handlers.** The squad screen's card hooks (#420) read `online_addon()` and call `create`, `join` or `friends`
+   for a card routed to `ext`; the hooks and the Lua side are #420's. `leave` is called when a pending create or join
+   times out (below); nothing calls it when the player leaves the squad yet, which comes later. `create` is given a
+   buffer for the squad's passcode, `passcode_cap` bytes long (the buffer's size, not a player count: the party size
+   stays the add-on's own). In #420 that buffer is dropped and `join` gets an empty string: the passcode is shown and
+   typed with #421. `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
    0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
    `online_addon_report(ok, text)` (`runtime/host.h`; `text` is the optional words of a failure window) and shows its own
    toast with `online_addon_toast(text)`. The report is what ends the wait, and each wait takes one answer: a report with
