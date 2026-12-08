@@ -31,9 +31,10 @@ A folder in the mod's `romfs/`, so it installs like any game-file mod ([installe
 | `xcx-map-pieces 1` | the first line: the format's version |
 | `made-from <hd> <size> <xxh64>` | the game header the pieces were made against; one for each header the mod changes |
 | `add <hd> <table> <name>` | a new entry, numbered after the game's (and after higher mods' new entries) |
-| `set <hd> <table> <entry> <at> <u8\|u16\|u32> <value> [<bias>]` | a field, `<at>` bytes into the entry; the value may be `@<table>:<entry>`, the number of an entry (plus a bias, 0 to 65535) |
+| `set <hd> <table> <entry> <at> <u8\|u16\|u32> <value> [<bias>]` | a field, `<at>` bytes into the entry; the value may be `@<table>:<entry>`, the number of an entry (plus a bias, 0 to 65535), but not of a navmesh cell |
 | `chunk <hd> <table> <entry> <at> <file> <size>` | the (offset, size) pair at `<at>` points at `<file>`, served after the game's data |
 | `fix <file> <at> <u16\|u32> <table> <entry> <recorded>` | inside `<file>` (an xbc1 chunk's unpacked bytes), the number of an entry, which the file holds as `<recorded>` |
+| `grow winvhe grid 0 <cols> <rows>` | navmesh grid 0 as big as this, so navmesh tiles can sit past the game's grid (see [Navmesh grid](#navmesh-grid)) |
 | `made-from mapcoli/<name> <size> <xxh64>` | the game's collision file `map/mapcoli/<name>.wihkar` the bodies were made against |
 | `bodies mapcoli/<name> <file> <size>` | the collision bodies the mod adds to that file, and the game bodies it changes (see [Collision](#collision)) |
 
@@ -55,7 +56,7 @@ The tables, by the name the lines use:
 | wismhd | `light` | lighting areas (56 bytes; chunk at 24) |
 | wismhd | `t10`, `t12`, `t25`, `t29`, `t36`, `t44`, `t46`, `t49` | tables whose contents are not known, named by the header words that hold their count |
 | winvhe | `tile` | navmesh tiles (16 bytes: 3, data offset, length, offset of the second part) |
-| winvhe | `grid`, `cells0`-`cells2` | the navmesh grids and their cells (u16, 1-based tile, 0 = no navmesh); these don't grow |
+| winvhe | `grid`, `cells0`-`cells2` | the navmesh grids and their cells (u16, 1-based tile, 0 = no navmesh); grid 0 grows with a `grow` line |
 
 Every chunk pointer in the game's map header (16,101 of them) lies in one of these tables: each (offset, size) pair of
 the header was checked against the chunks of the data file.
@@ -84,6 +85,42 @@ mod: the game reads the map's pieces once per start, so a running game goes on w
 
 `python tools/map_pieces.py combine --game <folder> <pieces folder>...` shows what several mods give together (top
 mod first): which entries each keeps and loses, which mods are left out and why, and the built files' xxh64.
+
+## Navmesh grid
+
+Enemies find their way, and a map jump (fast travel, a door's exit) finishes loading, only where a cell of a navmesh
+grid names a tile. Grid 0 is 81 x 81 cells of 300 m from (-12 km, -12 km), so land much past x or z = 12 km has no
+cells for its tiles. A mod with land there grows the grid east and south with `grow winvhe grid 0 <cols> <rows>` (up to
+255 x 255, our own cap, which keeps every cell's number under 0xffff; 210 columns reach x = 51 km) and puts its tiles in the new cells
+like any others.
+
+The built grid has the most columns and the most rows any used mod asks for (5 x 3 and 3 x 4 make 5 x 4). Its cell
+table is rebuilt at the header's end with each of the game's cells at its own column and row and the new cells empty,
+and the grid's size and far corner follow (the corner moves by a tile per added column or row). The grid entry's
+other table (the word at +48, not decoded) is left as it is. Grid 0's two long-range
+tables (listed per grid at header words 6/7; what the game uses them for is not traced) hold a value per cell as well:
+each is copied to the end with that array rebuilt the same way and the rest of the table as it is. In the game's grid a
+cell has a long-range entry exactly when it has a tile; the new cells have none, so a mod's tile there is a pairing
+the game's own data never has. A mod numbers its `cells0` entries `row * cols + col` in the grid its own `grow` line
+names, or in the game's 81 x 81 grid without one, so mods that ask for different sizes still name the same cells, and
+a cell two mods set belongs to the higher one.
+
+Grid 0's size, tile, corners and cell table belong to one mod, as an entry does: the top used mod that grows the grid
+or sets those fields (with `set` or `chunk` lines) has them, and the lower mods' lines over them are left out, line by
+line, with one line for each such mod in the log and the Mods tab; the rest of those mods stays. Under a mod that grows the grid,
+the lines that set those fields are left out (a mod that does both keeps its grow). Under a mod that sets them, a
+lower mod that grows the grid loses its grow line together with its `cells0` lines, which are numbered for a grid that isn't built;
+its tiles, ground and other files stay. A mod left out for another reason never decides it. A cell's number is never a value: a value or `fix` line naming a
+cell table (`@cells0:<n>`) leaves its mod out, grow or not.
+
+The cost: the header grows by the long-range tables' size (1.6 MB in the game's header) and 6 bytes per cell; at
+210 x 81 the grow alone makes it 3.4 MB instead of 1.7 MB (3.5 MB with a mod's 1685 tiles), built once at the start
+with the rest of the map.
+
+`make --nav` writes the `grow` line when the edited header's grid 0 is bigger than the game's. It accepts the edit only
+when grid 0's size, far corner and long-range tables are exactly the game's grown that way.
+A build that doesn't know the `grow` line leaves such a mod's pieces out (`unknown line "grow"` in the log and the
+Mods tab); its other files, a whole navmesh pair among them, load as before.
 
 ## Collision
 
@@ -231,8 +268,11 @@ the next start, and the Mods tab says so.
 - Collision as pieces covers added bodies and changed game bodies (moved, turned, pointed at a new shape or taken
   away), not edits of the game's own shape data: such an edit ships as a whole file, which then loads only while no used mod adds or changes bodies in that
   file.
-- The navmesh grids don't grow: a mod can add navmesh tiles only where a grid already has cells, so land far outside
-  Mira's grids has no enemy pathing.
+- Only navmesh grid 0 grows, east and south (its corner at (-12 km, -12 km) stays), up to 255 x 255 cells. The new
+  cells have no long-range entries: the game's own grid never has a tile without one, and what those entries are for
+  is not traced.
+- A save made on land in the grown grid may not load once the mod that grows it is left out, removed, or loses grid 0
+  to a higher mod that sets it: the player then stands where grid 0 has no cells.
 - Pieces are replaced, not rewritten in place, while the game runs (mod managers write a new file and rename it).
   On Windows an in-place write is refused while the game has the piece open. On Linux nothing refuses it: a piece
   that got shorter stops the game with a line saying so, and one rewritten at the same size or longer is read as it

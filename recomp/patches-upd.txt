@@ -135,6 +135,18 @@ site xcx60 main a1126c bd489500 bd489500 @page:x8 bd404d02 1e220800
 # value, s1 the rank's EXP, w8 the new EXP; s2..s4 are free until the call at main+0x8a2dc4.
 site xcx60 main 8a2dbc 1e211800 1e211800 bd48b6a2 1e210843 1e220104 7ea4d463 1e2c1004 7e23e483 2ea31c40
 
+# Map screen panning (the map moved faster the higher the frame rate: twice the console's speed at 60 fps, four times
+# at 120). Each frame the map view's stick update (main+0x556d40, reached through main+0x556b68 from every map view
+# that pans with the left stick) turns the stick into a speed in map pixels per frame (a base plus a share of the
+# stick past the dead zone), times an acceleration ramp at +0x23c that grows by 1 / (ramp frames) each frame up to 1.0,
+# and adds stick * speed * the zoom level's scale to the view's position before it becomes the view's new target.
+# Both are counts of 30 fps frames, so the ramp's growth (main+0x556dcc) and the speed (main+0x556dec) each take the
+# patch page's +0x4c (30 / frame rate): the map pans as far per second as on the console, and the ramp takes as long.
+# The ramp itself stays a 0..1 value. x10 is not read again in the function and s5 is next written at +0x556e24; at the
+# first site s2 is the ramp's step being scaled, at the second s2 is free until +0x556e08.
+site xcx60 main 556dcc 1e221882 @page:x10 1e221882 bd404d45 1e250842
+site xcx60 main 556dec 1e230821 @page:x10 bd404d42 1e230821 1e220821
+
 # The mod's getter that returns false on Switch (1.0.1 +0x13eb280): true. Off: in 2.0.0 it crashes the title screen's
 # rendering (main+0x9530b0 reads through a bad pointer).
 site xcx60g main 13db618 2a1f03e0 52800020
@@ -264,6 +276,25 @@ site xcx60 main 2ea58 1e204100 @page:x9 bd404d20 1e201900
 # about 4 times as fast at 120 fps and left it early. The 1.0 is the patch page's +0x4c (30 / frame rate); the skipped
 # frames are already 30 fps frames. x9 is not used in the function.
 site xcx60 main 2cbba8 1e2e1001 @page:x9 bd404d21
+# Talk text (#380: text boxes filled faster, and gestures ended earlier, the higher the frame rate). A window's text
+# reveals its characters as its time grows (main+0x919b28: shown = rate * time, the rate being the Text Speed option in
+# characters per second). The time gains two steps each frame: the menus' frame step (main+0x922870, real time since
+# #63) and the window's own update (main+0x7201cc for the talk window, main+0x728414 for the message window), which
+# hands the text a block from the window (+0x68) whose step at +0x70 is 0.1, set once when the window is made
+# (main+0x720110, main+0x728368). That 0.1 a frame is a fixed share of a 30 fps frame, so per second the time gained
+# 1 + 0.1 * frame rate: 4 at the console's 30 fps, 7 at 60 and 13 at 120, and the text ran ahead with the frame rate.
+# Before each hand-off the step becomes 0.1 * 30 / frame rate (the patch page's +0x4c), so the time gains 4 a second
+# at every frame rate, the console's pace. x9, x10, s0 and s1 are free: the tail call that follows reads only x0 and
+# x1, and the text update loads s0 before it reads it.
+site xcx60 main 72020c 9101a261 @page:x9 bd404d20 529999aa 72a7b98a 1e270141 1e210800 bd007260 9101a261
+site xcx60 main 728434 9101a261 @page:x9 bd404d20 529999aa 72a7b98a 1e270141 1e210800 bd007260 9101a261
+# Talk gestures (#380: an NPC's hand gesture dropped sooner the higher the frame rate). A field talk starts the
+# speaker's talk motion (main+0x2ad720) with a hold of a random number of 30 fps frames (+0x2c of the action), and the
+# action's update (main+0x2acb88) takes 1.0 off it each update, ending the motion (the talk end command) when it runs
+# out; the other hold kind, a timer in seconds at +0x28, already takes the frame's time. Each update takes the patch
+# page's +0x4c (30 / frame rate) instead, so the hold lasts as long as on the console at every frame rate. x9 is free:
+# it is not read again in this function.
+site xcx60 main 2acce0 1e3e1001 @page:x9 bd404d21 1e214021
 # The event scripts' frame wait (#106): the script builtin frame(n) (main+0x3f4a40) keeps n 30 fps frames as n * 4096
 # in its slot and takes 4096 off per update (main+0x3f4a8c), resuming the script when the count runs out. Scripts time
 # overlays and steps of a scene with it (openChapterTitle, frame(n), closeChapterTitle), so above 30 fps the Chapter
