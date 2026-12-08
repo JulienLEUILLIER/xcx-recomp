@@ -136,6 +136,65 @@ class ModState(unittest.TestCase):
         self.assertEqual(self.answers(out, 'claim'), [['4']])
         self.assertFalse((self.committed / 'mods').exists())
 
+    def test_collectopedia_flags_of_mod_rows_are_kept_by_name(self):
+        # registered = 8555 + row, reward paid = 8855 + reward row: the game's rows keep their ids, a mod's rows get
+        # flags of the mod state, named by its mod.json rows; one row it doesn't name stays under _undeclared
+        self.mod('isle', {'id': 'isle', 'version': '2', 'regions': [24],
+                          'rows': [{'table': 'ITM_CollectList', 'name': 'melon', 'id': 301},
+                                   {'table': 'collepediareward', 'name': 'melon-line', 'id': 116}]})
+        reg, rew = 0x10000, 0x20000
+        out = self.run_script('cflag 8556', 'cflag 8855', 'cflag 8856', 'cflag 8857', 'creward 8856', 'creward 8970',
+                              'creward 8971', f'get 1 {reg + 301}', f'set 1 {reg + 301} 1', f'set 1 {rew + 116} 1',
+                              f'set 1 {reg + 302} 1', f'get 1 {reg + 301}', *self.save())
+        self.assertEqual(self.answers(out, 'cflag'), [['8556'], ['8855'], [str(reg + 301)], [str(reg + 302)]])
+        self.assertEqual(self.answers(out, 'creward'), [['8856'], ['8970'], [str(rew + 116)]])
+        self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '1']])
+        state = self.state()['mods']
+        self.assertEqual(state['isle']['flags'], {'collect/melon': 1, 'collect-reward/melon-line': 1})
+        self.assertEqual(state['_undeclared']['flags'], {'collect/302': 1})
+        # read back on the next load, by name
+        out = self.run_script(*self.load(), f'get 1 {reg + 301}', f'get 1 {rew + 116}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '1']])
+
+    def test_collectopedia_game_checks_ignore_mod_rows(self):
+        # at the game's "every row of a category registered" and "every reward paid" checks a mod row reads as set
+        set_id = 0x30000
+        out = self.run_script('cgame 8556', 'cgame 8856', 'cgame 8857', 'cgame 8971', f'get 1 {set_id}',
+                              f'set 1 {set_id} 0', f'get 1 {set_id}', *self.save())
+        # 8556: a game row for both; 8856: reward row 1 / collectible 301; 8857: 302 / reward row 2; 8971: 416 / 116
+        self.assertEqual(self.answers(out, 'cgame'), [['8556', '8556'], [str(set_id), '8856'], [str(set_id), '8857'],
+                                                      [str(set_id), str(set_id)]])
+        # a set of that id (the checks only test) keeps nothing: it still reads as set, and no flag is stored
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '1']])
+        self.assertEqual(self.answers(out, 'set'), [['1', '1']])
+        mods = self.state()['mods']
+        self.assertNotIn('_undeclared', mods)
+        self.assertFalse(any(m.get('flags') for m in mods.values()))
+
+    def test_a_flag_named_like_a_collectopedia_mark_is_not_kept_by_that_name(self):
+        # collect/<row> is the mark's own name: a flag of that name would share its stored value, so it is kept by number
+        self.mod('isle', {'id': 'isle', 'version': '2', 'regions': [24],
+                          'flags': [{'name': 'collect/melon', 'type': 1, 'id': FLAG + 70}],
+                          'rewards': [{'name': 'collect-reward/melon-line', 'index': 0x8000 + 70}],
+                          'rows': [{'table': 'ITM_CollectList', 'name': 'melon', 'id': 301},
+                                   {'table': 'collepediareward', 'name': 'melon-line', 'id': 116}]})
+        reg, rew = 0x10000, 0x20000
+        out = self.run_script(f'set 1 {reg + 301} 1', f'set 1 {FLAG + 70} 5', f'get 1 {reg + 301}',
+                              'reward 32838 0', f'get 1 {rew + 116}', *self.save())
+        logs = '\n'.join(out)
+        self.assertIn('isle\'s flag "collect/melon" is not kept by its name', logs)
+        self.assertIn('isle\'s reward "collect-reward/melon-line" is not kept by its name', logs)
+        # the marks: not the flag's 5, and the survey reward's claim doesn't pay the Collectopedia reward
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '0']])
+        state = self.state()['mods']
+        self.assertEqual(state['isle']['flags'], {'collect/melon': 1})
+        self.assertEqual(state['_undeclared']['flags'], {f'flag/1/{FLAG + 70}': 5})
+
+    def test_collectopedia_ids_stay_the_games_with_the_mod_state_off(self):
+        out = self.run_script('cflag 8856', 'creward 8971', env={'XCX_MOD_STATE': '0'})
+        self.assertEqual(self.answers(out, 'cflag'), [['8856']])
+        self.assertEqual(self.answers(out, 'creward'), [['8971']])
+
     # ---- files
 
     def test_save_writes_the_slots_written_and_load_reads_them_back(self):

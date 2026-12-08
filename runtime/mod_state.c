@@ -16,6 +16,10 @@
 //       "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 }, ... ],
 //       "rewards": [ { "name": "ashen-reef/5", "index": 32788 }, ... ] }
 //   An id in the mods' range that no enabled mod declares is kept under the owner "_undeclared".
+// - The Collectopedia: its "registered" and "reward paid" flags are 8555 + a collectible row and 8855 + a reward row,
+//   ranges that touch, so a mod's rows past the game's (300 collectibles, 115 rewards) get flags here instead
+//   (mod_collect_flag, mod_collect_reward_flag), named by the mod's "rows" of ITM_CollectList and collepediareward:
+//   "collect/<name>" and "collect-reward/<name>" among its flags.
 // - The file: <save>/mods/state-<slot>.json, one per save slot (gamedata01, ..., gamedataa), written into the save's
 //   working copy right before each Commit for every slot the game wrote since the last one (fs_host.c), so it is
 //   committed, backed up and copied with the save files themselves. It records the save's own time (the game data
@@ -64,7 +68,11 @@
 #define MAX_FEATURES 8      // features per mod in mod.json
 #define MAX_OWNERS 8        // runtime owners (mod_state_owner)
 
-enum { K_FLAG, K_REWARD, K_VALUE };
+// K_COLLECT / K_COLLECT_REWARD: a mod's ITM_CollectList / collepediareward row (Decl.id = the row), whose
+// Collectopedia flag is kept here under the owner's flags (mod_collect_flag)
+enum { K_FLAG, K_REWARD, K_VALUE, K_COLLECT, K_COLLECT_REWARD };
+#define TABLE_COLLECT 0xF18610CAu          // ITM_CollectList (murmur3 of the name)
+#define TABLE_COLLECT_REWARD 0x8EDE4A54u   // collepediareward
 typedef struct { char owner[64], name[96]; uint8_t kind; uint32_t type, id; } Decl;   // a mod.json entry
 typedef struct {
     char id[64], version[32], features[MAX_FEATURES][64];
@@ -551,7 +559,38 @@ static void read_manifest(const char *folder) {
     for (int i = 0; i < mf.n; i++) {
         const ModIdDecl *e = &mf.decls[i];
         uint32_t num;
+        if (e->kind == BDAT_ID_ROW && (e->table == TABLE_COLLECT || e->table == TABLE_COLLECT_REWARD)) {
+            // a collectible or a Collectopedia reward of the mod's: its flag lives here, by the row's name
+            int reward = e->table == TABLE_COLLECT_REWARD;
+            if (!mod_ids_number(m.id, BDAT_ID_ROW, e->name, &num)) {
+                rt_log("mods: %s's row \"%s\" was given no number: its Collectopedia marks are kept by number under "
+                       "_undeclared", m.id, e->name);
+                continue;
+            }
+            // a game row keeps the game's flags; row numbers are 16-bit, so the second test only guards the id's room
+            if (num <= (reward ? MOD_COLLECT_GAME_REWARDS : MOD_COLLECT_GAME_ROWS) || num > 0xffff) continue;
+            Decl d = {{0}, {0}, (uint8_t)(reward ? K_COLLECT_REWARD : K_COLLECT), 0, num};
+            snprintf(d.owner, sizeof d.owner, "%s", m.id);
+            if (snprintf(d.name, sizeof d.name, "%s/%s", reward ? "collect-reward" : "collect", e->name) >=
+                (int)sizeof d.name) {
+                rt_log("mods: %s's row \"%s\": its name is too long for its Collectopedia marks' names; they are "
+                       "kept by number under _undeclared", m.id, e->name);
+                continue;
+            }
+            decls = grow(decls, &capdecls, ndecls + 1, sizeof *decls);
+            decls[ndecls++] = d;
+            continue;
+        }
         if (e->kind == BDAT_ID_ROW || e->kind == BDAT_ID_SITE) continue;   // the merge's alone
+        if (e->kind != BDAT_ID_REGION &&
+            (!strncmp(e->name, "collect/", 8) || !strncmp(e->name, "collect-reward/", 15))) {
+            // the names of the Collectopedia marks of the mod's rows (above): a flag or reward of that name would share
+            // their stored value
+            rt_log("mods: %s's %s \"%s\" is not kept by its name (names starting with collect/ and collect-reward/ "
+                   "are the Collectopedia marks' own): its values are kept by number under _undeclared", m.id,
+                   bdat_id_kind_name(e->kind), e->name);
+            continue;
+        }
         if (!mod_ids_number(m.id, e->kind, e->name, &num)) {
             rt_log("mods: %s's %s \"%s\" left out: it was given no number", m.id, bdat_id_kind_name(e->kind), e->name);
             continue;
@@ -640,6 +679,19 @@ static void val_set(const char *owner, const char *name, int runtime, uint32_t v
 
 // The (owner, name) of a mod id: its declaration, or "_undeclared" with the number, so nothing a mod sets is lost.
 static void name_of(uint8_t kind, uint32_t type, uint32_t id, char owner[64], char name[96]) {
+    if (kind == K_FLAG && id >= MOD_COLLECT_FLAG(0) && id < MOD_COLLECT_SET) {   // a mod row's Collectopedia mark
+        int reward = id >= MOD_COLLECT_REWARD(0);
+        uint32_t row = id - (reward ? MOD_COLLECT_REWARD(0) : MOD_COLLECT_FLAG(0));
+        const Decl *d = decl_of(reward ? K_COLLECT_REWARD : K_COLLECT, 0, row);
+        if (d) {
+            snprintf(owner, 64, "%s", d->owner);
+            snprintf(name, 96, "%s", d->name);
+        } else {
+            snprintf(owner, 64, "_undeclared");
+            snprintf(name, 96, "%s/%u", reward ? "collect-reward" : "collect", row);
+        }
+        return;
+    }
     const Decl *d = decl_of(kind, type, id);
     if (d) {
         snprintf(owner, 64, "%s", d->owner);
@@ -688,6 +740,10 @@ static int active(void) { return nmods || nvals || nraws; }
 int mod_flag_get(Cpu *c) {
     uint32_t id = (uint32_t)c->x[1];
     if (!MOD_IS_FLAG(id) || !enabled()) return 0;
+    if (id == MOD_COLLECT_SET) {   // a mod's Collectopedia row at the game's checks over its own rows: set
+        c->x[0] = 1;
+        return 1;
+    }
     char owner[64], name[96];
     plat_mutex_lock(&lock);
     init_once();
@@ -701,15 +757,44 @@ int mod_flag_get(Cpu *c) {
 int mod_flag_set(Cpu *c) {
     uint32_t id = (uint32_t)c->x[1];
     if (!MOD_IS_FLAG(id) || !enabled()) return 0;
+    if (id == MOD_COLLECT_SET) {   // only the game's checks over all rows form it, and they only test: nothing to keep
+        c->x[8] = 1;
+        return 1;
+    }
     char owner[64], name[96];
     plat_mutex_lock(&lock);
     init_once();
     name_of(K_FLAG, (uint32_t)c->x[0], id, owner, name);
     Value *v = val_of(owner, name, 0);
-    c->x[8] = v ? v->value : 0;   // the game's function leaves the old value in x8
+    uint32_t old = v ? v->value : 0;
+    c->x[8] = old;   // the game's function leaves the old value in x8
     val_set(owner, name, 0, (uint32_t)c->x[2]);
     plat_mutex_unlock(&lock);
+    if (id >= MOD_COLLECT_FLAG(0) && id < MOD_COLLECT_SET && old != (uint32_t)c->x[2])   // a mod row's Collectopedia mark: rare, worth a line
+        rt_log("mods: Collectopedia mark %s/%s = %u (kept in the mod state)", owner, name, (unsigned)(uint32_t)c->x[2]);
     return 1;
+}
+
+// The Collectopedia's flag ids as the game formed them (base + row): a mod row's moves past 0xFFFF, where only the
+// flag hooks above answer. With the mod state off they stay as the game made them, as without this file.
+uint64_t mod_collect_flag(uint64_t id) {
+    uint32_t v = (uint32_t)id;
+    if (v <= MOD_COLLECT_BASE + MOD_COLLECT_GAME_ROWS || v - MOD_COLLECT_BASE > 0xffff || !enabled()) return id;
+    return MOD_COLLECT_FLAG(v - MOD_COLLECT_BASE);
+}
+uint64_t mod_collect_flag_game_only(uint64_t id) {
+    uint64_t v = mod_collect_flag(id);
+    return v == id ? id : MOD_COLLECT_SET;
+}
+uint64_t mod_collect_reward_flag_game_only(uint64_t id) {
+    uint64_t v = mod_collect_reward_flag(id);
+    return v == id ? id : MOD_COLLECT_SET;
+}
+uint64_t mod_collect_reward_flag(uint64_t id) {
+    uint32_t v = (uint32_t)id;
+    if (v <= MOD_COLLECT_REWARD_BASE + MOD_COLLECT_GAME_REWARDS || v - MOD_COLLECT_REWARD_BASE > 0xffff || !enabled())
+        return id;
+    return MOD_COLLECT_REWARD(v - MOD_COLLECT_REWARD_BASE);
 }
 
 void mod_reward_begin(void) { cur_reward = 0; }
