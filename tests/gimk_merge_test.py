@@ -426,6 +426,79 @@ class GimkMerge(unittest.TestCase):
                 _, out = self.run_both(base, [('a', objs)], code=2)
                 self.assertIn(why, out)
 
+    # ---- a mod region set's files: an empty base from bdat_gimk_empty, labels with a zone of their own
+
+    def empty(self, magic):
+        out = Path(tempfile.mkdtemp(dir=self.dir)) / 'empty.gimk'
+        subprocess.run(self.c + ['gimk-empty', magic, str(out)], check=True)
+        return out.read_bytes()
+
+    def test_the_empty_base_of_each_kind(self):
+        for magic, esz in (('GMIP', 20), ('GMLD', 16), ('SEPO', 16), ('TBOX', 16), ('GMNP', 20), ('GMEP', 152)):
+            with self.subTest(magic=magic):
+                b = self.empty(magic)
+                want = (b'SPT ' + struct.pack('<III', 1, 2, 0) + b'GIMK' + struct.pack('<HHII', 1, 0, 16, 0) +
+                        magic.encode() + struct.pack('<HHII', 5 if magic == 'GMEP' else 1, 0, 16, 0))
+                self.assertEqual(b, want)
+                self.assertEqual(read(b), ([], []))
+                rec = {'label': 'x1', 'x': 1, 'y': 2, 'z': 3, 'size': [1, 1, 1], 'kind': 1, 'type': 4}
+                if esz == 152:
+                    continue
+                (recs, labels), _ = self.run_both(b, [('a', {'records': [rec]})], zone=20240)
+                self.assertEqual(len(labels[0]), esz)
+
+    def test_collection_points_of_a_set_from_records_only(self):
+        # gimmick/20240/arrangement_itempopdata: the labels name rows of Primordia's item lists, so they carry 1501
+        pt = {'x': 10, 'y': 20, 'z': 30, 'size': [1, 0.1, 0], 'kind': 1, 'type': 4, 'zone': 1501}
+        a = {'records': [dict(pt, label='LI_A001'), dict(pt, label='LI_A002', x=11), dict(pt, label='LI_A002', x=12),
+                         dict(pt, label='modc_own', x=13, zone=None)]}
+        del a['records'][3]['zone']
+        (recs, labels), out = self.run_both(self.empty('GMIP'), [('a', a)], zone=20240)
+        self.assertEqual(labels, [npc_label(b'LI_A001'), npc_label(b'LI_A002'), npc_label(b'modc_own', 20240)])
+        self.assertEqual(raw(self.last, 0), struct.pack('<II3f3f3fIII', 0, 0, 10, 20, 30, 0, 0, 0, 1, 0.1, 0, 4, 1, 0))
+        self.assertEqual([(r[2], r[7]) for r in recs], [(10.0, 0), (11.0, 1), (12.0, 1), (13.0, 2)])
+        self.assertNotIn('left out:', out)
+        # two mods' points in one set combine; a zone on a file that has labels replaces the copied one
+        b = {'records': [dict(pt, label='LI_B001', zone=1601)]}
+        (_, labels), _ = self.run_both(self.empty('GMIP'), [('a', a), ('b', b)], zone=20240)
+        self.assertEqual(labels[-1], npc_label(b'LI_B001', 1601))
+        game = gimk([(0, 1.0, 0)], [npc_label(b'LI_X')], esz=20, magic=b'GMIP')
+        (_, labels), _ = self.run_both(game, [('a', {'records': [dict(pt, label='LI_Y', zone=2001)]})], zone=1501)
+        self.assertEqual(labels, [npc_label(b'LI_X'), npc_label(b'LI_Y', 2001)])
+
+    def test_two_whole_copies_of_a_set_file_combine_on_its_empty_base(self):
+        # two mods each ship gimmick/<set>/arrangement_itempopdata.gimk whole: every label of both is kept, and the same
+        # label with the same records once
+        lab = [npc_label(b'LI_A001'), npc_label(b'LI_A002')]
+        a = gimk([(0, 1.0, 0), (0, 2.0, 1)], lab, esz=20, magic=b'GMIP')
+        b = gimk([(0, 1.0, 0), (0, 9.0, 1)], [lab[0], npc_label(b'LI_B001')], esz=20, magic=b'GMIP')
+        (recs, labels), out = self.run_both(self.empty('GMIP'), [('a', a), ('b', b)], zone=20240)
+        self.assertEqual(labels, [lab[0], lab[1], npc_label(b'LI_B001')])
+        self.assertEqual([(r[2], r[7]) for r in recs], [(1.0, 0), (2.0, 1), (9.0, 2)])
+        self.assertNotIn('left out:', out)
+
+    def test_a_zone_that_cant_be_used_says_why(self):
+        pt = {'x': 1, 'y': 2, 'z': 3, 'size': [1, 1, 1], 'kind': 1, 'type': 4}
+        ip = self.empty('GMIP')
+        for base, recs, why in (
+                (self.empty('GMLD'), [dict(pt, label='A', zone=1501)],
+                 '"zone" is only for a file whose labels carry one (npcpopdata, itempopdata)'),
+                (gimk([(0, 1.0, 0)], [npc_label(b'LI_X')], esz=20, magic=b'GMIP'), [{'label': 'LI_X', 'zone': 1501}],
+                 'label "LI_X" is in the file: "zone" is only for a new label'),
+                (ip, [dict(pt, label='A', zone=1501), dict(pt, label='A', zone=1601)],
+                 'label "A": "zone" 1601, but the label has 1501'),
+                (ip, [dict(pt, label='A'), dict(pt, label='A', zone=1601)],
+                 'label "A": "zone" 1601, but the label has 20240'),
+                (ip, [dict(pt, label='A', zone=-1)], '"zone" is not a whole number from 0'),
+                (ip, [dict(pt, label='A', zone=1.5)], '"zone" is not a whole number from 0')):
+            with self.subTest(why=why):
+                _, out = self.run_both(base, [('a', {'records': recs})], zone=20240, code=2)
+                self.assertIn(why, out)
+        # a group's point takes no zone
+        g = {'groups': [{'enemies': [[1, 100]], 'count': 1, 'points': [dict(pt, zone=1501)]}]}
+        _, out = self.run_both(self.empty('GMEP'), [('a', g)], code=2)
+        self.assertIn('unknown key "zone"', out)
+
     def test_type_sets_the_word_at_44(self):
         game = gimk([(0, 1.0, 0)], [b'LOC_A'])
         a = {'records': [{'label': 'LOC_A', 'type': 0xDEADBEEF}, {'label': 'NEW', 'x': 1, 'y': 1, 'z': 1, 'type': 9}]}

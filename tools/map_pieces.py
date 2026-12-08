@@ -235,9 +235,63 @@ def chunk_numbers(table, blob):
 
 
 # ---- make
-def make_file(f, gh, gsize, mh, src, lines, files):
+def long_range(h, nv):
+    """Grid 0's two long-range tables in nav header h, as what a grow keeps or rebuilds: the size words, the table's
+    bytes past its first 16 up to the game's table size (nv: nav_read of the game's header), and the per-cell array."""
+    out = []
+    for k in range(2):
+        src = u32(h, u32(h, 24) + 4 * k)
+        c, r, arr, n = struct.unpack_from('<4I', h, src)
+        out.append((c, r, n, bytes(h[src + 16:src + nv['size'][k]]), bytes(h[src + arr:src + arr + 2 * n])))
+    return out
+
+
+def nav_edited(gh, mh):
+    """An edited nav header whose grid 0 is bigger than the game's: (the game's header grown the same way, the edited
+    header with its long-range list pointing where the grown one's does, the edited header's ranges the grow
+    accounts for, (cols, rows)); None when grid 0 has the game's size. Exits when the edited header changes grid 0's
+    long-range tables in a way a grow line can't say."""
+    nv = nav_read(gh)
+    try:
+        go = table_at(mh, 'grid')[1]
+        c, r = struct.unpack_from('<II', mh, go)
+    except struct.error:
+        return None
+    if not isinstance(nv, dict) or (c, r) == (nv['gc'], nv['gr']):
+        return None
+    if c < nv['gc'] or r < nv['gr'] or c > NAV_GROW_MAX or r > NAV_GROW_MAX:
+        sys.exit("winvhe: navmesh grid 0 is %d x %d; a grow takes it from the game's %d x %d up to %d x %d" % (
+            c, r, nv['gc'], nv['gr'], NAV_GROW_MAX, NAV_GROW_MAX))
+    g2 = nav_grow(gh, c, r)
+    g = nv['grid']
+    if any(mh[go + a:go + b] != g2[g + a:g + b] for a, b in ((0, 8), (12, 16), (20, 24), (40, 44))):
+        sys.exit("winvhe: grid 0's size or far corner is not what a grow to %d x %d builds (the corner moves by a "
+                 "tile per added column or row)" % (c, r))
+    try:
+        same = long_range(mh, nv) == long_range(g2, nv)
+    except struct.error:
+        same = False
+    if not same:
+        sys.exit("winvhe: grid 0 grew, but its long-range tables are not the game's grown (columns and rows set, the "
+                 "per-cell array rebuilt, the rest unchanged): a grow line can't say that")
+    m2 = bytearray(mh)
+    known = []
+    for k in range(2):
+        src = u32(mh, nv['list'] + 4 * k)
+        arr = u32(mh, src + 8)
+        known += [(src, src + nv['size'][k]), (src + arr, src + arr + 2 * c * r)]
+        struct.pack_into('<I', m2, nv['list'] + 4 * k, u32(g2, nv['list'] + 4 * k))
+    return g2, bytes(m2), known, (c, r)
+
+
+def make_file(f, gh, gsize, mh, src, lines, files, game_len=None, known=(), quiet=()):
+    """game_len: the game header's own length when gh is it with grid 0 grown (nav_grow); known: (start, end) ranges of
+    mh that are accounted for (the edited long-range tables); quiet: (table, entry, field) that differ but make no line
+    (the grown grid's cell table offset)."""
     tabs = file_tables(f)
     covered = bytearray(len(mh))    # mod header bytes a table (or its words) accounts for
+    for a, b in known:
+        covered[a:b] = b'\1' * (b - a)
     added = {}                      # table -> number of added entries
     for name in tabs:
         cw, ow = table_words(mh, name)
@@ -262,12 +316,12 @@ def make_file(f, gh, gsize, mh, src, lines, files):
         covered[mo:mo + mc * T[name]['esize']] = b'\1' * (mc * T[name]['esize'])
         if (mo, mc) != (go, gc):
             covered[go:go + gc * T[name]['esize']] = b'\1' * (gc * T[name]['esize'])   # the game's copy, unused
-    for i in range(len(gh)):
+    for i in range(game_len or len(gh)):
         if not covered[i] and mh[i] != gh[i]:
             sys.exit('%s: the edited header changes byte %d, outside every table the tool knows' % (f, i))
     # past the game's end, bytes no table uses are earlier copies of tables that grew more than once (each texture
     # added one at a time can copy all three tables again): nothing points at them, so they are left behind
-    dead = sum(1 for i in range(len(gh), len(mh)) if not covered[i] and mh[i])
+    dead = sum(1 for i in range(game_len or len(gh), len(mh)) if not covered[i] and mh[i])
     if dead:
         print('%s: %d bytes past the end of the game header belong to no table (old copies of grown tables): left out' %
               (f, dead))
@@ -325,7 +379,7 @@ def make_file(f, gh, gsize, mh, src, lines, files):
                 lines.append('set %s %s %s 0 u16 %s' % (f, name, en, ref or v))
                 continue
             for w in range(0, es, 4):
-                if w in skip or e[w:w + 4] == g[w:w + 4]:
+                if w in skip or e[w:w + 4] == g[w:w + 4] or (name, i, w) in quiet:
                     continue
                 lines.append('set %s %s %s %d u32 %d' % (f, name, en, w, u32(e, w)))
     lines += fixes
@@ -358,7 +412,13 @@ def cmd_make(a):
         gsize = os.path.getsize(game_file(a.game, DATA[f]))
         mh = readb(opt[0])
         lines.append('made-from %s %d %016x' % (f, len(gh), xxh64(gh)))
-        make_file(f, gh, gsize, mh, Source(opt[1]), lines, files)
+        grown = nav_edited(gh, mh) if f == 'winvhe' else None
+        if grown:
+            g2, mh, known, (c, r) = grown
+            lines.append('grow winvhe grid 0 %d %d' % (c, r))
+            make_file(f, g2, gsize, mh, Source(opt[1]), lines, files, len(gh), known, {('grid', 0, 36)})
+        else:
+            make_file(f, gh, gsize, mh, Source(opt[1]), lines, files)
     for path in a.coli or ():
         name = coli_name(path)
         game = game_coli(a.game, name)
@@ -952,6 +1012,7 @@ def coli_name(path):
 WIDTH = {'u8': 1, 'u16': 2, 'u32': 4}
 MAX_HEADER = 64 << 20
 MAX_PIECES_TXT = 16 << 20
+NAV_GROW_MAX = 255    # our own cap (76.5 km at 300 m), well past a region's needs: cell numbers stay under 0xffff
 DEVICES = ({'con', 'prn', 'aux', 'nul', 'conin$', 'conout$'} | {'com%d' % i for i in range(10)}
            | {'lpt%d' % i for i in range(10)})
 
@@ -981,7 +1042,8 @@ def safe_name(s):
 
 
 def find_ci(base, rel):
-    """base/rel with each name matched case-insensitively when the exact one isn't there (map_overlay.c find_ci)."""
+    """base/rel with each name matched case-insensitively when the exact one isn't there (map_overlay.c find_ci and
+    its listing lookup, listed)."""
     out = base
     for seg in rel.split('/'):
         nxt = os.path.join(out, seg)
@@ -1079,6 +1141,19 @@ def parse(folder, game_hash):
             if (number(tok[2]), int(tok[3], 16)) != game_hash[tok[1]]:
                 bad("made for another game version (its %s differs from this game's)" % tok[1])
             made.add(tok[1])
+        elif tok[0] == 'grow':
+            if len(tok) != 6 or tok[1] != 'winvhe' or tok[2] != 'grid' or number(tok[4]) is None or \
+                    number(tok[5]) is None:
+                bad('grow winvhe grid 0 <cols> <rows>')
+            if tok[3] != '0':
+                bad('only navmesh grid 0 grows')
+            c, r = number(tok[4]), number(tok[5])
+            if not 0 < c <= NAV_GROW_MAX or not 0 < r <= NAV_GROW_MAX:
+                bad('grid size: 1 to %d columns and rows' % NAV_GROW_MAX)
+            if any(op[0] == 'grow' for op in ops):
+                bad('a second grow line')
+            ops.append(('grow', c, r, n))
+            uses.add('winvhe')
         elif tok[0] == 'add':
             if len(tok) != 4 or tok[2] not in T or T[tok[2]]['file'] != tok[1] or not T[tok[2]]['grows']:
                 bad("add <hd> <table> <name>: no such table, or one that can't grow")
@@ -1117,6 +1192,8 @@ def parse(folder, game_hash):
                         bad('value %s: @<table>:<entry>' % tok[6][:60])
                     if vt not in T or T[vt]['file'] != tok[1] or not entry_ok(vt, ve):
                         bad('value: no entry %s' % ve[:48])
+                    if T[vt]['kind'] == 'cells':
+                        bad("value: a navmesh cell's number is not a value a field holds")
                     if len(tok) == 8 and (number(tok[7]) is None or number(tok[7]) > 0xffff):
                         bad('bias %s (0 to 65535)' % tok[7][:20])
                 else:
@@ -1128,6 +1205,8 @@ def parse(folder, game_hash):
         elif tok[0] == 'fix':
             if len(tok) != 7 or tok[4] not in T:
                 bad('fix <file> <at> <u16|u32> <table> <entry> <recorded>')
+            if T[tok[4]]['kind'] == 'cells':
+                bad("fix: a navmesh cell's number is not a value a file holds")
             if not safe_path(tok[1]):
                 bad('file %s' % tok[1][:60])
             if number(tok[2]) is None or number(tok[2]) > 0xffffffff or tok[3] not in ('u16', 'u32'):
@@ -1151,7 +1230,10 @@ def parse(folder, game_hash):
 
 def check_files(folder, ops):
     """{file: info} for every file the lines name, checked as runtime/map_overlay.c check_files checks them; Left
-    otherwise."""
+    otherwise. Only the files whose bytes the runtime looks at in its build (map chunks, fix targets, bodies files) have
+    their xbc1 header checked; a navmesh tile is checked by its size."""
+    eager = {op[5] for op in ops if op[0] == 'chunk' and op[1] == 'wismhd'} | \
+        {op[1] for op in ops if op[0] == 'fix'} | {op[2] for op in ops if op[0] == 'bodies'}
     info = {}
     for op in ops:
         name = op[5] if op[0] == 'chunk' else op[1] if op[0] == 'fix' else op[2] if op[0] == 'bodies' else None
@@ -1164,7 +1246,7 @@ def check_files(folder, ops):
         if not data:
             raise Left("%s is empty or can't be read" % name)
         x = {'path': path, 'data': data, 'xbc1': False, 'zlib': False, 'un': 0}
-        if len(data) >= 48 and data[:4] == b'xbc1':
+        if name in eager and len(data) >= 48 and data[:4] == b'xbc1':
             if 48 + u32(data, 12) > len(data):
                 raise Left('%s: its xbc1 header says more data than the file has' % name)
             x.update(xbc1=True, zlib=u32(data, 4) == 1, un=u32(data, 8))
@@ -1208,6 +1290,154 @@ def mod_id(folder):
     return os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(folder)))))
 
 
+# ---- growing navmesh grid 0 (runtime/map_overlay.c "Growing the navmesh grid")
+def nav_read(h):
+    """Grid 0 and its two long-range tables in the game's nav header h, as runtime/map_overlay.c nav_read: a dict; the
+    string 'none' when the header has no grid 0; None when it isn't laid out as the grow expects (the why is the
+    caller's)."""
+    try:
+        if len(h) < 32:
+            return 'none'
+        gcount, goff = table_at(h, 'grid')
+    except struct.error:   # as the overlay's table_at: no grid table
+        return 'none'
+    try:
+        if not gcount or goff + 64 * gcount > len(h):
+            return 'none'
+        gc, gr, tile = struct.unpack_from('<IIf', h, goff)
+        cells, ncells = struct.unpack_from('<II', h, goff + 36)
+        loff, lcount = struct.unpack_from('<II', h, 24)
+        if not (gc and gr and ncells == gc * gr and cells + 2 * ncells <= len(h) and lcount and
+                loff + 24 * lcount <= len(h) and 0 < tile < 1e6):
+            return None
+        marks = list(struct.unpack_from('<%dI' % (6 * lcount), h, loff))
+        marks += [u32(h, goff + 64 * g + w) for g in range(gcount) for w in (36, 48)]
+        marks += [u32(h, 4 * w) for w in (2, 4, 6)]
+        nv = {'gc': gc, 'gr': gr, 'c': gc, 'r': gr, 'tile': tile, 'grid': goff, 'list': loff, 'src': [], 'size': []}
+        for k in range(2):
+            src = u32(h, loff + 4 * k)
+            end = min([v for v in marks if src < v < len(h)] + [len(h)])
+            if not (src >= 32 and src + 16 <= end and struct.unpack_from('<2I', h, src) == (gc, gr) and
+                    u32(h, src + 12) == ncells and u32(h, src + 8) >= 16 and src + u32(h, src + 8) + 2 * ncells <= end):
+                return None
+            nv['src'].append(src)
+            nv['size'].append(end - src)
+        return nv
+    except struct.error:
+        return None
+
+
+def nav_end(nv, end):
+    """The header's end after nav_build puts the grown grid's tables after end."""
+    if not nv or (nv['c'], nv['r']) == (nv['gc'], nv['gr']):
+        return end
+    cells = 2 * nv['c'] * nv['r']
+    end += -end % 16 + cells
+    for k in range(2):
+        end += -end % 16 + nv['size'][k]
+        end += -end % 16 + cells
+    return end
+
+
+def nav_cell(nv, grow, e):
+    """cells0 entry e of a mod whose grow line is grow ((cols, rows) or None), as the built grid's entry; 0xffffffff
+    for a cell outside the mod's grid."""
+    if not nv or (nv['c'], nv['r']) == (nv['gc'], nv['gr']):
+        return e
+    w, hgt = grow or (nv['gc'], nv['gr'])
+    return 0xffffffff if e >= w * hgt else e // w * nv['c'] + e % w
+
+
+def nav_build(h, game, nv):
+    """Grid 0 grown in header h (a bytearray, appended to): its cell table and long-range tables after the end, as
+    runtime/map_overlay.c nav_build. The cell table's offset, or None when nothing grows."""
+    if not nv or (nv['c'], nv['r']) == (nv['gc'], nv['gr']):
+        return None
+    c, r, gc, gr = nv['c'], nv['r'], nv['gc'], nv['gr']
+
+    def rebuilt(old_at):
+        out = bytearray(2 * c * r)
+        for y in range(gr):
+            out[2 * y * c:2 * y * c + 2 * gc] = game[old_at + 2 * y * gc:old_at + 2 * (y + 1) * gc]
+        return out
+    g = nv['grid']
+    h += bytes(-len(h) % 16)
+    at = len(h)
+    h += rebuilt(u32(game, g + 36))
+    mx = struct.unpack_from('<f', h, g + 12)[0] + (c - gc) * nv['tile']
+    mz = struct.unpack_from('<f', h, g + 20)[0] + (r - gr) * nv['tile']
+    struct.pack_into('<II', h, g, c, r)
+    struct.pack_into('<f', h, g + 12, mx)
+    struct.pack_into('<f', h, g + 20, mz)
+    struct.pack_into('<II', h, g + 36, at, c * r)
+    for k in range(2):
+        src, size = nv['src'][k], nv['size'][k]
+        h += bytes(-len(h) % 16)
+        dst = len(h)
+        h += game[src:src + size]
+        h += bytes(-len(h) % 16)
+        arr = len(h)
+        h += rebuilt(src + u32(game, src + 8))
+        struct.pack_into('<4I', h, dst, c, r, arr - dst, c * r)
+        struct.pack_into('<I', h, nv['list'] + 4 * k, dst)
+    return at
+
+
+NAV_FIELDS = ((0, 16), (20, 28), (32, 44))   # grid 0's size, tile, corners and cell table: the grow builds them
+
+
+def nav_field(op):
+    """A set or chunk line on a field of grid 0 the grow builds, as runtime/map_overlay.c nav_field."""
+    if op[0] not in ('set', 'chunk') or op[2] != 'grid' or number(op[3]) != 0:
+        return False
+    at = int(op[4])
+    end = at + (8 if op[0] == 'chunk' else WIDTH[op[5]])
+    return any(at < hi and end > lo for lo, hi in NAV_FIELDS)
+
+
+def nav_owner(gh, parsed, names, report):
+    """runtime/map_overlay.c nav_owner: the top used mod that grows grid 0 or sets its built fields has them; the
+    lower mods' lines over them are left out, line by line. (nav_read's dict or None, the set of (mod, line) left
+    out)."""
+    nav, top, top_grows, drop = None, None, False, set()
+    for k, (ops, _, _) in enumerate(parsed):
+        g = next((op for op in ops if op[0] == 'grow'), None)
+        if g and nav is None:
+            nv = nav_read(bytes(gh['winvhe']))
+            nav = nv if isinstance(nv, dict) else None
+        grows = bool(g) and nav is not None and (g[1] > nav['gc'] or g[2] > nav['gr'])
+        sets = [op for op in ops if nav_field(op)]
+        if top is None:
+            if not grows and not sets:
+                continue
+            top, top_grows = k, grows
+            if grows and sets:
+                drop |= {(k, op[-1]) for op in sets}
+                report.append("%s: navmesh grid 0's size, tile, corners and cell table are built by its own grow "
+                              "line; its change to them is left out" % names[k])
+        elif top_grows and sets:
+            drop |= {(k, op[-1]) for op in sets}
+            report.append("%s: navmesh grid 0's size, tile, corners and cell table are built by %s's grow line (a "
+                          "higher mod); %s's change to them is left out" % (names[k], names[top], names[k]))
+        elif not top_grows and grows:
+            drop |= {(k, op[-1]) for op in ops if op[0] == 'grow' or (op[0] == 'set' and op[2] == 'cells0')}
+            report.append("%s: navmesh grid 0's size, tile, corners and cell table are %s's (a higher mod); %s's "
+                          "grow line and navmesh cell changes are left out" % (names[k], names[top], names[k]))
+    return nav, drop
+
+
+def nav_grow(game, cols, rows):
+    """The game's nav header with grid 0 grown to cols x rows and nothing else changed (what make compares an edited
+    header against)."""
+    nv = nav_read(game)
+    if not isinstance(nv, dict):
+        return None
+    nv['c'], nv['r'] = cols, rows
+    h = bytearray(game)
+    nav_build(h, game, nv)
+    return h
+
+
 def plan(gh, gsize, mods, parsed, report):
     """One attempt, as runtime/map_overlay.c plan(): (count, off, extra, owner, placed, blobs) or Left(k, why) naming
     the mod to leave out before trying again."""
@@ -1218,6 +1448,8 @@ def plan(gh, gsize, mods, parsed, report):
         except struct.error:
             count[n] = None
     extra, index = {n: 0 for n in T}, {}
+    nav, drop = nav_owner(gh, parsed, [mod_id(m) for m in mods], report)
+    grows = {}   # each mod's grow line; nav: grid 0 (nav_read, with the built size)
     for k, (ops, adds, info) in enumerate(parsed):
         for f, name, nm in adds:
             if count[name] is None or any(t['link'] == name and (count[t['name']] or (None,))[0] != count[name][0]
@@ -1225,45 +1457,69 @@ def plan(gh, gsize, mods, parsed, report):
                 raise Left(k, "adds to %s, which this game's header can't grow" % name)
             index[(k, name, nm)] = count[name][0] + extra[name]
             extra[name] += 1
+        grow = [op for op in ops if op[0] == 'grow' and (k, op[-1]) not in drop]
+        if grow:
+            if nav is None:
+                nav = nav_read(bytes(gh['winvhe']))
+                if nav == 'none':
+                    raise Left(k, "grows navmesh grid 0, but this game's navmesh header has no grid 0")
+                if nav is None:
+                    raise Left(k, "grows navmesh grid 0, but this game's navmesh header isn't laid out as the grow "
+                                  "expects")
+            c, r = grow[0][1], grow[0][2]
+            if c < nav['gc'] or r < nav['gr']:
+                raise Left(k, "its grow line makes navmesh grid 0 smaller than this game's (%d x %d)" % (nav['gc'],
+                                                                                                       nav['gr']))
+            nav['c'], nav['r'] = max(nav['c'], c), max(nav['r'], r)
+            grows[k] = (c, r)
         for f in FILES:
             size = len(gh[f])
             for n in file_tables(f):
                 e = extra[T[n]['link']] if T[n]['link'] else extra[n]
                 if e:
                     size += (-size % 16) + (count[n][0] + e) * T[n]['esize']
+            if f == 'winvhe':
+                size = nav_end(nav, size)
             if size > MAX_HEADER:
                 raise Left(k, 'its added entries would make the %s header too big' % f)
     for n, t in T.items():
         if t['link']:
             extra[n] = extra[t['link']]
+    if nav and (nav['c'], nav['r']) != (nav['gc'], nav['gr']):
+        count['cells0'] = (nav['c'] * nav['r'], count['cells0'][1])
 
     def idx(k, name, e):
         if e.startswith('+'):
             return index[(k, T[name]['link'] or name, e[1:])]
         return int(e)
+
+    def ent(k, name, e):   # the entry a line changes, as numbered in the built header (a cell of the grown grid)
+        if name == 'cells0' and not e.startswith('+'):
+            return nav_cell(nav, grows.get(k), int(e))
+        return idx(k, name, e)
     owner, told = {}, set()
     for k, (ops, _, _) in enumerate(parsed):
         for op in ops:
-            if op[0] not in ('set', 'chunk'):
+            if op[0] not in ('set', 'chunk') or (k, op[-1]) in drop:
                 continue
             ref = op[0] == 'set' and op[6].startswith('@')
             vt, _, ve = op[6][1:].partition(':') if ref else (None, None, None)
-            if count[op[2]] is None or (not op[3].startswith('+') and int(op[3]) >= count[op[2]][0]) or \
+            if count[op[2]] is None or (not op[3].startswith('+') and ent(k, op[2], op[3]) >= count[op[2]][0]) or \
                     (ref and not ve.startswith('+') and int(ve) >= count[vt][0]):
                 raise Left(k, "pieces.txt line %d: no such entry in this game's %s" % (
                     op[-1], vt if ref and not ve.startswith('+') and int(ve) >= count[vt][0] else op[2]))
             if op[3].startswith('+'):
                 continue
-            key = (op[2], int(op[3]))
+            key = (op[2], ent(k, op[2], op[3]))
             if owner.setdefault(key, k) != k and (key, k) not in told:
                 told.add((key, k))
-                report.append("%s: %s %s is %s's (a higher mod); %s's change to it is left out" % (
-                    mod_id(mods[k]), op[2], op[3], mod_id(mods[owner[key]]), mod_id(mods[k])))
+                report.append("%s: %s %d is %s's (a higher mod); %s's change to it is left out" % (
+                    mod_id(mods[k]), op[2], int(op[3]), mod_id(mods[owner[key]]), mod_id(mods[k])))
     end = dict(gsize)
     placed, blobs = {}, {}
     for k, (ops, _, info) in enumerate(parsed):
         def kept(op):
-            return op[3].startswith('+') or owner[(op[2], int(op[3]))] == k
+            return (k, op[-1]) not in drop and (op[3].startswith('+') or owner[(op[2], ent(k, op[2], op[3]))] == k)
         for op in ops:
             ref = op[0] == 'fix' or (op[0] == 'set' and op[6].startswith('@') and kept(op))
             if not ref:
@@ -1297,7 +1553,7 @@ def plan(gh, gsize, mods, parsed, report):
             placed[(k, op[1], fn)] = p
             end[op[1]] = p + len(blob)
             blobs[(k, op[1], fn)] = (blob, patched)
-    return count, extra, idx, owner, placed, blobs
+    return count, extra, (idx, ent, nav, drop), owner, placed, blobs
 
 
 def combine(game, mods):
@@ -1389,7 +1645,7 @@ def combine(game, mods):
             except Left as e:
                 refused.append(e.args)
         if not refused:
-            count, extra, idx, owner, placed, blobs = got
+            count, extra, (idx, ent, nav, drop), owner, placed, blobs = got
             break
         k, why = min(refused, key=lambda kw: (kw[0], -refused.index(kw)))
         report.append('%s: map pieces left out: %s' % (mod_id(mods[k]), why))
@@ -1420,6 +1676,10 @@ def combine(game, mods):
             struct.pack_into('<I', h, cw, c + extra[n])
             struct.pack_into('<I', h, ow, at)
             off[n] = at
+        if f == 'winvhe':
+            at = nav_build(h, gh[f], nav)
+            if at is not None:
+                off['cells0'] = at
         heads[f] = h
     layout = {f: [] for f in FILES}
     for k, (ops, _, _) in enumerate(parsed):
@@ -1427,9 +1687,9 @@ def combine(game, mods):
             if op[0] not in ('set', 'chunk'):
                 continue
             f, name, e = op[1], op[2], op[3]
-            if not e.startswith('+') and owner[(name, int(e))] != k:
+            if (k, op[-1]) in drop or (not e.startswith('+') and owner[(name, ent(k, name, e))] != k):
                 continue
-            base = off[name] + idx(k, name, e) * T[name]['esize']
+            base = off[name] + ent(k, name, e) * T[name]['esize']
             at = int(op[4])
             if op[0] == 'set':
                 v = op[6]
@@ -1445,7 +1705,7 @@ def combine(game, mods):
     for (k, f, fn), p in sorted(placed.items(), key=lambda kv: kv[1]):
         blob, patched = blobs[(k, f, fn)]
         layout[f].append((p, len(blob), mods[k], fn, blob, patched))
-    map_on = any(adds or any(op[0] in ('set', 'chunk', 'fix') for op in ops) for ops, adds, _ in parsed)
+    map_on = any(adds or any(op[0] in ('set', 'chunk', 'fix', 'grow') for op in ops) for ops, adds, _ in parsed)
     return {f: bytes(h) for f, h in heads.items()}, layout, report, gsize, built, map_on
 
 
@@ -1506,9 +1766,20 @@ def cmd_verify(a):
                             bad += 1
                     e1 = e1[:r] + bytes(8) + e1[r + 8:]
                     e2 = e2[:r] + bytes(8) + e2[r + 8:]
+                if name == 'grid':   # where a grid's cell table is: the cells are compared as a table of their own
+                    e1, e2 = e1[:36] + bytes(4) + e1[40:], e2[:36] + bytes(4) + e2[40:]
                 if e1 != e2:
                     print('FAIL %s %s %d: fields differ' % (f, name, i))
                     bad += 1
+        nv = nav_read(readb(game_file(a.game, f))) if f == 'winvhe' else None
+        if isinstance(nv, dict):
+            try:
+                same = long_range(h, nv) == long_range(mh, nv)
+            except struct.error:
+                same = False
+            if not same:
+                print("FAIL winvhe: grid 0's long-range tables differ from the edited header's")
+                bad += 1
         print('%s: built %d bytes, xxh64 %016x; data %d + %d bytes in %d pieces' % (
             f, len(h), xxh64(h), gsize[f], sum(n for _, n, *_ in layout[f]), len(layout[f])))
     for path in a.coli or ():

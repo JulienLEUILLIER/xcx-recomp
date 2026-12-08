@@ -555,6 +555,33 @@ BdatId *mod_ids_of(const char *mod, int *n) {
     return out;
 }
 
+int mod_ids_regions(ModIdRegion *out, int cap) {
+    ids_refresh();
+    plat_mutex_lock(&ids_lock);
+    int n = 0;
+    for (int i = 0; i < ids_nman; i++)
+        for (int k = 0; k < ids_man[i].nplaces && n < cap; k++) {
+            const ModIdPlace *p = &ids_man[i].places[k];
+            uint32_t num = p->fixed;
+            for (int d = 0; d < ids_man[i].n && num == UINT32_MAX; d++) {
+                const ModIdDecl *e = &ids_man[i].decls[d];
+                if (e->kind == BDAT_ID_REGION && !strcmp(e->name, p->name)) {
+                    if (ids_nums[i][d] == UINT32_MAX) break;   // it got no number: not a region of the game's
+                    num = ids_nums[i][d];
+                }
+            }
+            if (num == UINT32_MAX) continue;
+            ModIdRegion *r = &out[n++];
+            r->number = num;
+            snprintf(r->mod, sizeof r->mod, "%s", ids_man[i].id);
+            snprintf(r->name, sizeof r->name, "%s", p->name);
+            snprintf(r->spot, sizeof r->spot, "%s", p->spot);
+            r->before = p->before;
+        }
+    plat_mutex_unlock(&ids_lock);
+    return n;
+}
+
 int mod_ids_moved(const char *mod, uint32_t kinds) {
     ids_refresh();
     plat_mutex_lock(&ids_lock);

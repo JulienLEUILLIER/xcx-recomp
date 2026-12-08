@@ -153,6 +153,8 @@ static int at_title = 1;
 static uint32_t world_loads;
 int romfs_mods_at_title(void) { return at_title; }
 uint32_t romfs_mods_world_loads(void) { return world_loads; }
+uint32_t romfs_mods_scene(void) { return world_loads * 2 + (at_title ? 1u : 0u); }
+void romfs_mods_load_started(void) { at_title = 1; }
 
 // The guest addresses mod_state.c reads: the game data pointer, the region pointer and the leader's position, in one
 // mapping at their real addresses; the game data and the region object are host memory they point to.
@@ -220,6 +222,13 @@ int main(int argc, char **argv) {
             printf("reward %llu\n", (unsigned long long)w);
             claim_word = (uint32_t)u2 | 0x100;   // the word at the store's address, apart from the tested word
             printf("claim %llu\n", (unsigned long long)mod_reward_claim(u2 | 4, (uint64_t)(uintptr_t)&claim_word));
+        } else if (!strcmp(cmd, "cflag") && sscanf(line, "%*s %lu", &u1) == 1) {
+            printf("cflag %llu\n", (unsigned long long)mod_collect_flag(u1));
+        } else if (!strcmp(cmd, "cgame") && sscanf(line, "%*s %lu", &u1) == 1) {
+            printf("cgame %llu %llu\n", (unsigned long long)mod_collect_flag_game_only(u1),
+                   (unsigned long long)mod_collect_reward_flag_game_only(u1));
+        } else if (!strcmp(cmd, "creward") && sscanf(line, "%*s %lu", &u1) == 1) {
+            printf("creward %llu\n", (unsigned long long)mod_collect_reward_flag(u1));
         } else if (!strcmp(cmd, "written") && sscanf(line, "%*s %127s", a) == 1) {
             mod_state_slot_written(a);
         } else if (!strcmp(cmd, "commit")) {
@@ -230,6 +239,8 @@ int main(int argc, char **argv) {
         } else if (!strcmp(cmd, "time") && sscanf(line, "%*s %lu", &u1) == 1) {
             *(uint64_t *)(uintptr_t)GAMEDATA_PTR = (uint64_t)(uintptr_t)gamedata;
             memcpy(gamedata + GD_SAVE_TIME, &(uint32_t){(uint32_t)u1}, 4);
+        } else if (!strcmp(cmd, "menuload")) {   // the in-game menu's Load request ended with a save loaded
+            mod_state_menu_load();
         } else if (!strcmp(cmd, "title")) {
             at_title = 1;
         } else if (!strcmp(cmd, "world")) {
@@ -266,6 +277,12 @@ int main(int argc, char **argv) {
             char o[64] = "-";
             int ok = mod_state_feature(a, o, sizeof o);
             printf("feature %d %s\n", ok, o);
+        } else if (!strcmp(cmd, "places")) {   // the regions' places in the lists (mod_ids_regions)
+            ModIdRegion r[64];
+            int n = mod_ids_regions(r, 64);
+            for (int i = 0; i < n; i++)
+                printf("place %u %s %s %s %s\n", r[i].number, r[i].mod, r[i].name,
+                       r[i].spot[0] ? (r[i].before ? "before" : "after") : "-", r[i].spot[0] ? r[i].spot : "-");
         } else if (!strcmp(cmd, "loads")) {
             printf("loads %u %d\n", mod_state_loads(), mod_state_current());
         } else if (!strcmp(cmd, "pos")) {

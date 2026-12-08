@@ -20,11 +20,12 @@ A game-file mod comes from its author's page as a zip or RAR (installer/archive.
 romfs/<path>, or romfs/mod/<path> for mods made for the XCXDE mod loader, possibly inside top folders
 (atmosphere/contents/<title id>/romfs). exefs/ (Switch code) is not used. An archive without a romfs folder is read
 by installer/mod_layout.py, which finds the game's folders in it by the install's own game files and says what it
-will install; the window shows that before anything is written. A library download must match the library's size and
-SHA-256 before anything is unpacked. Some sites allow downloads only from their own page ("download": "manual" in
-the index): the player downloads the file there and picks it, and the same size and SHA-256 check applies. A mod
-unpacked into mods/ by hand in any of those layouts is moved to mods/<id>/romfs the next time the mods are listed
-(normalise).
+will install; the window shows that before anything is written. The files the game reads from the mod's own folder
+(mod.json, cheats/: mod_layout.MOD_ROOT) go to mods/<id>/ beside romfs/, from beside the archive's romfs folder. A
+library download must match the library's size and SHA-256 before anything is unpacked. Some sites allow downloads
+only from their own page ("download": "manual" in the index): the player downloads the file there and picks it, and
+the same size and SHA-256 check applies. A mod unpacked into mods/ by hand in any of those layouts is moved to
+mods/<id>/romfs the next time the mods are listed (normalise).
 
 A library entry may come in parts ("parts" in the index): a full version and optional pieces, each its own file, as
 mods on Nexus Mods often do. Each part the player installs is a mod of its own, <entry id>.<part id>, so it switches
@@ -158,8 +159,9 @@ LISTS = {'romfs': 'romfs-enabled.txt', 'lua': 'enabled.txt'}
 # A player unpacks a mod's download into mods/ as it comes: a folder named after the mod ("Unburger Patch"), the
 # Switch SD card layout (atmosphere/contents/<title id>/romfs, <title id>/romfs, contents/<title id>/romfs) or a bare
 # romfs/. normalise moves each such folder to mods/<id>/romfs, the one layout the game reads, and names every folder
-# it leaves alone with the reason. runtime/mod_library.c, normalise, does the same when the F1 Mods tab reads the
-# folder; the two follow the same rules, so either one's result looks the same to the other.
+# it leaves alone with the reason. What the game reads from the mod's own folder (mod_layout.MOD_ROOT) moves from
+# beside the romfs folder to mods/<id>/ with it. runtime/mod_library.c, normalise, does the same when the F1 Mods tab
+# reads the folder; the two follow the same rules, so either one's result looks the same to the other.
 
 TITLE_ID = mod_layout.TITLE_ID   # Xenoblade Chronicles X: Definitive Edition
 SEARCH_DEPTH = 4                  # folders below the top one in which a romfs folder is looked for
@@ -226,6 +228,30 @@ def has_cheats(folder):
     return any((folder / where).is_dir() for where in CHEAT_PLACES)
 
 
+def is_link(path):
+    """A symbolic link, or on Windows a junction: lift_root_files moves neither, as runtime/mod_library.c reads both
+    as PLAT_FS_LINK (there any reparse point is one, a cloud placeholder file too)."""
+    return path.is_symlink() or getattr(path, 'is_junction', lambda: False)()
+
+
+def lift_root_files(old, final):
+    """Moves what the game reads from a mod's own folder (mod_layout.MOD_ROOT: mod.json, cheats/) from old, the folder
+    that holds the mod's romfs folder, to final, the mod's folder (old itself: a name in another case gets the game's
+    spelling), where nothing of that name is yet. Names match in any case (the exact spelling first, else the first in
+    sorted order). Runs before the romfs folder moves (and, for a folder named after the mod, before it is renamed),
+    so a failed move (an OSError) leaves the romfs folder where the next listing finds it again and retries."""
+    names = sorted(p.name for p in old.iterdir())
+    for entry in mod_layout.MOD_ROOT:
+        want = entry.rstrip('/')
+        name = want if want in names else next((n for n in names if n.lower() == want), None)
+        if name is None:
+            continue
+        src, dst = old / name, final / want
+        kind_ok = src.is_dir() if entry.endswith('/') else src.is_file()
+        if kind_ok and not is_link(src) and not (dst.exists() or dst.is_symlink()):
+            os.replace(src, dst)
+
+
 def normalise(root):
     """Moves the mods put in root by hand to root/<id>/romfs. Returns [(catalog id, params)]: a 'mods.moved' line for
     each folder moved, a 'mods.skip_*' line for each one left alone."""
@@ -278,8 +304,10 @@ def normalise(root):
             elif generic:                         # atmosphere/..., contents/..., <title id>/...: kept whole inside
                 final.mkdir()
                 os.replace(top, final / name)
+                lift_root_files(final.joinpath(*rel[:-1]), final)
                 os.replace(final.joinpath(*rel), final / 'romfs')
             else:                                 # a folder named after the mod
+                lift_root_files(top.joinpath(*rel[1:-1]), top)   # before the rename, so a failure keeps the name
                 if mid != name:
                     os.replace(top, final)
                 if rel[1:] != ('romfs',):
@@ -514,19 +542,22 @@ def preview(dest, path, top=None, layout=None):
         p = mod_layout.plan(members, GamePaths.of_install(dest), top)
     except (archive.ArchiveError, mod_layout.LayoutError) as e:
         raise ModError(e.id, **e.params) from e
-    if sum(m.size for m in members if m.name in p.files) > UNPACK_LIMIT:
+    if sum(m.size for m in members if m.name in p.files or m.name in p.root_files) > UNPACK_LIMIT:
         raise ModError('mods.zip_too_big')
     return p
 
 
 def unpack_romfs(path, folder, dest=None, plan=None, layout=None):
-    """Unpacks an archive's game files into folder/romfs/ by plan (default: preview's against dest); folder exists
-    and holds no romfs/ yet. Returns the number of files."""
+    """Unpacks an archive's game files into folder/romfs/ by plan (default: preview's against dest), and the files
+    the game reads from the mod's own folder (mod.json, cheats/) into folder; folder exists and is empty. Returns the
+    number of files."""
     p = plan or preview(dest or folder, path, layout=layout)
+    picks = {name: 'romfs/' + g for name, g in p.files.items()}
+    picks.update(p.root_files)
     try:
         if archive.kind_of(path) == 'rar' and layout is None:
             layout = setup_layout()
-        return archive.extract(path, layout, p.files, Path(folder) / 'romfs', UNPACK_LIMIT)
+        return archive.extract(path, layout, picks, Path(folder), UNPACK_LIMIT)
     except archive.ArchiveError as e:
         raise ModError(e.id, **e.params) from e
 

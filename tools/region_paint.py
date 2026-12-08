@@ -24,6 +24,7 @@ Masks read 8-bit PGM/PPM files as they are, and other images (PNG...) through Pi
 import argparse
 import json
 import math
+import os
 import sys
 
 
@@ -100,6 +101,10 @@ def runs_of(cells):
 
 def write(path, grid, cells):
     runs = runs_of(cells)
+    # A mod's paint file usually goes to romfs/zone/zone0001/land.json in a fresh mod folder: create missing folders.
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write('{"size": [%d, %d], "runs": [\n' % (grid.w, grid.h))
         f.write(',\n'.join(json.dumps(r) for r in runs))

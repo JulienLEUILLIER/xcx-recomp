@@ -58,6 +58,13 @@ TESTS = [
     (['tests/menu/test_validation.py', '-v'], BOTH, [], 'menu validation rejections'),
     (['tests/menu/load_menu_check.py'], LINUX, [], "the Load menu hooks on synthetic memory (it maps memory at the "
      "game's addresses: POSIX only)"),
+    (['tests/online_route_test.py', '-v'], BOTH, [], "the Online routing table and the co-op add-on registration"),
+    (['tests/session_answers_test.py', '-v'], BOTH, [], "the answer table for the game's online checks"),
+    (['tests/party_slots_test.py', '-v'], BOTH, [], 'party entries held by a co-op add-on'),
+    (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
+     "native screen hooks (#419-#422)"),
+    (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
+    (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
 ]
 
 # (test, the OSes it is left out on, why)
@@ -80,7 +87,7 @@ LEFT_OUT = [
     ('tests/cfg_rows_test.py, changelog_test.py, dev_build_test.py, emit_cache_test.py, release_tools_test.py, '
      'run_game_test.py, test_hooks_gate_test.py', BOTH, 'run by Content guard'),
     ('tests/hook_sites_test.py, mod_state_test.py, cheats_state_test.py, cheats_registers_test.py, '
-     'region_layout_test.py, region_sets_test.py', BOTH,
+     'region_layout_test.py, region_sets_test.py, region_order_test.py, minimap_tiles_test.py', BOTH,
      'run by Mod manager tests'),
     ('tests/shader_census_test.py', BOTH, 'run by Shader census tests (it needs lz4)'),
     ('tests/map_overlay_test.py', BOTH, 'run by Map pieces tests'),

@@ -74,10 +74,56 @@ which the objects' loading and lookups use in place of any row of the game's, an
 - **The files**, in `gimmick/<number>/`, each optional: `arrangement_itempopdata.gimk` (collection points),
   `arrangement_tboxpopdata.gimk` (treasure boxes), `arrangement_sepopdata.gimk` (sounds) and
   `arrangement_locationdata.gimk` (locations). Their layout is the game's. They are looked for among the
-  enabled mods' loose files; the log says so when a set has none.
+  enabled mods' loose files; the log says so when a set has none. Instead of a whole file a mod may give only its
+  records, as JSON in a folder named after the file (`gimmick/<number>/arrangement_itempopdata/<any>.json`,
+  [placement-files.md](placement-files.md)): they are put on an empty file of that kind, and several mods' records for
+  one set are combined, as are two mods' whole copies of one file. A collection point's record gives `zone`, the zone
+  of the item list its label is a row of (without it the label carries the set's number, which needs a
+  `FLD_Litemlist<number>` table of the mod's own):
+
+```json
+{
+  "records": [
+    { "label": "LI_A001", "zone": 1501, "x": -6310.0, "y": 2.5, "z": 7840.0, "size": [1, 0.1, 0], "kind": 1, "type": 4 }
+  ]
+}
+```
 
 A collection point's items come from the list its label names (`FLD_Litemlist<zone>`, with the zone beside the label),
 so they don't depend on the region.
+
+## Placing a region in the lists
+
+By default a mod region's row comes after the game's regions (before Mira on Region Intel, after Skell on Map
+Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighbor instead, with `"after"` or
+`"before"`:
+
+```json
+"regions": [ { "name": "ashen-shoal", "id": 24, "after": "cauldros" },
+             { "name": "ashen-reef", "id": 25, "after": "ashen-shoal" } ]
+```
+
+- The neighbor is a game region: `primordia`, `noctilum`, `oblivia`, `sylvalum`, `cauldros`, `industrial-district`,
+  `commercial-district`, `residential-district`, `undeveloped-area`, `administrative-district`, `armory-alley`
+  (Map Shortcuts' NLA Armory Alley), `blade-barracks`; or a region of the same mod by its name; or another mod's
+  region as `"<mod id>/<name>"`. A game region's name wins over a region of the mod with the same name, and a region
+  whose name has a `/` is named with its mod id in front. The value is a string of at most 159 bytes, without quotes,
+  backslashes or spaces at its ends; any other value is left out (the log says so) and the rest of `mod.json` is read
+  as usual. With both keys the last usable one counts; `""` is the same as none.
+- Regions that name the same neighbor go in the Mods tab's priority order (highest first) and, within one mod, in
+  `mod.json` order: `after` ones below the neighbor, `before` ones above it. A region placed next to a mod region goes
+  right beside it, and the regions placed next to that one come along with it. So mods that know nothing of each other
+  still get one order, the same on every start.
+- A panel that doesn't show the neighbor (the FrontierNav tab shows the five continents only, Map Shortcuts has no
+  districts) puts the region after the nearest game region before it in the list above that the panel does show, else
+  before the nearest one after it.
+- A region without a neighbor goes at the end in priority order, and so does one whose neighbor isn't found (no such
+  region, or a mod that is off); the regions no `mod.json` names come after them, by region id. Regions placed
+  next to each other in a circle, and the regions placed next to those, come last. The log says why for each.
+- Each panel lists the game's regions in its own order (the Map tab's Region Intel has BLADE Barracks and the
+  Administrative District before the other districts); a region goes beside its neighbor wherever that panel has it.
+- The Survey Reward List's extra pages, the Segments tab's region list and the Enemy Index's "Region Found"
+  checkboxes follow the same order.
 
 ## What the game then does
 
@@ -90,20 +136,50 @@ so they don't depend on the region.
   game's total is the plain mean of the regions' rates, so a small region weighs as much as a continent).
 - **Survey Reward List**: a page per mod region with rewards, after the game's pages.
 - **Region Intel** (hold ZL on the map; the Segments, Map and FrontierNav tabs) and **Map Shortcuts** (X on the map):
-  a row or entry for each mod region, in id order (on the Segments tab before Mira's row); on the Map tab with the
+  a row or entry for each mod region, where "Placing a region in the lists" puts it (on the Segments tab before Mira's
+  row); on the Map tab with the
   region's mission count.
 - **Enemy Index**: a region with a `BTL_EnBookZone` row gets a checkbox in the filter's "Region Found" section,
   labeled with its `FLD_FieldNameList` name (the name its enemies show as "Region Found" in their info), before
-  "Other", in id order; "Other" no longer lists that region's enemies. The section scrolls, so there is no cap.
+  "Other", in the lists' order; "Other" no longer lists that region's enemies. The section scrolls, so there is no cap.
 - **Region Discovered** banner, wrecks, data probes and the survey reward pop-up work in the region as in the game's
   own. Wrecks a mod adds to a continent's own files are there while that continent's objects are loaded (see Limits).
   A continent's enemies spawn only while the party is on that continent's cells; those already spawned stay when it
   walks into the region ([mod-enemies.md](mod-enemies.md), "Where it spawns").
 
+## The minimap's picture
+
+The field minimap (on foot, in a Skell and in flight alike) draws 256 x 256 pixel tiles of 2 m from a fixed corner
+at (-9984, -9984): the tile under a spot is column `floor((x + 9984) / 512)`, row `floor((z + 9984) / 512)` (north is
+-z). The game's grid is 39 x 39 cells, so past its world map the minimap is an empty disc. A mod draws its land on the
+minimap with tiles of its own, outside its RomFS:
+
+    <mod>/minimap/<col>_<row>.dds      decimal column and row, e.g. minimap/99_12.dds
+
+The folder's name is `minimap` in lowercase (Linux tells cases apart); the `.dds` may be in any case. Each is a 256 x
+256 BC7 DDS (DX10 header, `BC7_UNORM` or `BC7_UNORM_SRGB`, or the `BC7U` FourCC) with all 9 mips; any other file named
+`.dds` is left out with a log line saying why. The game's own tiles are one color (16, 88, 120) on transparency: the
+land's fill faint, contour lines stronger, the coastline almost opaque.
+
+While an enabled mod has tiles, the runtime serves `ui/seg/minimap01.seg` (the grid: a flag per cell that has a
+picture) grown to the largest column and row a tile needs, the game's cells keeping their flags, and for each mod tile
+`ui/image/minimap01_<col><row>.wilay`, made from a game tile's header with the mod's blocks as its texture, under
+`<profile>/minimap-tiles/`. A tile over one of the game's cells replaces the game's picture there. A cell that two
+mods ship belongs to the higher mod in `romfs-enabled.txt` (the log names the one left out). A tile wins over any mod's
+whole copy of that cell's `.wilay`, a higher mod's too, as map pieces win over a whole map file: a whole copy can't be
+combined with tiles. A mod that ships its own `minimap01.seg` has it grown instead of the game's, when it is a grid.
+Without mod tiles nothing is served and the game reads its own files.
+
+The game reads the grid when a field loads and keeps it. Tiles that change with the mods (a mod turned on or off in
+the Mods tab) are sure to show from the next field load; until then a cell the old grid flagged and no mod has any
+more gets a blank tile (the game tile's file with every block zero, which draws nothing), so the game never asks for a
+file that isn't there (a flagged cell with no file stops it with a crash). A DDS edited while the game runs is read
+again when the mods change or at the next start.
+
 ## Setting
 
 `region_tables` in `xcx.ini`, or `XCX_REGION_TABLES`: `1` (default) on, `0` off. Off, a mod's `SEG_TerminalZone<id>`
-is not looked for and the game runs as without this feature. Read once a boot.
+is not looked for, the minimap's tiles aren't served, and the game runs as without this feature. Read once a boot.
 
 ## How it works
 
@@ -170,6 +246,15 @@ game.
 - Region sets: one more table lookup per mod region once a boot, 1620 bytes per set, and four checks for a mod's file
   once a boot and whenever a set is about to be loaded. A collection point's update makes one or two short calls into
   the runtime, with or without sets.
+- Minimap tiles: every RomFS open and archive lookup compares its path with the minimap's (a short lowercase copy and
+  two compares). A minimap path also takes a lock; while the grid for the enabled mods isn't made yet it looks for a
+  mod's copy of the grid first. With mod tiles, the first minimap lookup after start-up or a change of the mods lists
+  the mods' `minimap` folders and reads each tile's DDS header (on Windows tens of microseconds a file, so about 0.25
+  s at the most, 8192 tiles) and makes the grid (2 to 6 ms in our runs with one to five tiles, the game's grid, a tile
+  read from its archive and the blank tile included); a tile's file is made when the game first asks for it (a 90 KB
+  read, the texture laid out, a write without a flush: 1 to 2.5 ms). Memory: 200 KB for the cell index and 200 KB for
+  the game's and the flagged cells once a mod has tiles, 1.1 KB per tile; none without. Files written: the grid (a few
+  KB) and 92 KB per tile, each generation of the mods under names of its own, cleared at the next start.
 - Enemy Index, with mod regions: when the filter first opens, one table lookup and a cell read per `BTL_EnBookZone`
   row, once a boot; while the list is filtered, a checked mod region box costs one cell read per enemy, as the game's
   own region boxes.
@@ -189,15 +274,16 @@ game.
 - A mod region without a set (and without a row of the game's: 23 has an empty one) loads nothing and keeps the last
   two regions' objects loaded. Collection points among them don't appear there.
 - Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs takes
-  effect at the next start (as its data tables do).
+  effect at the next start (as its data tables do). So is their order in the lists: a change of the Mods tab's
+  priority or of a `mod.json` takes effect at the next start.
 - The minimap outlines a hexagon only while the player is in that hexagon's region (the region map decides, cell by
   cell), as for the game's regions; paint a region's cells to match its hexagons.
 - The Segments tab's region list holds 24 entries (the five continents and 19 mod regions): it lives inside the map
   screen's object, whose fields after it are used throughout the map code. Mod regions past the 19th have no hexagons
   drawn there (their survey rate, rewards and panel rows are unaffected); the log says so once.
 - Region Intel (Segments, Map and FrontierNav tabs) and Map Shortcuts have rows for as many mod regions as fit on the
-  screen with the panel at half size or more (25 to 27 in each). Mod regions go in id order; one past that is left out
-  of the panel, and the log says so once.
+  screen with the panel at half size or more (25 to 27 in each). One past that (the bottom of the list, see "Placing a
+  region in the lists") is left out of the panel, and the log says so once.
 - A mod's own copy of one of the three panel layouts that brings region rows of its own (more rows than the game's) is
   not used: the rows are made from the game's copy instead, so two region mods never clash on that file (only when
   no layout can be made from the game's copy does the game read the mod's copy as it is; the log says so). A copy
@@ -205,5 +291,12 @@ game.
 - Regions 0 and 20 get no Enemy Index checkbox: 0 most likely means "no zone", and the story and add-on bosses share
   20, so their enemies stay under "Other". Only a mod region gets one: a `BTL_EnBookZone` row for a zone without
   hexagons changes nothing.
+- Minimap tiles: rows stay below 100 and columns below 1000, since a tile's file name is its column and row written
+  together and two cells would share one name past that: the grid reaches about 41 km south of Mira's center and about
+  500 km east of it. Nothing covers z below -9984 (north of the game's map), where a row would be negative. The map
+  screen (Y) is a different picture and isn't changed.
+- The Mods tab lists a mod with a `romfs` folder or a `mod.ini`, so a mod of minimap tiles alone needs one of them
+  (an empty `romfs` folder will do). The Setup's Add zip keeps only a mod's RomFS files, so a mod's `minimap` folder
+  is copied into the mods folder by hand.
 - A region whose hexagons the game can't find (no `SEG_TerminalZone<id>`) is not a mod region, even if other tables
   name it.

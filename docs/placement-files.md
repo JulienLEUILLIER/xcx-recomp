@@ -60,9 +60,15 @@ Records by label, for files whose labels are names (all but the enemy spawn file
   one with the name put in (a 20-byte entry keeps its zone). Another object with that label adds another record
   under it.
 - Fields: `x`, `y`, `z`; `rx`, `ry`, `rz`; `size` (one number: the first size; a list of three: all of them);
-  `kind` (the u32 at +48); `type` (the u32 at +44); `like`; `index`. A key it doesn't know is an error, so a typo
-  doesn't pass unseen. Positions, rotations and sizes are numbers a 32-bit float holds; `kind` and `type` are whole
-  numbers from 0; a label is 1 to 16 printable ASCII characters.
+  `kind` (the u32 at +48); `type` (the u32 at +44); `like`; `index`; `zone` (below). A key it doesn't know is an
+  error, so a typo doesn't pass unseen. Positions, rotations and sizes are numbers a 32-bit float holds; `kind`,
+  `type` and `zone` are whole numbers from 0; a label is 1 to 16 printable ASCII characters.
+
+`zone` is for a new label in the NPC and collection point files, whose 20-byte labels end in a zone: the zone whose
+list the label is a row of (`FLD_Litemlist<zone>` for a collection point's items). Without it a new label keeps the
+zone of the entry it copies, or in a file with no labels gets the number of the file's folder. It is refused on a
+label the file has (its zone stays), in a file of 16-byte labels, and on a later record of a new label that gives
+another zone than the label has.
 
 Spawn groups, for the enemy spawn file (`arrangement_enemypopdata/<any>.json`):
 
@@ -97,29 +103,38 @@ other files are still read. Records that can't be put on (a new label without a 
 doesn't have, a `like` past the file's end) leave out all of that mod's records, with a line; its whole copy, if it
 ships one, is still combined, and so is every other mod's.
 
-### An empty base (mod zones)
+### An empty base (mod zones, region sets)
 
-A zone a mod adds has no game files, so where no mod ships a placement file the zone's engine serves an empty one:
-the 'SPT ' header, a GIMK section with no records and a label section of the file's magic with no entries. Its entry
-size comes from the magic: 20 for 'GMNP' and 'GMIP', 152 for 'GMEP', 16 for the others. JSON records go on it as on
-any other file, but with nothing to copy a new record is the fields given on zeros, so it needs `x`, `y`, `z`, `size`
-as a list of three, `kind` and `type`; one without them is refused with the reason. A new label is its name on zeros;
-a 20-byte one then carries the zone, the number of the file's `gimmick/<zone>` folder, at +16. A spawn group in an
-enemy spawn file with no groups starts as zeros; it needs `enemies` and `count` (`like` is not given), and its points
-need the same fields as a new record. Zeros are not enough for it to appear: word 30 at 0 is needed but its other
-words matter too, and a group of zeros never spawns. Give it the words a self-spawning field group has, for example
-those of an ordinary group of Primordia's: `"words": {"7": 2, "11": 1, "15": 4, "29": 1, "36": 1}` (word 15 is 6, 8
-or 10 in many groups). What each of these words does on its own is not known yet. The same holds for the points
-of a group in an enemy spawn file that has groups but no records: with no point to copy they are the fields given on
-zeros.
+A zone a mod adds, and a mod region's own set ([regions.md](regions.md), "Region sets"), have no game files, so their
+maker gives an empty one in place of the game's copy (`bdat_gimk_empty`), for whenever a combine runs (one mod's JSON
+records, or two mods' whole copies): the 'SPT ' header, a GIMK section with no records and a label section of the file's
+magic with no entries. Its entry size comes from the magic: 20 for 'GMNP' and 'GMIP', 152 for 'GMEP', 16 for the others.
+JSON records go on it as on any other file, but with nothing to copy a new record is the fields given on zeros, so it
+needs `x`, `y`, `z`, `size` as a list of three, `kind` and `type`; one without them is refused with the reason. A new
+label is its name on zeros; a 20-byte one then carries the zone, the number of the file's `gimmick/<zone>` folder, at
++16, unless the record gives `zone`. A region set's folder is the set's number, not a zone, so its collection points
+give `zone`: the zone whose item list their labels are rows of. A spawn group in an enemy spawn file with no groups
+starts as zeros; it needs `enemies` and `count` (`like` is not given), and its points need the same fields as a new
+record. Zeros are not enough for it to appear: word 30 at 0 is needed but its other words matter too, and a group of
+zeros never spawns. Give it the words a self-spawning field group has, for example those of an ordinary group of
+Primordia's: `"words": {"7": 2, "11": 1, "15": 4, "29": 1, "36": 1}` (word 15 is 6, 8 or 10 in many groups). What each
+of these words does on its own is not known yet. The same holds for the points of a group in an enemy spawn file that
+has groups but no records: with no point to copy they are the fields given on zeros.
 
 A base with no records is not numbered (see "How copies combine"), so the instance ids (+0) of a mod zone's sound
 file are kept as given, never renumbered: a whole copy gives each of its records an id of its own, or none (0) in
 all of them. JSON records clear +0, so on an empty base they all get 0.
 
-A file the game doesn't have (a new mod zone's) is combined onto the base the zone's maker gives for it
-(`bdat_merge_set_gimk_base`): an empty file of the kind's layout, its labels' magic giving their size. With no such
-base it is not combined.
+A file the game doesn't have is combined onto the base its folder's maker gives for it
+(`bdat_merge_add_gimk_base`; the log says "no game copy; an empty base"): an empty file of the kind's layout, its
+labels' magic giving their size. The region sets give one for the four kinds a set holds, in the folder of every set
+a region names; the list has room for other makers of new folders. Any other file the game doesn't have is not
+combined. Two mods' whole copies of such a file combine onto the base, so every label of each is kept (as
+labels a mod adds); a sound file's ids are then kept as each copy gives them. When such a file has no mod's whole
+copy and can't be combined (every record refused, a JSON file that can't be read, the combined file can't be
+written), the base itself is served, with the reason in the log and the Mods tab: no objects of that kind, rather than
+a file the game was told exists and can't open. Only when the base can't be written to the profile either is the file
+missing.
 
 ## How copies combine
 
@@ -144,7 +159,8 @@ data tables are row by row:
 
 A single mod's whole copy, with no JSON, is used as it is. When nothing can be combined (the game's file can't be
 read, a mod's file can't be read, no copy is left, the profile can't be written), the highest mod's whole copy is
-used, else the game's own, and the log and the Mods tab say why.
+used, else the game's own (a file the game lacks: its empty base, see "An empty base"), and the log and the Mods tab
+say why.
 
 ## Cost
 
