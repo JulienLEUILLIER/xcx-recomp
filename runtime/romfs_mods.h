@@ -26,6 +26,7 @@ int romfs_mod_file(const char *path, char *out, size_t cap);
 // title.
 int romfs_mods_at_title(void);
 uint32_t romfs_mods_world_loads(void);
+int rt_world_loaded(void);   // 1 in the world after the title screen; 0 at the title and before either
 uint32_t romfs_mods_scene(void);   // both in one read: romfs_mods_world_loads() * 2 + romfs_mods_at_title()
 // A save loaded from the in-game menu: the next world files are a new load of the world, as after the title.
 void romfs_mods_load_started(void);

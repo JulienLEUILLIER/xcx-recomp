@@ -234,6 +234,15 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                            "the glow, for a clearer picture (above all with HDR on); Strong makes it half again as big, "
                            "Intense twice, a dreamier look; Off removes it. Applies at once.",
     [UI_MENU_BLOOM_ORIGINAL] = "Original", [UI_MENU_BLOOM_SOFT] = "Soft", [UI_MENU_BLOOM_STRONG] = "Strong", [UI_MENU_BLOOM_INTENSE] = "Intense",
+    [UI_MENU_SIM_ONLINE_GROUP] = "Online",
+    [UI_MENU_SIM_ONLINE] = "Online mode",
+    [UI_MENU_SIM_ONLINE_DESC] = "Simulated: online play with no server. Connect to Server (Online in the main "
+                                "menu) joins a squad that lives on this computer. Off: online play as the "
+                                "game ships, which can't connect. Co-op (play with real players) and Hybrid "
+                                "(your division simulated, friends and private squads real) are coming with the "
+                                "co-op add-on; until then they run as Simulated. Takes effect at the next start.",
+    [UI_MENU_ONLINE_OFF] = "Off", [UI_MENU_ONLINE_SIMULATED] = "Simulated", [UI_MENU_ONLINE_COOP] = "Co-op",
+    [UI_MENU_ONLINE_HYBRID] = "Hybrid", [UI_MENU_ONLINE_SOON] = "Coming soon",
     [UI_MENU_GRASS] = "Grass distance",
     [UI_MENU_GRASS_DESC] = "How far from the camera grass loads and is drawn. Original keeps the game's ranges (10 to 90 m "
                            "per grass layer); higher values multiply them, so grass appears further away and its denser "
@@ -810,6 +819,14 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                            "игры; «Мягкое» вдвое слабее, чище (особенно с HDR); «Сильное» в полтора раза ярче, "
                            "«Интенсивное» вдвое; «Выкл.» убирает. Применяется сразу.",
     [UI_MENU_BLOOM_ORIGINAL] = "Как в игре", [UI_MENU_BLOOM_SOFT] = "Мягкое", [UI_MENU_BLOOM_STRONG] = "Сильное", [UI_MENU_BLOOM_INTENSE] = "Интенсивное",
+    [UI_MENU_SIM_ONLINE_GROUP] = "Онлайн",
+    [UI_MENU_SIM_ONLINE] = "Онлайн-режим",
+    [UI_MENU_SIM_ONLINE_DESC] = "«Имитация»: онлайн без сервера, отряд живёт на этом компьютере. «Выкл.»: онлайн как "
+                                "в игре, без подключения. «Совместная игра» и «Гибрид» появятся с дополнением для совместной "
+                                "игры, пока работают как «Имитация». Вступает в силу после перезапуска.",
+    [UI_MENU_ONLINE_OFF] = "Выкл.", [UI_MENU_ONLINE_SIMULATED] = "Имитация",
+    [UI_MENU_ONLINE_COOP] = "Совместная игра", [UI_MENU_ONLINE_HYBRID] = "Гибрид",
+    [UI_MENU_ONLINE_SOON] = "Скоро",
     [UI_MENU_GRASS] = "Дальность травы",
     [UI_MENU_GRASS_DESC] = "Как далеко от камеры загружается и рисуется трава. «Как в игре» оставляет дальность игры "
                            "(от 10 до 90 м для каждого слоя травы); большие значения умножают её, и трава появляется "
@@ -1371,6 +1388,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS] = "战斗结算",
     [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
+    [UI_MENU_SIM_ONLINE_GROUP] = "在线",
+    [UI_MENU_SIM_ONLINE] = "在线模式",
+    [UI_MENU_SIM_ONLINE_DESC] = "模拟：无需服务器的在线游玩。“连接到服务器”（主菜单中的“在线”）会加入一个只存在于本机的小队。关：游戏原本的在线功能，无法连接。联机（与真实玩家一起游玩）和混合（所属军团小队为模拟，好友和私人小队为真人）将随联机插件推出，在此之前按模拟运行。重启后生效。",
+    [UI_MENU_ONLINE_OFF] = "关", [UI_MENU_ONLINE_SIMULATED] = "模拟", [UI_MENU_ONLINE_COOP] = "联机",
+    [UI_MENU_ONLINE_HYBRID] = "混合", [UI_MENU_ONLINE_SOON] = "即将推出",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
     [UI_MENU_MOTION] = "体感控制",
