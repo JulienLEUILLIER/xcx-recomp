@@ -654,11 +654,11 @@ static int rank_of(const char *host) {
 static uint32_t moved_kinds(const char *key) { return is_raster(key) ? 1u << BDAT_ID_REGION : MOD_IDS_ANY; }
 
 static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches);
-static int lookup(const char *key, char *out, size_t cap, const char *mount) {
+static int lookup_mods(const char *key, char *out, size_t cap, const char *mount) {
     return lookup_from(key, out, cap, mount, 1);
 }
 
-// lookup; patches 0: not through a file patch of key (the raster's, when it couldn't be served)
+// lookup_mods; patches 0: not through a file patch of key (the raster's, when it couldn't be served)
 static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches) {
     if (mount && out && is_table(key)) note_table(key, mount);   // the game reading a data table
     plat_mutex_lock_shared(&lock);
@@ -778,6 +778,28 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
     return served != NULL;
 }
 
+// lookup_mods, except for the text file simulated online puts its own lines in (sim_text.c): made once per run from the
+// copy the game would otherwise read (a mod's or the mods' merge, else the game's own) and served in its place.
+static int lookup(const char *key, char *out, size_t cap, const char *mount) {
+    if (!sim_text_wanted(key)) return lookup_mods(key, out, cap, mount);
+    static PlatMutex sim_lock = PLAT_MUTEX_INIT;
+    static char served[ROMFS_MOD_PATH_CAP];
+    static int state;   // 0 not made yet, 1 made, -1 failed (the usual copy is served)
+    // Asked only whether a file stands in for the game's: ours does, unless making it failed.
+    if (!mount || !out) return __atomic_load_n(&state, __ATOMIC_RELAXED) >= 0 || lookup_mods(key, out, cap, mount);
+    plat_mutex_lock(&sim_lock);
+    if (!state) {
+        char base[ROMFS_MOD_PATH_CAP];
+        int has = lookup_mods(key, base, sizeof base, mount);
+        __atomic_store_n(&state, sim_text_serve(key, mount, has ? base : NULL, served, sizeof served) ? 1 : -1,
+                         __ATOMIC_RELAXED);
+    }
+    int ok = state > 0 && strlen(served) < cap;
+    if (ok) strcpy(out, served);
+    plat_mutex_unlock(&sim_lock);
+    return ok ? 1 : lookup_mods(key, out, cap, mount);
+}
+
 // key from a game path: drops a "<mount>:" prefix and leading slashes, lowercases.
 static int make_key(const char *path, char *key, size_t cap) {
     const char *colon = strchr(path, ':');
@@ -815,6 +837,13 @@ uint32_t romfs_mods_world_loads(void) { return romfs_mods_scene() >> 1; }
 // (the menu's Load runs fld_continue, which loads the world's map information and collision again, as a load from the
 // title does: that ends the "at the title" this sets)
 void romfs_mods_load_started(void) { __atomic_or_fetch(&scene, 1, __ATOMIC_RELAXED); }
+// 1 once a save is loaded (or a new game started): the world's files were read after the title screen's. 0 at the
+// title and before the game has read either (romfs_game_in_world counts that "not known yet" as in the world). One read
+// of the scene word, so the count and the title bit are from the same moment.
+int rt_world_loaded(void) {
+    uint32_t s = romfs_mods_scene();
+    return (s >> 1) && !(s & 1);
+}
 
 // The other parts' claims (romfs_mods_claim_also): a list that only grows, pushed at its head with a compare-and-swap.
 // Parts add themselves at boot or when they first have something to serve while game threads may be walking the list
@@ -892,8 +921,10 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
 
 // romfs_mod_declines past the map pieces, on the key one: a mod's file, or another part's claim, or list (the game's).
 static uint64_t declines_key(char *one, uint64_t list) {
-    // with no mod file at all, only the other parts' claims can take it (a mod of minimap tiles alone has no RomFS file)
-    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
+    // with no mod file at all, only the other parts' claims and our own text can take it (a mod of minimap tiles alone
+    // has no RomFS file)
+    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(one))
+        return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
     if (is_table(one) || is_gimk(one)) {
         // A data table or placement file is claimed only once there is a file to serve for it: the merge (or the
         // reuse of one made before) runs here, before the game is told to open its rom:/ path. When nothing can be
@@ -908,20 +939,22 @@ static uint64_t declines_key(char *one, uint64_t list) {
         return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
     }
     one[strlen(one) + 1] = 0;
-    if (__atomic_fetch_add(&claim_logs, 1, __ATOMIC_RELAXED) < 64) rt_log("romfs mods: %s from a mod", one);
+    if (__atomic_fetch_add(&claim_logs, 1, __ATOMIC_RELAXED) < 64) rt_log("romfs mods: %s from %s", one, sim_text_wanted(one) ? "simulated online" : "a mod");
     return (uint64_t)(uintptr_t)one;
 }
 
 int romfs_mod_file(const char *path, char *out, size_t cap) {
     maybe_reload();
-    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) || !path) return 0;
+    if (!path || (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(NULL))) return 0;
     char key[1024], mount[64] = "";
     const char *colon = strchr(path, ':');
     if (colon && (size_t)(colon - path) < sizeof mount) {
         memcpy(mount, path, (size_t)(colon - path));
         mount[colon - path] = 0;
     }
-    return make_key(path, key, sizeof key) && lookup(key, out, cap, *mount ? mount : NULL);
+    if (!make_key(path, key, sizeof key)) return 0;
+    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(key)) return 0;   // no mods: only our text
+    return lookup(key, out, cap, *mount ? mount : NULL);
 }
 
 // ---- switching, for the F1 menu (runtime/mod_library.c) ------------------------------------------------------------------------------------------

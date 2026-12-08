@@ -521,6 +521,7 @@ void rt_boot(void) {
     ldr_load(rt_config()->exefs);
     rt_patches_init();
     rt_dawn_dusk_init();
+    sim_online_init();   // host functions on the patch page before the seal below (sim_online.c)
     rt_aniso_init();
     frame_step_init();
     res_init();

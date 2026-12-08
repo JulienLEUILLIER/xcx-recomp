@@ -270,6 +270,12 @@ int main(int argc, char **argv) {
             char o[64] = "-";
             int ok = mod_state_feature(a, o, sizeof o);
             printf("feature %d %s\n", ok, o);
+        } else if (!strcmp(cmd, "places")) {   // the regions' places in the lists (mod_ids_regions)
+            ModIdRegion r[64];
+            int n = mod_ids_regions(r, 64);
+            for (int i = 0; i < n; i++)
+                printf("place %u %s %s %s %s\n", r[i].number, r[i].mod, r[i].name,
+                       r[i].spot[0] ? (r[i].before ? "before" : "after") : "-", r[i].spot[0] ? r[i].spot : "-");
         } else if (!strcmp(cmd, "loads")) {
             printf("loads %u %d\n", mod_state_loads(), mod_state_current());
         } else if (!strcmp(cmd, "pos")) {

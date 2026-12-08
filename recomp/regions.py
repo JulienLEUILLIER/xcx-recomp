@@ -77,8 +77,8 @@ INTEL_WORDS = {INTEL_ALLOC_SIZE: 0x52833500, INTEL_ALLOC_CALL: 0x942e8362, INTEL
 # the row callback (main+0x86b5cc), the current entry (main+0x868834), the selection (main+0x86a188) and the map's
 # "can jump" / "jump" (main+0x7a5dec, main+0x7fd200, a switch whose continent cases post a "show region" command) all
 # stop at index 7. When a mod region exists, runtime/regions.c moves the list's widgets past the panel's end (as for
-# Region Intel above) and takes over those six functions for an entry past the 8th: a mod region, in id order, shown
-# like a continent.
+# Region Intel above) and takes over those six functions for an entry past the 8th: a mod region, shown like a
+# continent where runtime/region_order.c places it.
 SHORTCUT_ALLOC_SIZE = 0x841850     # mov w0, #0x7f8
 SHORTCUT_ALLOC_CALL = 0x841864     # bl main+0x13e17f0
 SHORTCUT_MAX = 0x67d73c            # mov w4, #8; x19 = the list

@@ -54,6 +54,12 @@ void cfg_set(const char *name, const char *value) { (void)name; (void)value; }
 int cfg_save(void) { return 1; }
 
 const char *romfs_mount_name(void) { return "rom"; }
+// simulated online's own text file (sim_text.c): not one this test looks up
+int sim_text_wanted(const char *key) { (void)key; return 0; }
+int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap) {
+    (void)key; (void)mount; (void)base; (void)out; (void)cap;
+    return 0;
+}
 int map_overlay_claims(const char *key) { (void)key; return 0; }   // no map pieces in this test
 void file_patch_forget(void) {}
 int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
