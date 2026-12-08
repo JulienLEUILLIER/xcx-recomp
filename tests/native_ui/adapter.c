@@ -12,9 +12,10 @@
 volatile int g_fnprof;const char rt_game_name[]="2.0.0";
 void fnprof_hit(uint64_t a,uint64_t b,uint64_t c){(void)a;(void)b;(void)c;}
 void rt_dispatch(Cpu *c){(void)c;abort();}
-// The Online routing (runtime/online_route.c) is not linked: the fixture sets who owns each card's option, and records what the tick feeds.
-static int route_table[OPT_COUNT];int online_owner(int opt){return opt>=0&&opt<OPT_COUNT?route_table[opt]:OWN_GAME;}
-static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;}
+// The Online routing (runtime/online_route.c) is not linked: the fixture sets the Online mode and who owns each option. set_routes also does
+// what rt_boot does once the route is fixed (rt_native_ui_route_fixed), so every case starts from a route the adapter has read.
+static int route_table[OPT_COUNT],mode_now;int online_owner(int opt){return opt>=0&&opt<OPT_COUNT?route_table[opt]:OWN_GAME;}int online_mode(void){return mode_now;}
+static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;rt_native_ui_route_fixed();}
 void rt_log(const char *s,...){(void)s;}
 static uint64_t fake_now=1000;uint64_t kern_now_ns(void){return fake_now;} // the toast hold is real time; the fixture moves it by hand
 #define TOAST_NS 4000000000ull
@@ -95,25 +96,78 @@ static int press(unsigned card){int r=input(card,4,0x7000000000ull+0x716338);inp
 // Confirms the Create or Join dialog with the fake add-on answering: the view moves to its wait state (0xc or 0xf).
 static int confirm_option_fake(unsigned state){ST8((uint64_t)view_page+0x94,state);dialog_answer=1;return state_hook(0x7000000000ull+0x71631c)&&view_state()==(state==0xb?0xcu:0xfu);}
 #define B 0x7000000000ull
+// Every squad screen hook declines at its own call site, and nothing reads the pad or the dialog.
+static int nothing_answers(void){
+ uint64_t r;unsigned reads=pad_reads,polls=answer_polls;
+ int ok=!hook(1,B+0x78b8e4,0,0,&r)&&!hook(1,B+0x6afef4+4,0,0,&r)&&!online_input(2,B+0x7174a4,&r)&&!hook(2,B+0x78bab4,0,0,&r)&&!hook(3,B+0x71632c,0,0,&r);
+ ok=ok&&!input(2,4,B+0x716338)&&!input(0,4,B+0x716338)&&!input(1,4,B+0x716338)&&pad_reads==reads;input(0,0,B+0x716338);
+ ST8((uint64_t)view_page+0x94,0xb);dialog_answer=1;ok=ok&&!state_hook(B+0x71631c)&&view_state()==0xb&&answer_polls==polls;ST8((uint64_t)view_page+0x94,0);
+ return ok;}
 int main(void){
  uint64_t r;(void)animated_component;
- set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);addon_test_override=&fake_addon; // every card is the add-on's until the routing cases below
  rt_native_ui_read64=fake_guest_word; // the dialog holder word lives at a guest address the fixture does not have
  rt_native_ui_next_region=fake_region;stock_table();
  mod_ui_reset("");mod_native_ui_reset();mod_native_ui_set_wake(wake);
  assert(rt_native_ui_capable());
- // No registration: every hook declines and nothing reads the pad.
- assert(!hook(0,B+0x8383e8,0x2280,0,&r)&&!hook(1,B+0x78b8e4,0,0,&r)&&!hook(2,B+0x78bab4,0,0,&r)&&!hook(3,B+0x71632c,0,0,&r));
- assert(!input(2,4,B+0x716338)&&!pad_reads);
+ ModIntent intent;
+ // The route is read once, by rt_native_ui_route_fixed (rt_boot): before that nothing is ours, whatever the table says.
+ addon_test_override=&fake_addon;route_table[OPT_FRIENDS]=OWN_EXT;assert(nothing_answers());addon_test_override=NULL;route_table[OPT_FRIENDS]=OWN_GAME;
+ // No add-on, in every Online mode: Off (the game owns every option), Simulated and Co-op or Hybrid without an add-on (they run as Simulated,
+ // so simulated online owns connect and quick). Every squad screen hook declines and nothing reads the pad.
+ mode_now=ONLINE_OFF;set_routes(OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME);route_table[OPT_CONNECT]=OWN_GAME;assert(nothing_answers());
+ mode_now=ONLINE_SIMULATED;set_routes(OWN_SIM,OWN_GAME,OWN_GAME,OWN_GAME);route_table[OPT_CONNECT]=OWN_SIM;assert(nothing_answers());
+ // An add-on is registered but owns no card (Co-op where it serves other options only): the squad screen stays the game's, the connect entry opens.
+ mode_now=ONLINE_COOP;addon_test_override=&fake_addon;route_table[OPT_CONNECT]=OWN_GAME;set_routes(OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME);assert(nothing_answers());
+ assert(hook(0,B+0x8383e8,0x2280,0,&r)&&r==1);
+ // The connect entry's story condition: Co-op and Hybrid only, only 0x2280 with x1 == 0, only from the connect entry's enabled check.
+ for(mode_now=ONLINE_OFF;mode_now<=ONLINE_HYBRID;++mode_now){
+  int yes=mode_now==ONLINE_COOP||mode_now==ONLINE_HYBRID;r=7;
+  assert(hook(0,B+0x8383e8,0x2280,0,&r)==yes&&r==(yes?1u:0x2280u));
+  assert(!hook(0,B+0x8383ec,0x2280,0,&r)&&!hook(0,B+0x8383e8,0x2281,0,&r)&&!hook(0,B+0x8383e8,0x2280,1,&r));}
+ mode_now=ONLINE_COOP;
+ // A native add-on, no Lua registration at all (the registry is not even supported here): the cards answer through addon_steps.c's
+ // online_addon(), and a pending create or join gets its answer through mod_native_ui_addon_report. Create and join are pending (2).
+ {
+  fake_ret[1]=fake_ret[2]=fake_ret[3]=2;
+  mode_now=ONLINE_COOP;route_table[OPT_CONNECT]=OWN_GAME;set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);
+  struct {unsigned id;uint64_t site;} native_sites[]={{1,0x78b8e4},{2,0x78bab4},{3,0x71632c}};
+  for(unsigned i=0;i<3;++i){r=7;assert(hook(native_sites[i].id,B+native_sites[i].site,0,0,&r)&&r==1);assert(!hook(native_sites[i].id,B+native_sites[i].site+4,0,0,&r));}
+  assert(!online_input(0,B+0x7174a4,&r)&&!online_input(1,B+0x7174a4,&r)&&online_input(2,B+0x7174a4,&r)&&online_input(3,B+0x7174a4,&r));
+  // Connect: the yes is skipped while simulated online owns it (Hybrid), the add-on's or the game's connect option gets it.
+  route_table[OPT_CONNECT]=OWN_SIM;assert(!hook(1,B+0x78b8e4,0,0,&r)&&hook(2,B+0x78bab4,0,0,&r)&&online_input(2,B+0x7174a4,&r));
+  route_table[OPT_CONNECT]=OWN_EXT;assert(hook(1,B+0x78b8e4,0,0,&r)&&r==1);route_table[OPT_CONNECT]=OWN_GAME;assert(hook(1,B+0x78b8e4,0,0,&r)&&r==1);
+  // Friends: the handler runs from the input hook and the press shows. Create: the game's dialog, then the handler (pending), then the answer.
+  unsigned friends=fake_calls[1],anim=animations;assert(press(1)&&fake_calls[1]==friends+1&&animations==anim+1);
+  unsigned creates=fake_calls[2];
+  assert(confirm_option_fake(0xb)&&fake_calls[2]==creates+1&&mod_native_ui_result()==MOD_NATIVE_PENDING&&state_hook(B+0x71631c)&&view_state()==0xc);
+  assert(!mod_native_ui_report("alpha",MOD_NATIVE_OK)&&state_hook(B+0x71631c)&&view_state()==0xc); // no Lua owner: the Lua report refuses, the wait goes on
+  assert(!mod_native_ui_addon_report(7,NULL)&&!mod_native_ui_addon_report(MOD_NATIVE_OK,"text")&&!mod_native_ui_addon_report(MOD_NATIVE_FAILED,"")&&mod_native_ui_result()==MOD_NATIVE_PENDING);
+  assert(mod_native_ui_addon_report(MOD_NATIVE_OK,NULL)&&state_hook(B+0x71631c)&&view_state()==0);
+  // Join: a handler answering 1 is answered by the hook itself; a pending one waits for the report, and a failure shows the game's own window.
+  unsigned joins=fake_calls[3];fake_ret[3]=1;assert(confirm_option_fake(0xe)&&fake_calls[3]==joins+1&&mod_native_ui_result()==MOD_NATIVE_OK&&state_hook(B+0x71631c)&&view_state()==0);
+  fake_ret[3]=2;assert(confirm_option_fake(0xe)&&mod_native_ui_result()==MOD_NATIVE_PENDING);
+  assert(mod_native_ui_addon_report(MOD_NATIVE_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
+  assert(confirm_option_fake(0xb)&&mod_native_ui_addon_report(MOD_NATIVE_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0);
+  // A native add-on's toast: no Lua owner, the game's own toast with the add-on's words.
+  unsigned posts=toast_posts;assert(online_addon_toast("From a native add-on.")&&!online_addon_toast("")&&!online_addon_toast("two\nlines"));
+  assert(!state_hook(B+0x71631c)&&toast_posts==posts+1&&row_says(MESSAGE_TOAST_ROW,"From a native add-on."));
+  fake_now+=TOAST_NS;assert(!state_hook(B+0x71631c)&&row_says(MESSAGE_TOAST_ROW,NULL));
+  // The wait for a pending answer ends after 20 seconds of real time, whatever the frame rate.
+  fake_ret[2]=2;assert(confirm_option_fake(0xb));
+  for(unsigned i=0;i<100000&&view_state()==0xc;++i)assert(state_hook(B+0x71631c)); // many frames, no time passing: still waiting
+  assert(view_state()==0xc);fake_now+=20000000000ull-1;assert(state_hook(B+0x71631c)&&view_state()==0xc);
+  fake_now+=1;assert(state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0);
+  fake_ret[1]=fake_ret[2]=fake_ret[3]=-1;
+ }
+ // From here the fixture stands in for host.online.register_addon: the add-on's handlers hand the cards to a Lua mod's actions.
+ // Every card is the add-on's until the routing cases below.
+ answer_consumed=toast_posts=0;mode_now=ONLINE_COOP;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);
  ModNativeUi request={0};strcpy(request.owner,"alpha");request.features=MOD_NATIVE_ONLINE_ENTRY|MOD_NATIVE_ADDON;
  strcpy(request.action[MOD_NATIVE_CREATE_PRIVATE],"host");strcpy(request.action[MOD_NATIVE_PLAY_PRIVATE],"join");strcpy(request.action[MOD_NATIVE_LEAVE],"leave");
  assert(!strcmp(mod_native_ui_register(&request),"unsupported")); // support never switched on
  mod_native_ui_support(1);
  assert(!mod_native_ui_register(&request)&&!strcmp(mod_native_ui_register(&request),"full"));
  assert(mod_native_ui_features()==(MOD_NATIVE_ONLINE_ENTRY|MOD_NATIVE_ADDON));
- // Story condition: only 0x2280 with x1 == 0, only from connect entry's enabled check.
- assert(hook(0,B+0x8383e8,0x2280,0,&r)&&r==1);
- assert(!hook(0,B+0x8383ec,0x2280,0,&r)&&!hook(0,B+0x8383e8,0x2281,0,&r)&&!hook(0,B+0x8383e8,0x2280,1,&r));
  // The three connection checks answer yes only from their own call sites.
  struct {unsigned id;uint64_t site;} sites[]={{1,0x78b8e4},{2,0x78bab4},{3,0x71632c}};
  for(unsigned i=0;i<3;++i){r=7;assert(hook(sites[i].id,B+sites[i].site,0,0,&r)&&r==1);assert(!hook(sites[i].id,B+sites[i].site+4,0,0,&r)&&!hook(sites[i].id,B,0,0,&r));}
@@ -123,7 +177,7 @@ int main(void){
  assert(!input(2,4,B+0x716330));
  assert(!input(2,0,B+0x716338)&&!input(2,0x2000,B+0x716338));
  { Cpu c={0};c.x[0]=0;c.x[30]=B+0x716338;pad=4;assert(!rt_native_ui_hook(4,&c)); }
- ModIntent intent;
+
  // Create and join card with an action: the original handler runs (it raises the game's dialog); the online query is
  // answered yes for exactly those two options, and only from the input handler's call site.
  animations=0;assert(!input(2,4,B+0x716338)&&!input(3,4,B+0x716338)&&!animations&&!mod_ui_intent_pop(&intent)&&!wakes);
@@ -163,6 +217,9 @@ int main(void){
  assert(fail_with(0xb,"First test text.")==message_text_row(1)->id&&row_says(1,"First test text.")&&row_says(2,"Third test text."));
  assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_POOL_ROWS-1]+message_text_row(MESSAGE_POOL_ROWS-1)->length+1,"neighbour"));
  assert(region_calls==searched); // every Confirm so far found live copies: no further search
+ // The failure text from native code reaches the window the same way: through mod_native_ui_addon_report, with no Lua owner involved.
+ assert(confirm_option(0xb)&&mod_native_ui_addon_report(MOD_NATIVE_FAILED,"Native text.")&&state_hook(B+0x71631c)&&view_state()==0x17);
+ assert(post_message(B+0x716cb8,0x12f5)==message_text_row(2)->id&&row_says(2,"Native text."));ST8((uint64_t)view_page+0x94,0);
  // The registry refuses a text that is empty, too long, not printable, with ok, or from another mod; a refused report changes nothing.
  {char longer[MESSAGE_TEXT_MAX+2];memset(longer,'a',sizeof longer);longer[sizeof longer-1]=0;char exact[MESSAGE_TEXT_MAX+1];memset(exact,'b',sizeof exact);exact[sizeof exact-1]=0;
   assert(confirm_option(0xb));
@@ -205,7 +262,8 @@ int main(void){
  assert(confirm_option(0xe)&&mod_native_ui_report("alpha",MOD_NATIVE_FAILED)&&state_hook(B+0x71631c));
  {uint64_t arg=(uint64_t)view_page+0x200;ST16(arg+8,0x12f5);Cpu c={0};c.sp=arg+0x2000;c.x[1]=arg;c.x[30]=B+0x716cb8;assert(!rt_native_ui_hook(6,&c)&&LD16(arg+8)==0x12f5);}
  assert(confirm_option(0xe));
- for(unsigned i=0;i<60*20+2&&view_state()==0xf;++i)assert(state_hook(B+0x71631c)); // no answer: gives up with the game's own failure message
+ fake_now+=20000000000ull-1;assert(state_hook(B+0x71631c)&&view_state()==0xf); // no answer: waits the full 20 seconds of real time...
+ fake_now+=1;assert(state_hook(B+0x71631c));                                   // ...then gives up with the game's own failure message
  assert(view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);
  ST8((uint64_t)view_page+0x94,0xc);assert(!state_hook(B+0x71631c)); // not waiting for a mod: the original state runs
  ST8((uint64_t)view_page+0x94,0);
@@ -286,7 +344,9 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
  }
  // Shutdown withdraws the registration: hooks decline, intents are refused.
  mod_native_ui_invalidate();
- assert(!mod_native_ui_features()&&!hook(1,B+0x78b8e4,0,0,&r)&&!input(2,4,B+0x716338)&&!state_hook(B+0x71631c)&&!online_input(2,B+0x7174a4,&r));assert(!mod_native_ui_confirm(2)&&!mod_native_ui_has_action(2)&&!mod_native_ui_report("alpha",MOD_NATIVE_OK)&&!mod_native_ui_toast("alpha","Hello"));
+ assert(!mod_native_ui_features()&&hook(1,B+0x78b8e4,0,0,&r)&&online_input(2,B+0x7174a4,&r)); // the route does not change: the native add-on keeps the screen
+ assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0); // the Lua add-on's handler now refuses: the game's failure window
+ assert(!mod_native_ui_confirm(2)&&!mod_native_ui_has_action(2)&&!mod_native_ui_report("alpha",MOD_NATIVE_OK)&&!mod_native_ui_toast("alpha","Hello"));
  mod_native_ui_reset();assert(!strcmp(mod_native_ui_register(&request),"unsupported"));
  // A native intent from a stopped host or an unknown action is refused.
  mod_native_ui_support(1);assert(!mod_native_ui_register(&request));assert(!mod_ui_native_intent_submit("alpha","missing")&&!mod_ui_native_intent_submit("beta","host"));

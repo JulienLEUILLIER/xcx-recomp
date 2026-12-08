@@ -1,7 +1,8 @@
 // Guest side of the native Online-screen hooks for the pinned XCX DE 2.0.0 build. The generator (recomp/native_ui.py)
 // puts `rt_native_ui_hook(id, c)` at the entry of each checked function; every hook answers only when its caller is the
-// exact call site named below and a mod holds the matching registration. Otherwise the original function runs. Guest
-// access is synchronous on the calling guest thread and no guest pointer is kept.
+// exact call site named below and the Online mode asks for it (the connect entry: Co-op or Hybrid; the squad screen: an
+// add-on owns a card). Otherwise the original function runs. Guest access is synchronous on the calling guest thread and
+// no guest pointer is kept.
 #include "host.h"
 #define MESSAGE_TEXT_STORAGE // test builds keep the one copy of the message row table here (runtime/message_text.h)
 #include "message_text.h"
@@ -37,15 +38,26 @@ static uint64_t call(Cpu *c, uint64_t fn, int n, uint64_t a, uint64_t b, uint64_
 //
 // Which card the Online mode hands to the add-on. Each card has an Online option;
 // online_owner() says who answers it: the add-on (OWN_EXT, these hooks call its handler), simulated online (OWN_SIM, the game's own code
-// runs and simulated online answers below it) or the game (OWN_GAME, the offline refusal toast). The screen is ours only while at least
-// one card is the add-on's; in Off, in Simulated and in Co-op or Hybrid without the add-on every squad screen hook steps aside.
+// runs and simulated online answers below it) or the game (OWN_GAME, the offline refusal toast). The screen is ours only while an
+// add-on is registered (online_addon(), native or Lua) and at least one card is the add-on's; in Off, in Simulated and in Co-op or
+// Hybrid without the add-on every squad screen hook steps aside. The route is fixed at start, so rt_native_ui_route_fixed() reads it
+// once into `cards_owned` and the hooks test that one flag first.
 static const int card_option[MOD_NATIVE_OPTIONS] = {OPT_QUICK, OPT_FRIENDS, OPT_CREATE, OPT_PASSCODE};
 static int card_route(unsigned card) { return card < MOD_NATIVE_OPTIONS ? online_owner(card_option[card]) : OWN_GAME; }
 static int screen_ours(void) {
-    if (!(mod_native_ui_features() & MOD_NATIVE_ADDON)) return 0;
+    if (!online_addon()) return 0;
     for (unsigned card = 0; card < MOD_NATIVE_OPTIONS; card++)
         if (card_route(card) == OWN_EXT) return 1;
     return 0;
+}
+static atomic_int cards_owned; // "an add-on owns a card": set once by rt_native_ui_route_fixed(); 0 until then
+// Called once from rt_boot, right after sim_online_init() (the Online mode applied: online_route_apply() or online_route_close()).
+// Mods have loaded by then (rt_mods_start waits for them before rt_boot) and a later add-on registration is refused, so the route
+// no longer changes.
+void rt_native_ui_route_fixed(void) {
+    int ours = screen_ours();
+    atomic_store_explicit(&cards_owned, ours, memory_order_relaxed);
+    rt_log("native ui: the squad screen is %s", ours ? "served by the add-on" : "the game's own");
 }
 // The add-on has a handler for the card. The struct has one for the friends option and the two private-squad options; none for the first card (the quick match into a public squad).
 static int card_handler(unsigned card) {
@@ -72,7 +84,7 @@ static int card_call(unsigned option, const char *text) {
     else if (option == MOD_NATIVE_PLAY_WITH_FRIENDS && a->friends) r = a->friends();
     code[sizeof code - 1] = 0;
     if (r != 1 || option == MOD_NATIVE_PLAY_WITH_FRIENDS) return r; // nothing waits for the friends option: no answer to give
-    if (!mod_native_ui_addon_report(MOD_NATIVE_OK)) {
+    if (!mod_native_ui_addon_report(MOD_NATIVE_OK, NULL)) {
         rt_log("native ui: the add-on's answer for option %u was refused by the registry", option);
         return 0;
     }
@@ -124,7 +136,8 @@ static int squad_input(Cpu *c) {
 // its window the game leaves squad screen altogether (it ends in the "exit" state 1 and sets view+0x95). A failed Join
 // shows a different message than 0x12f5: the hook on the message post below swaps the id for that one window.
 enum { STATE_IDLE = 0, STATE_CREATE_DIALOG = 0xb, STATE_CREATE_WAIT = 0xc, STATE_JOIN_DIALOG = 0xe, STATE_JOIN_WAIT = 0xf,
-       STATE_FAILED = 0x17, WAIT_FRAMES = 60 * 20 };
+       STATE_FAILED = 0x17 };
+static const uint64_t WAIT_NS = 20000000000ull; // how long a Create or Join waits for the add-on's answer (real time, as the toast)
 // Messages of the game's own table: 0x12f5 is what state 0x17 posts. When a mod reports a failure with its own text, the text
 // goes into one of a small pool of spare rows of the English table the game holds in guest memory (runtime/message_text.h)
 // and the failure window shows that row's id instead. If the rows cannot be found (another language, a modified table) the
@@ -264,7 +277,7 @@ static void toast_tick(Cpu *c) {
     rt_log("native ui: toast shown");
 }
 static int waiting_option = -1;
-static unsigned waiting_frames;
+static uint64_t waiting_since; // kern_now_ns() when the wait began
 static int local_failure; // the add-on refused: the wait ends as a failure, after the same busy window
 // Asks the add-on for a Create or Join (the card's handler, through card_call) and puts the view into the matching wait state. A 0 from the
 // handler ends the wait as a failure through the same road as a bad passcode; a 1 was answered by card_call already; anything else is
@@ -274,7 +287,7 @@ static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text) 
     int r = card_call(option, text);
     local_failure = r == 0;
     waiting_option = (int)option;
-    waiting_frames = 0;
+    waiting_since = kern_now_ns();
     ST8(view + 0x94, option == MOD_NATIVE_CREATE_PRIVATE ? STATE_CREATE_WAIT : STATE_JOIN_WAIT);
     return r;
 }
@@ -305,7 +318,7 @@ static int squad_state(Cpu *c) {
     }
     if ((state == STATE_CREATE_WAIT || state == STATE_JOIN_WAIT) && waiting_option >= 0) {
         unsigned result = local_failure ? MOD_NATIVE_FAILED : mod_native_ui_result();
-        if (result == MOD_NATIVE_PENDING && ++waiting_frames < WAIT_FRAMES) return 1;
+        if (result == MOD_NATIVE_PENDING && kern_now_ns() - waiting_since < WAIT_NS) return 1;
         local_failure = 0;
         int create = waiting_option == MOD_NATIVE_CREATE_PRIVATE;
         waiting_option = -1;
@@ -343,19 +356,23 @@ static void squad_message(Cpu *c) {
            id == MESSAGE_CREATE_FAILED ? "" : " (skipped: unexpected id)");
     if (id == MESSAGE_CREATE_FAILED) ST16(arg + 8, replacement);
 }
+// The connect entry's enabled check asks the story condition 0x2280 (+838324); only that question is answered, with yes, and only in
+// Online mode Co-op or Hybrid (online_mode() is Simulated when no add-on registered). Every call to the game's flag reader comes
+// through here, so the caller test goes first. It does not need a card: an add-on that serves only some cards still opens the entry.
+static int story_hook(Cpu *c) {
+    if (c->x[30] != MAIN + 0x8383e8 || c->x[0] != 0x2280 || c->x[1] != 0) return 0;
+    int mode = online_mode();
+    if (mode != ONLINE_COOP && mode != ONLINE_HYBRID) return 0;
+    c->x[0] = 1;
+    return 1;
+}
 int rt_native_ui_hook(unsigned id, Cpu *c) {
-    if (!rt_native_ui_capable()) return 0;
-    unsigned features = mod_native_ui_features();
-    if (!features) return 0;
+    if (id == HOOK_STORY) return story_hook(c);
+    // The route is fixed at start: with no add-on card the game's own path costs this one test.
+    if (!atomic_load_explicit(&cards_owned, memory_order_relaxed)) return 0;
     uint64_t caller = c->x[30];
     switch (id) {
-    case HOOK_STORY:
-        // Only the story condition inside connect entry's enabled check (+838324) is answered.
-        if (!(features & MOD_NATIVE_ONLINE_ENTRY) || c->x[0] != 0x2280 || c->x[1] != 0 || caller != MAIN + 0x8383e8) return 0;
-        c->x[0] = 1;
-        return 1;
     case HOOK_ONLINE: // the connect state machine's state 14 online check
-        if (!screen_ours()) return 0;
         if (caller == MAIN + 0x7174a4) { // Squad screen's input handler: yes for the two options with a mod action
             uint64_t view = c->x[19];
             if (!readable_writable(view, 0xc8) || !dialog_option(LD32(view + 0x90))) return 0;
@@ -363,27 +380,29 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
             return 1;
         }
         if (caller != MAIN + 0x78b8e4) return 0;
+        // In Hybrid the connect option stays simulated online's: its patch on this function (+4e3ae8, sim_logged_in) must run, so
+        // this yes (which skips the function) is given only when simulated online does not own the connect option.
+        if (online_owner(OPT_CONNECT) == OWN_SIM) return 0;
         c->x[0] = 1;
         return 1;
     case HOOK_FLAG: // the named flag the connect state machine's state 18 tests before building squad screen
-        if (!screen_ours() || caller != MAIN + 0x78bab4) return 0;
+        if (caller != MAIN + 0x78bab4) return 0;
         c->x[0] = 1;
         return 1;
     case HOOK_SQUAD_IDLE: // Squad screen's per-frame idle connection check
-        toast_expire(); // before the registration test: a withdrawn owner's toast row is still put back
-        if (!screen_ours() || caller != MAIN + 0x71632c) return 0;
+        toast_expire(); // a toast row of an add-on that has since been withdrawn is still put back
+        if (caller != MAIN + 0x71632c) return 0;
         toast_tick(c); // the state hook is not called in idle (state 0), so the toast is driven from here too
         c->x[0] = 1;
         return 1;
     case HOOK_SQUAD_INPUT:
-        if (!screen_ours() || caller != MAIN + 0x716338) return 0;
+        if (caller != MAIN + 0x716338) return 0;
         return squad_input(c);
     case HOOK_SQUAD_STATE:
         toast_expire();
-        if (!screen_ours() || caller != MAIN + 0x71631c) return 0;
+        if (caller != MAIN + 0x71631c) return 0;
         return squad_state(c);
     case HOOK_SQUAD_MESSAGE:
-        if (!screen_ours()) return 0;
         if (caller != MAIN + 0x716cb8) return 0;
         squad_message(c);
         return 0; // never answers: the original post runs with the (possibly replaced) id

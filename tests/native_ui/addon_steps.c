@@ -1,6 +1,6 @@
 // Test double for the Online routing (runtime/online_route.c) and the extra steps of the Lua driver that exercise the add-on
 // behind host.online.register_addon. online_addon_register records the struct it is given; no game, no Lua of its own.
-// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>
+// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | atoast=<text>
 // ADDON_TEST_TAKEN=1 pretends another add-on registered first.
 #include "host.h"
 #include "mod_native_ui.h"
@@ -51,8 +51,13 @@ int addon_step(const char *arg) {
     }
     if (!strncmp(arg, "areport=", 8)) {
         unsigned status = (unsigned)atoi(arg + 8);
-        int r = mod_native_ui_addon_report(status);
+        const char *colon = strchr(arg + 8, ':');
+        int r = mod_native_ui_addon_report(status, colon ? colon + 1 : NULL);
         printf("areport %d result=%u\n", r, mod_native_ui_result());
+        return 1;
+    }
+    if (!strncmp(arg, "atoast=", 7)) {
+        printf("atoast %d\n", online_addon_toast(arg + 7));
         return 1;
     }
     return 0;

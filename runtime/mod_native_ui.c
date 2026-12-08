@@ -64,6 +64,11 @@ int mod_native_ui_toast(const char *owner,const char *text){
     if(ok){snprintf(toast,sizeof toast,"%s",text);toast_waiting=1;} // the latest request replaces one that has not been shown yet
     unlock();return ok;
 }
+// A native add-on's toast: no Lua owner, only a registered add-on (online_addon()).
+int online_addon_toast(const char *text){
+    if(!online_addon()||!message_text_toast_valid(text))return 0;
+    lock();snprintf(toast,sizeof toast,"%s",text);toast_waiting=1;unlock();return 1;
+}
 int mod_native_ui_take_toast(char *out,size_t cap){
     if(!cap)return 0;lock();int had=toast_waiting;if(had){snprintf(out,cap,"%s",toast);toast_waiting=0;}unlock();return had;
 }
@@ -102,11 +107,12 @@ const char *mod_native_ui_register_addon(const ModNativeUi *r){
     if(!online_addon_register(&addon)){withdraw_addon(r);return "refused";}
     return NULL;
 }
-int mod_native_ui_addon_report(unsigned status){
+// An answer from a registered add-on, Lua or native: no Lua owner or epoch is involved. A text explains a failure, as for report_message.
+int mod_native_ui_addon_report(unsigned status,const char *text){
     if(status!=MOD_NATIVE_OK&&status!=MOD_NATIVE_FAILED)return 0;
-    lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0];
-    if(ok)reported[0]=0;
-    unlock();
-    if(ok)atomic_store(&answer,status);
-    return ok;
+    if(text&&(status!=MOD_NATIVE_FAILED||!message_text_valid(text)))return 0;
+    if(!online_addon())return 0;
+    lock();if(text)snprintf(reported,sizeof reported,"%s",text);else reported[0]=0;unlock();
+    atomic_store(&answer,status); // the text first: the status publishes it
+    return 1;
 }

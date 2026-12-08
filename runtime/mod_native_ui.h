@@ -50,6 +50,7 @@ void mod_native_ui_set_wake(void (*callback)(void));
 // NULL when accepted, else the errors of mod_native_ui_register or "refused" (an add-on already registered, or the Online mode already
 // applied); a refusal takes the add-on's part of the registration back.
 const char *mod_native_ui_register_addon(const ModNativeUi *request);
-// An answer from runtime code (the card hooks, or a native add-on), with no owner check and not bound to Lua. status is
-// MOD_NATIVE_OK or MOD_NATIVE_FAILED. 1 when accepted.
-int mod_native_ui_addon_report(unsigned status);
+// An answer from runtime code (the card hooks, or a native add-on), accepted whenever online_addon() is registered: no Lua owner
+// or epoch is involved (the Lua report keeps its owner check). status is MOD_NATIVE_OK or MOD_NATIVE_FAILED; text, only with
+// FAILED, may be NULL (see mod_native_ui_report_message). 1 when accepted. A native add-on's toast is online_addon_toast (host.h).
+int mod_native_ui_addon_report(unsigned status, const char *text);

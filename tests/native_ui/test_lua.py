@@ -149,7 +149,14 @@ class Registration(unittest.TestCase):
         for bad in ('0', '3', '7'):
             out = self.run_mod(both, steps=('areport=' + bad,)); self.assertIn('areport 0 result=0', out, bad)   # rejected: nothing changes
         out = self.run_mod('', steps=('areport=1',)); self.assertIn('areport 0 result=0', out)   # without a registration nothing can be answered
+        out = self.run_mod(both, steps=('areport=2:It did not work.',)); self.assertIn('areport 1 result=2', out)   # a failure may carry its text
+        for bad in ('areport=1:text', 'areport=2:bad\x01text', 'areport=2:'):
+            out = self.run_mod(both, steps=(bad,)); self.assertIn('areport 0 result=0', out, bad)   # text only with a failure, and it must be valid
         out = self.run_mod(both, steps=('cancel', 'areport=1')); self.assertIn('areport', out)
+    def test_addon_toast_from_runtime_code(self):
+        out = self.run_mod('assert(' + ADDON + ')', steps=('atoast=From native code',)); self.assertIn('atoast 1', out)
+        out = self.run_mod('assert(' + ADDON + ')', steps=('atoast=',)); self.assertIn('atoast 0', out)
+        out = self.run_mod('', steps=('atoast=From native code',)); self.assertIn('atoast 0', out)   # no add-on registered: nothing is shown
     def test_cancellation_withdraws(self):
         out = self.run_mod('assert(' + REGISTER + ')', steps=('cancel', 'native=2'))
         self.assertNotIn('ran ', out)

@@ -369,6 +369,10 @@ typedef struct {
 } OnlineAddon;
 int online_addon_register(const OnlineAddon *addon);        // 1 = accepted; reads only the fields that fit in size
 const OnlineAddon *online_addon(void);                      // the registered add-on (fields it lacked are zero), or NULL
+// A toast with the add-on's own words (1 to 46 printable ASCII characters, one line), shown by the game's own toast while the
+// squad screen is open (mod_native_ui.c). 1 when accepted; 0 when no add-on is registered or the text is not valid. The latest
+// request wins while one has not been shown yet.
+int online_addon_toast(const char *text);
 int online_mode_setting(void);                              // online_route.c: the Online mode as set (ONLINE_*), for the menu row
 void online_route_close(void);                             // online_route.c: no patch set on this game build: Off
 int online_route_apply(void);                               // online_route.c, once at start: fill the table; 1 = an option is ours
