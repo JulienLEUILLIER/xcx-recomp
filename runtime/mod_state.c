@@ -1141,11 +1141,12 @@ void mod_state_save_read(const char *name) {
 }
 
 void mod_state_menu_load(void) {
+    // The world loads again, as after the title: until its files load, a moved save time is not followed, and
+    // simulated online (runtime/sim_online.c, sim_online_poll) leaves its squad, with mod state off too.
+    romfs_mods_load_started();
     if (!enabled()) return;
     plat_mutex_lock(&lock);
-    // The world loads again, as after the title: until its files load, a moved save time is not followed. The save
-    // loaded is the slot the Load screen read last (it reads the chosen slot again after listing them all).
-    romfs_mods_load_started();
+    // The save loaded is the slot the Load screen read last (it reads the chosen slot again after listing them all).
     if (read_outcome == READ_WAITING && pending[0]) {   // (pending is then the slot read last)
         know_pending();
         if (!pending_want) pending[0] = 0, read_outcome = READ_NO_FILE;

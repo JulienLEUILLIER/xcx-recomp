@@ -75,7 +75,8 @@ of simulated online adds its options to that list.
 `online_session()` answers whether the player is in a squad, and whose: `SESSION_NONE`, `SESSION_SIM` (joined through
 an option simulated online serves) or `SESSION_EXT` (an add-on's session). An add-on says its session began or ended
 with `online_ext_session(1)` / `online_ext_session(0)`; the log shows `sim online: external session began` and
-`... ended`. A simulated squad lasts until you go back to the title; an add-on's session ends when it says so.
+`... ended`. A simulated squad lasts until you go back to the title or load a save from the menu; an add-on's session
+ends when it says so.
 
 Both can be on at once (Hybrid: Join Your Division, then the add-on's squad), and `online_session()` then reports the
 simulated one: `SESSION_SIM`. So an add-on asks `online_ext_on()` for "is my session on" (1 from
