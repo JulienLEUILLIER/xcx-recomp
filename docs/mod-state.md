@@ -18,7 +18,8 @@ still there when they are turned on again.
   number, whatever its type.
 - **Survey rewards:** a `SEG_ExploreReward` row whose `flag_index` is `0x8000` (32768) or more keeps its claimed mark
   in the mod state. The game's rows use 1 to 260.
-- **mod.json**, at the top of the mod's folder (`mods/<id>/mod.json`, next to `romfs/`), names what the mod uses:
+- **mod.json**, at the top of the mod's folder (`mods/<id>/mod.json`, next to `romfs/`; in an archive, beside its
+  `romfs/` folder, where Setup takes it from: [installer.md](installer.md)), names what the mod uses:
 
   ```json
   {
@@ -71,11 +72,14 @@ to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
   place has its `mod.json` read again). Top-level parts of the file this version doesn't know are kept as they are;
   inside a mod's section only `flags`, `rewards` and `version` are kept.
 - **Loads.** A slot's state replaces the one in memory when the slot is loaded. The save and load screens read every
-  slot whole to list them; such a read changes nothing: the file of another save never matches the game's save time,
-  and the save in play is read again from its file only after the title screen (loading it again from there drops
-  what wasn't saved, as the game does). A save loaded without a state file starts empty: when the game holds a save
-  time the state isn't for, with no save being written and no load waiting for its file, for two seconds, the state
-  is cleared. Values the game set since that load began are kept. A New Game is meant to be caught the same way.
+  slot whole to list them; such a read changes nothing: the file of another save never matches the game's save time, and
+  the save in play is read again from its file only when it is loaded again (from the title screen or the in-game menu's
+  Load; that drops what wasn't saved, as the game does). A save loaded without a state file starts empty: when the game
+  holds a save time the state isn't for, with no save being written and no load waiting for its file, for two seconds,
+  the state is cleared. Values the game set since that load began are kept. A New Game is meant to be caught the same
+  way. A save loaded with the in-game menu's Data > Load brings its state file, or starts empty without one. Another
+  save is only reached through the title screen or that Load, so a save time that moves in the world with neither since
+  belongs to the same play (a fast travel re-stamps it): the state follows the new time and keeps its values.
 - **Leaving a mod's land.** The file records the region the player saved in and the last spot outside every mod's
   `regions`, sampled twice a second while playing (a spot counts once the next sample is outside too: right after a
   warp the position changes before the region does). A save made on a mod's land and loaded with that mod off would put
@@ -103,31 +107,61 @@ that a player turns off like any other:
   or mods switched. `mod_state_current()` is 1 only while the state belongs to the save the game holds. So a feature
   reads its values again after each load, and it writes nothing while a load is under way.
 
+## Collectibles
+
+A mod can add collectibles: new rows of `ITM_CollectList` past the game's 300, with their text and their
+`collepediareward` rows. Each one is named in `mod.json` as a row:
+
+```json
+"rows": [ { "table": "ITM_CollectList", "name": "ember-melon", "id": 301 },
+          { "table": "collepediareward", "name": "ember-veg-line", "id": 116 } ]
+```
+
+- **Registered and reward marks.** The game marks a collectible registered with flag 8555 + its row, and a reward
+  paid with flag 8855 + its reward row. The two ranges touch, so a mod's collectible row 301 would be the game's
+  reward row 1's mark, and a reward row past 115 a game flag outside both. For a mod's rows these marks are kept in
+  the mod state instead, among the mod's flags as `collect/<name>` and `collect-reward/<name>`. The game's own rows
+  keep their flags.
+- **The game's own rewards.** Two of the Collectopedia's checks walk every row of a table: every row of a category
+  registered (the reward for a category on every continent) and every reward paid (it unlocks an achievement). There
+  a mod's row counts as done, so it never holds back those game-wide rewards. A mod's row placed on one of the game's
+  continents is part of that continent's page, so it counts toward that page's own line and region rewards like the
+  game's rows there.
+- A row the `mod.json` doesn't name, or whose name is too long for its marks' names (over 87 bytes, 80 for a reward
+  row), keeps its marks under `_undeclared`, by number (`collect/302`).
+- `collect/` and `collect-reward/` begin the marks' names, so a mod's flag or reward whose name begins with them is
+  not kept by its name: its values are kept by number under `_undeclared`, with a line in the log.
+
 ## Setting
 
 `mod_state` in `xcx.ini` (`[files]`), or `XCX_MOD_STATE`: `1` (default) on, `0` off (any other value is on). Off,
-mods' flag ids reach the game's own flag storage as they would without this feature, and no state file is written.
-Read at the first frame.
+mods' flag ids reach the game's own flag storage as they would without this feature, the Collectopedia's flag ids stay
+as the game forms them, and no state file is written. Read at the first frame.
 
 ## How it works
 
-The code generator (`recomp/mod_state.py`) adds five hooks to the 2.0.0 build's main module, each site checked
+The code generator (`recomp/mod_state.py`) adds these hooks to the 2.0.0 build's main module, each site checked
 against the instruction it expects when the code is generated:
 
 - the entry of the game's flag test (main+0xc96d0) and flag set (main+0xc94a0): for a mod flag id the value comes
   from or goes to the mod state, and the game's function doesn't run;
 - the survey reward grant's entry (main+0x561b90), its claimed-mark test (main+0x561cd0) and its claim
   (main+0x561f78): for a mod row the mark comes from the mod state and the claim leaves the game's 320-bit block as
-  it was.
+  it was;
+- after each of the 17 adds in the game that form a Collectopedia flag id (8555 + a collectible row, 8855 + a reward
+  row: the Collectopedia menu, a collectible picked by category, a count for another screen): a mod row's id becomes
+  an id past 0xFFFF (0x10000 + row, 0x20000 + reward row) that only the flag hooks above answer (`mod_collect_flag`,
+  `mod_collect_reward_flag`), and at the two checks over all rows one that reads as set.
 
-An instruction patch (a code cheat's, for example) at the mark test or the claim would drop the hook there, so the
-generator refuses it. It refuses one at the claim's store (main+0x561f7c) too, as the claim's hook works for that store.
+An instruction patch (a code cheat's, for example) at the mark test, the claim or one of the 17 adds would drop the hook
+there, so the generator refuses it. It refuses one at the claim's store (main+0x561f7c) too, as the claim's hook works
+for that store.
 
 The runtime side is `runtime/mod_state.c`. `runtime/fs_host.c` tells it which slot files the game wrote and which one
 it read to the end (a load), and calls it right before each Commit. `runtime/romfs_mods.c` lists the enabled mods and
 tells from the files the game loads whether it is at the title screen or in the world (the game data stays in place
-at the title, so this is how a load is told from the save screen listing the slots). `runtime/boot.c` calls it once a
-frame.
+at the title, so this is how a load is told from the save screen listing the slots). `runtime/load_menu.c` tells it
+when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once a frame.
 
 ## Cost
 
@@ -136,6 +170,8 @@ frame.
 - Once a frame: a lock and a few reads of game memory. Twice a second, while a mod with a `mod.json` is on: the party
   leader's position is sampled. The enabled mods' `mod.json` files are read when the enabled mods change, under the
   lock the mod flag calls wait on (a few milliseconds at most for small files).
+- Each of the 17 Collectopedia adds: a call and one comparison for a game row; for a mod row, the mod flag cost above.
+  A change of a mod row's mark is logged, one line.
 - Each save with mods: one small JSON file per slot written, without a flush of its own (the Commit flushes the save).
 - With no game-file mod that has a `mod.json`, and no mod flag ever set, nothing is written or logged.
 
@@ -148,6 +184,10 @@ frame.
   game's storage.
 - Changing a mod's tables needs a restart, as for any data the game reads at start-up; `mod.json` is read again when
   the enabled mods change.
+- Marks that a build without these hooks already wrote for a mod's rows went into the game's flags (a collectible
+  row 301 into the paid mark of the game's reward row 1); they stay there and are not moved to the mod state. A value
+  that such a build kept for a mod's flag or reward named `collect/<row>` or `collect-reward/<row>` is read as that
+  row's mark.
 - A load whose game data takes more than a minute to hold the save's time after its slot was read is not given its
   file.
 - The spot outside mod land is the last one sampled; a save made on a mod's land in a session that never left it uses

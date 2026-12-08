@@ -41,7 +41,7 @@ class RegionPaint(unittest.TestCase):
         exe = cls.dir / ('bdat_merge_check' + ('.exe' if os.name == 'nt' else ''))
         rt = ROOT / 'runtime'
         subprocess.run([clang(), '-O1', '-Wall', '-Werror', f'-I{rt}', str(ROOT / 'tests/bdat_merge_check.c'),
-                        str(rt / 'bdat_merge.c'), '-o', str(exe)], check=True)
+                        str(rt / 'bdat_merge.c'), str(rt / 'gimk_merge.c'), '-o', str(exe)], check=True)
         cls.cmd = [str(exe)]
         cls.game = raster()
 
@@ -339,6 +339,14 @@ class AuthorTool(unittest.TestCase):
                                  '50,0 100,0 100,30 50,30')
         self.assertIn([1001, 1001, 4, 24], paint['runs'])
         self.assertIn([1001, 1005, 5, '@region:reef'], paint['runs'])
+
+    def test_output_folders_are_made(self):
+        # a fresh mod folder: romfs/zone/zone0001 does not exist yet
+        out = self.dir / 'newmod' / 'romfs' / 'zone' / 'zone0001' / 'land.json'
+        self.assertFalse(out.parent.exists())
+        self.rp.main(['polygon', str(out), '--region', '24', '--points', '100,-40 140,-40 140,-10 100,-10'])
+        self.assertEqual(json.loads(out.read_text())['runs'],
+                         [[997, 1010, 4, 24], [998, 1010, 4, 24], [999, 1010, 4, 24]])
 
     def test_mask(self):
         # a 4 x 2 gray image, 20 m pixels from x 200, z 300: the right half is land

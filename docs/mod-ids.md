@@ -38,7 +38,8 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
   game's region list a mod takes over, [regions.md](regions.md)) is the mod's land as it is: never handed out or moved.
   Ids 80, 90 and 100 are never handed out: the game's zone table (`gimmick/world_info.bin`) keys story versions of its
   zones by them, so a region with one of those ids would load that version's placement files. A region whose own id is
-  one of them moves.
+  one of them moves. `"after"` or `"before"` (optional) places it in the map's lists next to a game region or another
+  region ([regions.md](regions.md), "Placing a region in the lists").
 - **Flags** (0xC000 to 0xFFFE) and **rewards** (0x8000 to 0xFFFF): `id` / `index` is optional. Without one, the name
   is used only through `@flag:` / `@reward:` cells (below). The hand-out gives flags from 0xC000 to 0xFDFF: 0xFE00 to
   0xFEFF are the mod regions' own discovery flags (0xFE00 + the region id, [regions.md](regions.md)).
@@ -165,9 +166,12 @@ exact, a local number only where the census knows the column.
 - Only data tables and the world raster are rewritten. The raster `zone/zone0001.atr`, whose cells hold region ids, is
   painted with the numbers given: a mod's paint files and whole copy name its regions by name or by their own numbers
   ([region-paint.md](region-paint.md)). Other files that hold these numbers, as a whole copy or a file patch (`.xpatch`,
-  [file-patches.md](file-patches.md)), are used as the mod has them (the zone table `gimmick/world_info.bin`; a zone's
-  placement files; map files, whole or as pieces; a patch of the raster): a moved region keeps its old id there, and
-  two mods with the same such file still clash by priority.
+  [file-patches.md](file-patches.md)), are used as the mod has them (the zone table `gimmick/world_info.bin`; map
+  files, whole or as pieces; a patch of the raster): a moved region keeps its old id there, and two mods with the same
+  such file still clash by priority. A zone's placement files are combined label by label
+  ([placement-files.md](placement-files.md)), the numbers in a whole copy kept as they are (a patch of a placement file
+  that is not combined is used as it is, its numbers too); a spawn group written as JSON names a mod's enemy row as
+  `"@row:<name>"`.
 - One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 252 tables; past either, the
   rest get no number, with a line. A row name is one name across tables (`@row:` names no table).
 - The records file is per profile (per game folder). A save copied to another computer with another records file may
