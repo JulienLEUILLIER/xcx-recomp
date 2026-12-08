@@ -100,10 +100,18 @@ what is in `mods/`:
 - A map mod's pieces, `map/ma9990.pieces/` (`pieces.txt` and the chunk files it names), are installed as they come
   and put together with the game's map by the game at start-up. The layout check counts them as the game's when
   `map/ma9990.wismhd` is a game file, so they are named as map pieces, not as files the game lacks.
+- A region mod's paint files, `zone/zone0001/<name>.json` ([region-paint.md](region-paint.md)), are installed as they
+  come and painted onto the game's region map by the game at start-up. The layout check counts them as the game's
+  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks.
+- A zone's placement records as JSON, `gimmick/<zone>/arrangement_<x>/<name>.json`
+  ([placement-files.md](placement-files.md)), are installed as they come and combined into the game's
+  `gimmick/<zone>/arrangement_<x>.gimk` by the game when the zone loads. The layout check counts them as the game's
+  when that placement file is a game file, so they are named as placement records, not as files the game lacks.
 - A file patch, `<path>.xpatch` ([file-patches.md](file-patches.md)), is installed as it comes and put on the game's
   own copy of `<path>` when the game opens it. The layout check counts it as the game's when `<path>` is a file of the
   game's archive (`sts.arh`), so a mod of only patches is placed as surely and its patches are named as file patches;
-  a patch of any other file (a loose file of the RomFS too) is never used and is named with the files the game lacks.
+  a patch of any other file (a loose file of the RomFS too), or of a placement file the same package has records
+  for, is never used and is named with the files the game lacks.
 - `python -m installer.mods --dest DIR install ID --file A --file B` installs a library entry from downloaded files
   from a console, as the window does.
 - Archives: zip through Python's `zipfile`, RAR 4 and 5 through `bin/xcx-unpack` (`installer/unpack.c` over the RAR
@@ -139,7 +147,10 @@ what is in `mods/`:
   copy, the higher mod winning where two change the same thing; the rules are in [bdat-merge.md](bdat-merge.md). The
   merged file and a report of every change left out or settled by priority go to `<profile>/bdat-merge/`, and the
   Mods tab shows them; `tests/bdat_merge_test.py` covers the rules. Content mods' region, flag, reward, site and row
-  numbers are handed out first, so two of them can sit side by side ([mod-ids.md](mod-ids.md)).
+  numbers are handed out first, so two of them can sit side by side ([mod-ids.md](mod-ids.md)). A zone's placement
+  files (`gimmick/<zone>/arrangement_*.gimk`: where its NPCs, collection points, enemies and location boxes stand) are
+  combined label by label the same way, and a mod can ship only its own records there as JSON
+  ([placement-files.md](placement-files.md)).
 - A mod that changes the world map ships only the pieces it changed, in `romfs/map/ma9990.pieces/`; the game puts the
   map together from its own files and every enabled mod's pieces, the higher mod winning where two change the same
   entry: [map-mods.md](map-mods.md). The map is put together once per start, so turning such a mod on or off applies

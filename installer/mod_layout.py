@@ -9,7 +9,11 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
      archive as the top of the game's folders and keep the one under which the most files are files of the game. A
      bdat table as JSON, bdat/<file>/<Table>.json, counts when bdat/<file>.bdat is a game file: the game merges such
      tables into that file at start-up (runtime bdat merge), so a mod of only tables is placed as surely. So does a
-     file patch, <path>.xpatch, when <path> is a game file (runtime file patches, docs/file-patches.md).
+     placement file's records as JSON, gimmick/<zone>/arrangement_<x>/<any>.json, when
+     gimmick/<zone>/arrangement_<x>.gimk is a game file (the game combines them into it when the zone loads;
+     docs/placement-files.md), map pieces, map/ma9990.pieces/<file>, when map/ma9990.wismhd is a game file, a region
+     paint file, zone/zone0001/<name>.json, when zone/zone0001.atr is a game file (docs/region-paint.md), and a file
+     patch, <path>.xpatch, when <path> is a file of the game's archive (runtime file patches, docs/file-patches.md).
      Sure when at least one file matched. Two folders side by side that match as well as each other are two
      versions of the mod in one archive: the player picks one (LayoutError 'layout.several' with the choices, then
      plan(..., top=choice)).
@@ -25,10 +29,11 @@ from dataclasses import dataclass, field
 TITLE_ID = '0100453019aa8000'   # Xenoblade Chronicles X: Definitive Edition (installer/mods.py uses it too)
 # Top folders of the game's files that mods are known to replace; enough to recognise a layout when the install's
 # game files cannot be read, not a list of the game's folders
-KNOWN_TOP = {'bdat', 'chr', 'sound', 'movie'}
+KNOWN_TOP = {'bdat', 'chr', 'sound', 'movie', 'gimmick'}
 DOC_SUFFIXES = {'.txt', '.md', '.pdf', '.rtf', '.doc', '.docx', '.htm', '.html', '.url', '.nfo', '.ini', '.json',
                 '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.mp4', '.zip', '.rar', '.7z'}
 MAP_HEADER = 'map/ma9990.wismhd'   # the game's map header, which a mod's map pieces change
+REGION_RASTER = 'zone/zone0001.atr'   # the world's region map, which a mod's region paint files paint
 FILE_PATCH_EXT = '.xpatch'          # a file patch of a game file (runtime/file_patch.h FILE_PATCH_EXT)
 SHOWN = 12   # names a note lists before "and N more"
 
@@ -65,17 +70,42 @@ class Plan:
         return sorted(g for g in self.files.values() if is_map_piece(g))
 
     @property
+    def placements(self):
+        """A placement file's records as JSON (gimmick/<zone>/arrangement_<x>/<any>.json): installed as they come,
+        combined into the game's placement file when the zone loads, never game files of their own."""
+        return sorted(g for g in self.files.values() if is_placement_json(g))
+
+    @property
+    def paint_files(self):
+        """Region paint files (zone/zone0001/<name>.json, as tools/region_paint.py writes them): installed as they
+        come, painted onto the game's region map when the game starts, never game files of their own."""
+        return sorted(g for g in self.files.values() if is_paint_file(g))
+
+    @property
     def file_patches(self):
         """File patches (<path>.xpatch, as tools/file_patch.py writes them): installed as they come, put on the game's
         own copy of <path> when the game opens it, never game files of their own. One for a file the game's archive
         doesn't have (a loose file of the RomFS too) is never used: it is with the added files instead."""
-        added = set(self.added)
-        return sorted(g for g in self.files.values() if is_file_patch(g) and g not in added)
+        added, combined = set(self.added), set(self.combined_patches)
+        return sorted(g for g in self.files.values() if is_file_patch(g) and g not in added and g not in combined)
+
+    @property
+    def combined_patches(self):
+        """Patches of placement files this package also has records for: the game combines such a file from whole
+        copies and records and leaves the patch unused, so it is named with the files the game lacks."""
+        targets = {placement_target(g).lower() for g in self.files.values() if is_placement_json(g)}
+        return sorted(g for g in self.files.values()
+                      if is_file_patch(g) and g.lower()[:-len(FILE_PATCH_EXT)] in targets)
 
     @property
     def new_files(self):
-        """The added files that are not JSON tables or map pieces (a file patch among them is one the game never uses)."""
-        return [g for g in self.added if not is_table_json(g) and not is_map_piece(g)]
+        """The added files that are not JSON tables, placement records, map pieces or region paint files, and the
+        patches of placement files the package also has records for (a file patch among them is one the game never
+        uses)."""
+        added = [g for g in self.added if not is_table_json(g) and not is_placement_json(g) and not is_map_piece(g)
+                 and not is_paint_file(g)]
+        listed = set(added)
+        return added + [g for g in self.combined_patches if g not in listed]
 
 
 def is_table_json(game_path):
@@ -84,11 +114,33 @@ def is_table_json(game_path):
     return low.startswith('bdat/') and low.endswith('.json') and low.count('/') >= 2
 
 
+def is_placement_json(game_path):
+    """A placement file's records as JSON, gimmick/<zone>/arrangement_<x>/<any>.json, which the game combines into
+    gimmick/<zone>/arrangement_<x>.gimk."""
+    parts = game_path.lower().split('/')
+    return (len(parts) == 4 and parts[0] == 'gimmick' and parts[2].startswith('arrangement_')
+            and parts[3].endswith('.json') and len(parts[3]) > 5)
+
+
+def placement_target(game_path):
+    """The placement file records belong to: 'gimmick/1501/arrangement_itempopdata/a.json' ->
+    'gimmick/1501/arrangement_itempopdata.gimk'."""
+    return game_path.rsplit('/', 1)[0] + '.gimk'
+
+
 def is_map_piece(game_path):
     """A file of a mod's map pieces, map/ma9990.pieces/<file> (pieces.txt and the chunks it names), which the game puts
     together with its own map/ma9990.* files. The folder's name is matched in any case, as the game finds it."""
     parts = game_path.lower().split('/')
     return len(parts) == 3 and parts[0] == 'map' and parts[1] == 'ma9990.pieces' and parts[2] != ''
+
+
+def is_paint_file(game_path):
+    """A region paint file, zone/zone0001/<name>.json, which the game paints onto its region map zone/zone0001.atr
+    (docs/region-paint.md). Matched in any case, as the game finds it; a file deeper in the folder is not one."""
+    parts = game_path.lower().split('/')
+    return (len(parts) == 3 and parts[0] == 'zone' and parts[1] == 'zone0001' and parts[2].endswith('.json')
+            and len(parts[2]) > 5)
 
 
 def is_file_patch(game_path):
@@ -106,12 +158,15 @@ def table_target(game_path):
 
 
 def in_game(game_path, game):
-    """Whether a path is a game file, a JSON table of one, a map piece of the game's map, or a patch of a file of
-    the game's archive (the game patches only those: a patch of a loose file of the RomFS is never used)."""
+    """Whether a path is a game file, a JSON table or placement records of one, a map piece of the game's map, a paint
+    file of its region map, or a patch of a file of the game's archive (the game patches only those: a patch of a loose
+    file of the RomFS is never used)."""
     if not game:
         return False
     return (game_path in game or is_table_json(game_path) and table_target(game_path) in game
+            or is_placement_json(game_path) and placement_target(game_path) in game
             or is_map_piece(game_path) and MAP_HEADER in game
+            or is_paint_file(game_path) and REGION_RASTER in game
             or is_file_patch(game_path) and game.in_archive(game_path[:-len(FILE_PATCH_EXT)]))
 
 
@@ -298,8 +353,12 @@ def describe(p, cat):
         lines.append(cat('layout.added', files=names(p.new_files)))
     if p.tables:
         lines.append(cat('layout.bdat_json', count=len(p.tables)))
+    if p.placements:
+        lines.append(cat('layout.placement_json', count=len(p.placements)))
     if p.map_pieces:
         lines.append(cat('layout.map_pieces', count=len(p.map_pieces)))
+    if p.paint_files:
+        lines.append(cat('layout.region_paint', count=len(p.paint_files)))
     if p.file_patches:
         lines.append(cat('layout.file_patches', count=len(p.file_patches)))
     for reason in ('exefs', 'doc', 'outside'):
@@ -312,4 +371,6 @@ def describe(p, cat):
 def needs_confirm(p):
     """Whether the player should see the plan before anything is written: anything but a plain romfs archive whose
     files are all the game's."""
-    return p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.map_pieces) or bool(p.file_patches) or any(why == 'outside' for _, why in p.left_out)
+    return (p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.placements)
+            or bool(p.map_pieces) or bool(p.paint_files) or bool(p.file_patches)
+            or any(why == 'outside' for _, why in p.left_out))

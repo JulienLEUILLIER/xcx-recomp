@@ -2765,7 +2765,10 @@ static int mo_desc(VkExec *ex, const VkPipeInfo *info, MoDraw *q) {
         uint32_t i1 = i0, k1 = k0;
         while (i1 < info->n_bindings && (n_sets == 1 || info->bindings[i1].set == s))
             k1 += info->bindings[i1].count ? info->bindings[i1].count : 1, i1++;
-        if (i1 > i0 && !(s ? info->push1 : info->push)) {
+        // under the validation layer, when set 0 is pushed, an empty set 1 still gets a set: mo_emit binds it before
+        // that push under a new layout (bind_resources' set1_first)
+        int val_dummy = s == 1 && n_sets == 2 && info->push && vk_ctx()->validation;
+        if ((i1 > i0 || val_dummy) && !(s ? info->push1 : info->push)) {
             VkDescriptorSetLayout sl = s ? info->set_layout1 : info->set_layout;
             if (MQ.aset[s] && MQ.aset_layout[s] == sl && MQ.aset_n[s] == k1 - k0 &&
                 !memcmp(MQ.aset_d[s], d + k0, (k1 - k0) * sizeof *d)) {
@@ -2776,7 +2779,7 @@ static int mo_desc(VkExec *ex, const VkPipeInfo *info, MoDraw *q) {
                 VkDescriptorSet set = alloc_set(ex, sl);
                 for (uint32_t i = i0, k = k0; i < i1; k += info->bindings[i].count ? info->bindings[i].count : 1, i++)
                     w[i - i0] = mo_write(&info->bindings[i], d + k), w[i - i0].dstSet = set;
-                vkUpdateDescriptorSets(vk_ctx()->device, i1 - i0, w, 0, NULL);
+                if (i1 > i0) vkUpdateDescriptorSets(vk_ctx()->device, i1 - i0, w, 0, NULL);
                 q->set[s] = MQ.aset[s] = set, MQ.aset_layout[s] = sl, MQ.aset_n[s] = k1 - k0;
                 memcpy(MQ.aset_d[s], d + k0, (k1 - k0) * sizeof *d);
                 MO.e_setw++;
@@ -2837,11 +2840,20 @@ static void mo_emit(VkCommandBuffer cb) {
         if (!p || memcmp(q->bias, p->bias, sizeof q->bias)) vkCmdSetDepthBias(cb, q->bias[0], q->bias[1], q->bias[2]);
         uint32_t n_sets = info->n_sets ? info->n_sets : 1;
         const VkDescSlot *d = MQ.desc + q->desc;
-        for (uint32_t s = 0, i0 = 0, k0 = 0; s < n_sets && s < 2; s++) {
-            uint32_t i1 = i0, k1 = k0;
-            while (i1 < info->n_bindings && (n_sets == 1 || info->bindings[i1].set == s))
+        uint32_t rb[3] = {0, 0, 0}, rk[3] = {0, 0, 0};   // set s: bindings [rb[s], rb[s + 1]), descriptors from rk[s]
+        for (uint32_t s = 0; s < 2; s++) {
+            uint32_t i1 = rb[s], k1 = rk[s];
+            while (s < n_sets && i1 < info->n_bindings && (n_sets == 1 || info->bindings[i1].set == s))
                 k1 += info->bindings[i1].count ? info->bindings[i1].count : 1, i1++;
-            if (i1 > i0) {
+            rb[s + 1] = i1, rk[s + 1] = k1;
+        }
+        // Under the validation layer, set 1 goes first when a push set 0 comes under another layout, so the layer
+        // drops its push set (bind_resources' set1_first comment; mo_desc gives an empty set 1 a set for this). The
+        // fragment-stage push (set 1 pushed, set 0 bound) is left as it is.
+        int val_first = n_sets == 2 && info->push && lay[0] != info->layout && q->set[1] && vk_ctx()->validation;
+        for (uint32_t j = 0; j < n_sets && j < 2; j++) {
+            uint32_t s = val_first ? 1 - j : j, i0 = rb[s], i1 = rb[s + 1], k0 = rk[s];
+            if (i1 > i0 || (s == 1 && q->set[1] && !info->push1)) {
                 if (s ? info->push1 : info->push) {
                     // the bindings that differ from the last push of this layout and pipeline (all after another)
                     int same = lay[s] == info->layout && pinfo[s] == info && pdesc[s] >= 0;
@@ -2856,12 +2868,11 @@ static void mo_emit(VkCommandBuffer cb) {
                     if (nw) rec_push(vk_pipeline_push_fn(), cb, VK_PIPELINE_BIND_POINT_GRAPHICS, info->layout, s, nw, w);
                     MO.e_push += nw != 0, MO.e_pushw += nw;
                     lay[s] = info->layout, pinfo[s] = info, pdesc[s] = (int)q->desc, bound[s] = VK_NULL_HANDLE;
-                } else if (q->set[s] != bound[s] || lay[s] != info->layout) {
+                } else if (q->set[s] != bound[s] || lay[s] != info->layout || val_first) {
                     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, info->layout, s, 1, &q->set[s], 0, NULL);
                     bound[s] = q->set[s], lay[s] = info->layout, pinfo[s] = info, pdesc[s] = -1, MO.e_sets++;
                 }
             }
-            i0 = i1, k0 = k1;
         }
         if (q->vb != vb) {
             const MoVb *v = &MQ.vb[q->vb];

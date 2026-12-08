@@ -26,6 +26,9 @@ int romfs_mod_file(const char *path, char *out, size_t cap);
 // title.
 int romfs_mods_at_title(void);
 uint32_t romfs_mods_world_loads(void);
+uint32_t romfs_mods_scene(void);   // both in one read: romfs_mods_world_loads() * 2 + romfs_mods_at_title()
+// A save loaded from the in-game menu: the next world files are a new load of the world, as after the title.
+void romfs_mods_load_started(void);
 // The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes); how
 // many. A generation bumped whenever the list changed or a mod was updated in place.
 #define ROMFS_MODS_MAX 32

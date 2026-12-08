@@ -43,6 +43,8 @@ void mod_state_before_commit(const char *work_root);
 // load screens), and the folder the game reads its save from (the working copy, which the Commit thread never writes).
 void mod_state_save_read(const char *name);
 void mod_state_set_save_dir(const char *save_dir);
+// load_menu.c: a save was loaded from the in-game menu (the world loads again for it, as after the title screen).
+void mod_state_menu_load(void);
 // Every present: loads the mod state of a slot the game loaded, follows mods switched on or off, and samples the spot
 // to return to when a save made on a mod's land loads with that mod off.
 void mod_state_update(void);

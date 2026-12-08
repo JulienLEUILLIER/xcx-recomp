@@ -153,6 +153,8 @@ static int at_title = 1;
 static uint32_t world_loads;
 int romfs_mods_at_title(void) { return at_title; }
 uint32_t romfs_mods_world_loads(void) { return world_loads; }
+uint32_t romfs_mods_scene(void) { return world_loads * 2 + (at_title ? 1u : 0u); }
+void romfs_mods_load_started(void) { at_title = 1; }
 
 // The guest addresses mod_state.c reads: the game data pointer, the region pointer and the leader's position, in one
 // mapping at their real addresses; the game data and the region object are host memory they point to.
@@ -230,6 +232,8 @@ int main(int argc, char **argv) {
         } else if (!strcmp(cmd, "time") && sscanf(line, "%*s %lu", &u1) == 1) {
             *(uint64_t *)(uintptr_t)GAMEDATA_PTR = (uint64_t)(uintptr_t)gamedata;
             memcpy(gamedata + GD_SAVE_TIME, &(uint32_t){(uint32_t)u1}, 4);
+        } else if (!strcmp(cmd, "menuload")) {   // the in-game menu's Load request ended with a save loaded
+            mod_state_menu_load();
         } else if (!strcmp(cmd, "title")) {
             at_title = 1;
         } else if (!strcmp(cmd, "world")) {
