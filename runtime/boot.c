@@ -21,6 +21,7 @@
 #include "dev_warp.h"
 #include "fs.h"
 #include "gfx.h"
+#include "minimap_tiles.h"
 #include "mod_state.h"
 #include "nvn_api.h"
 #include "test_hooks.h"
@@ -520,6 +521,7 @@ void rt_boot(void) {
     ldr_load(rt_config()->exefs);
     rt_patches_init();
     rt_dawn_dusk_init();
+    sim_online_init();   // host functions on the patch page before the seal below (sim_online.c)
     rt_aniso_init();
     frame_step_init();
     res_init();
@@ -536,6 +538,7 @@ void rt_boot(void) {
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
     }
     voice_lang_init();
+    minimap_tiles_init();   // the field minimap's grid and tiles for mods' tiles (runtime/minimap_tiles.c)
     cheats_start();
     achievements_start();
     dev_state_start();

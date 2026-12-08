@@ -3110,6 +3110,309 @@ int bdat_rewrite_check(const uint8_t *data, size_t size) {
     return bad;
 }
 
+// ---- placement files' records and spawn groups as JSON (docs/placement-files.md, "Records as JSON"): the JSON half;
+// runtime/gimk_merge.c puts them on the file
+
+static int key_known(const JNode *o, const char *const *known, size_t nk, char *why, size_t cap, const char *what) {
+    for (size_t q = 0; q < o->len; q++) {   // a key this doesn't know: a typo would otherwise do nothing
+        int ok = 0;
+        for (size_t z = 0; z < nk && !ok; z++)
+            ok = o->klen[q] == strlen(known[z]) && !memcmp(o->keys[q], known[z], o->klen[q]);
+        if (!ok) {
+            snprintf(why, cap, "%s: unknown key \"%.*s\"", what, (int)(o->klen[q] > 40 ? 40 : o->klen[q]), o->keys[q]);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int whole_in(const JNode *v, int64_t lo, int64_t hi) {
+    return v && v->type == J_NUM && v->isint == 1 && v->i >= lo && v->i <= hi;
+}
+
+// A JSON number a 32-bit float holds (not inf, not past the float's range), into *f.
+static int gimk_float(const JNode *v, float *f) {
+    if (!v || v->type != J_NUM || v->isint == 2) return 0;
+    double x = v->isint == 1 ? (double)v->i : v->d;
+    if (!(x >= -3.4028234663852886e38 && x <= 3.4028234663852886e38)) return 0;
+    *f = (float)x;
+    return 1;
+}
+
+// One record object (a record by label, or with label NULL a group's point) into r.
+static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, size_t cap, const char *what) {
+    static const char *const FIELDS[6] = {"x", "y", "z", "rx", "ry", "rz"};
+    static const char *const KNOWN[] = {"label", "index", "zone", "x",    "y",    "z",   "rx",
+                                        "ry",    "rz",    "size", "kind", "type", "like"};
+    memset(r, 0, sizeof *r);
+    r->index = -1;
+    r->group = -1;
+    if (!o || o->type != J_OBJ) {
+        snprintf(why, cap, "%s: not an object", what);
+        return 0;
+    }
+    if (!key_known(o, KNOWN + !by_label * 3, sizeof KNOWN / sizeof *KNOWN - !by_label * 3, why, cap, what)) return 0;
+    if (by_label) {
+        const JNode *lab = jget(o, "label", 5), *ix = jget(o, "index", 5);
+        if (!lab || lab->type != J_STR || !lab->len || lab->len > 16) {
+            snprintf(why, cap, "%s: no \"label\" of 1 to 16 characters", what);
+            return 0;
+        }
+        for (size_t c = 0; c < lab->len; c++)
+            if ((unsigned char)lab->s[c] < 0x20 || (unsigned char)lab->s[c] >= 0x7f) {
+                snprintf(why, cap, "%s: its label is not printable ASCII", what);
+                return 0;
+            }
+        memcpy(r->label, lab->s, lab->len);
+        if (ix) {
+            if (!whole_in(ix, 0, 0xFFFF)) {
+                snprintf(why, cap, "%s: \"index\" is not a whole number from 0", what);
+                return 0;
+            }
+            r->index = (int)ix->i;
+        }
+        const JNode *zn = jget(o, "zone", 4);
+        if (zn) {
+            if (!whole_in(zn, 0, 0xFFFFFFFFll)) {
+                snprintf(why, cap, "%s: \"zone\" is not a whole number from 0", what);
+                return 0;
+            }
+            r->zone = (uint32_t)zn->i;
+            r->set |= BDAT_GIMK_ZONE;
+        }
+    }
+    for (int f = 0; f < 6; f++) {
+        const JNode *v = jget(o, FIELDS[f], strlen(FIELDS[f]));
+        if (!v) continue;
+        if (!gimk_float(v, &r->f[f])) {
+            snprintf(why, cap, "%s: \"%s\" is not a number a float holds", what, FIELDS[f]);
+            return 0;
+        }
+        r->set |= 1u << f;
+    }
+    const JNode *sz = jget(o, "size", 4);
+    if (sz) {   // one number: the first size; a list of three: all of them
+        const JNode *one = sz->type == J_NUM ? sz : NULL;
+        size_t ns = one ? 1 : sz->type == J_ARR && sz->len == 3 ? 3 : 0;
+        for (size_t c = 0; c < ns; c++) {
+            const JNode *v = one ? one : sz->items[c];
+            if (!gimk_float(v, &r->f[6 + c])) ns = 0;
+            else r->set |= 1u << (6 + c);
+        }
+        if (!ns) {
+            snprintf(why, cap, "%s: \"size\" is not a number or a list of three", what);
+            return 0;
+        }
+    }
+    const JNode *k = jget(o, "kind", 4), *like = jget(o, "like", 4), *ty = jget(o, "type", 4);
+    if (ty) {
+        if (!whole_in(ty, 0, 0xFFFFFFFFll)) {
+            snprintf(why, cap, "%s: \"type\" is not a whole number from 0", what);
+            return 0;
+        }
+        r->type = (uint32_t)ty->i;
+        r->set |= BDAT_GIMK_TYPE;
+    }
+    if (k) {
+        if (!whole_in(k, 0, 0xFFFFFFFFll)) {
+            snprintf(why, cap, "%s: \"kind\" is not a whole number from 0", what);
+            return 0;
+        }
+        r->kind = (uint32_t)k->i;
+        r->set |= BDAT_GIMK_KIND;
+    }
+    if (like) {
+        if (!whole_in(like, 0, 0xFFFF)) {
+            snprintf(why, cap, "%s: \"like\" is not a record number from 0", what);
+            return 0;
+        }
+        r->like = (uint32_t)like->i;
+        r->set |= BDAT_GIMK_LIKE;
+    }
+    return 1;
+}
+
+// A spawn group's enemy row: a number, or "@row:<name>" as ids gave it.
+static int gimk_enemy_row(const JNode *v, const BdatId *ids, int nids, uint32_t *out, char *why, size_t cap,
+                          const char *what) {
+    if (whole_in(v, 0, 0xFFFFFFFFll)) {
+        *out = (uint32_t)v->i;
+        return 1;
+    }
+    if (v && v->type == J_STR && v->len > 5 && !memcmp(v->s, "@row:", 5)) {
+        BdatInput in = {.ids = ids, .nids = nids};
+        char w[200];
+        if (resolve(&in, v->s, v->len, out, w, sizeof w)) return 1;
+        snprintf(why, cap, "%s: %s", what, w);
+        return 0;
+    }
+    snprintf(why, cap, "%s: an enemy's row is not a whole number from 0 or \"@row:<name>\"", what);
+    return 0;
+}
+
+// no_groups: the copy the group goes on has no groups, so "like" may be left out (it then starts as zeros).
+static int gimk_group(const JNode *o, const BdatId *ids, int nids, int no_groups, BdatGimkGroup *gr, char *why,
+                      size_t cap, const char *what) {
+    static const char *const KNOWN[] = {"name", "like", "enemies", "count", "level", "words", "points"};
+    memset(gr, 0, sizeof *gr);
+    if (!o || o->type != J_OBJ) {
+        snprintf(why, cap, "%s: not an object", what);
+        return 0;
+    }
+    if (!key_known(o, KNOWN, sizeof KNOWN / sizeof *KNOWN, why, cap, what)) return 0;
+    const JNode *nm = jget(o, "name", 4), *like = jget(o, "like", 4), *en = jget(o, "enemies", 7),
+                *count = jget(o, "count", 5), *lv = jget(o, "level", 5), *words = jget(o, "words", 5);
+    if (nm) {
+        if (nm->type != J_STR || !nm->len || nm->len >= sizeof gr->name || memchr(nm->s, 0, nm->len)) {
+            snprintf(why, cap, "%s: \"name\" is not a text of 1 to %zu characters", what, sizeof gr->name - 1);
+            return 0;
+        }
+        memcpy(gr->name, nm->s, nm->len);
+    } else {
+        snprintf(gr->name, sizeof gr->name, "unnamed");
+    }
+    gr->like = BDAT_GIMK_NO_LIKE;   // none: only in a file with no groups (runtime/gimk_merge.c, bdat_gimk_apply)
+    if (!like && !no_groups) {   // here, so only this JSON file is left out, not all of the mod's records
+        snprintf(why, cap, "%s: no \"like\": the game's group it is a copy of, by its number from 0", what);
+        return 0;
+    }
+    if (like) {
+        if (!whole_in(like, 0, 0xFFFF)) {
+            snprintf(why, cap, "%s: \"like\" is not a group number from 0", what);
+            return 0;
+        }
+        gr->like = (uint32_t)like->i;
+    }
+    if (en) {
+        if (en->type != J_ARR || !en->len || en->len > 3) {
+            snprintf(why, cap, "%s: \"enemies\" is not a list of 1 to 3 [row, rate] pairs", what);
+            return 0;
+        }
+        for (size_t i = 0; i < en->len; i++) {
+            const JNode *p = en->items[i];
+            if (p->type != J_ARR || p->len != 2 || !whole_in(p->items[1], 0, 0xFFFFFFFFll)) {
+                snprintf(why, cap, "%s: enemy %zu is not a [row, rate] pair", what, i + 1);
+                return 0;
+            }
+            if (!gimk_enemy_row(p->items[0], ids, nids, &gr->word[2 * i], why, cap, what)) return 0;
+            gr->word[2 * i + 1] = (uint32_t)p->items[1]->i;
+            gr->has[2 * i] = gr->has[2 * i + 1] = 1;
+        }
+        gr->nenemies = (int)en->len;
+    }
+    if (count) {
+        if (!whole_in(count, 1, 0xFFFF)) {
+            snprintf(why, cap, "%s: \"count\" is not a whole number from 1", what);
+            return 0;
+        }
+        gr->has[6] = 1;
+        gr->word[6] = (uint32_t)count->i;
+    }
+    if (lv) {
+        if (lv->type != J_ARR || lv->len != 2 || !whole_in(lv->items[0], 0, 0xFFFF) ||
+            !whole_in(lv->items[1], lv->items[0]->i, 0xFFFF)) {
+            snprintf(why, cap, "%s: \"level\" is not [lowest, highest]", what);
+            return 0;
+        }
+        gr->has[12] = gr->has[13] = 1;
+        gr->word[12] = (uint32_t)lv->items[0]->i;
+        gr->word[13] = (uint32_t)lv->items[1]->i;
+    }
+    if (words) {   // other words of the group as they are, by their number: {"15": 6}
+        if (words->type != J_OBJ) {
+            snprintf(why, cap, "%s: \"words\" is not an object", what);
+            return 0;
+        }
+        for (size_t q = 0; q < words->len; q++) {
+            int w = 0, ok = words->klen[q] >= 1 && words->klen[q] <= 2;
+            for (size_t c = 0; ok && c < words->klen[q]; c++) {
+                ok = words->keys[q][c] >= '0' && words->keys[q][c] <= '9';
+                w = w * 10 + words->keys[q][c] - '0';
+            }
+            if (!ok || w >= BDAT_GIMK_WORDS || !whole_in(words->items[q], 0, 0xFFFFFFFFll)) {
+                snprintf(why, cap, "%s: \"words\" takes a word number 0 to %d and a whole number from 0", what,
+                         BDAT_GIMK_WORDS - 1);
+                return 0;
+            }
+            gr->has[w] = 1;
+            gr->word[w] = (uint32_t)words->items[q]->i;
+        }
+    }
+    return 1;
+}
+
+void bdat_gimk_edits_free(BdatGimkEdits *e) {
+    free(e->rec);
+    free(e->grp);
+    memset(e, 0, sizeof *e);
+}
+
+int bdat_gimk_records_json(const uint8_t *data, size_t size, const BdatId *ids, int nids, BdatGimkEdits *into,
+                           char *why, size_t cap) {
+    Arena arena = {0};
+    int ok = 0;
+    if (!utf8_ok(data, size)) {
+        snprintf(why, cap, "not JSON (not UTF-8)");
+        return -1;
+    }
+    JParse jp = {(const char *)data, (const char *)data + size, 0, 0, &arena};
+    JNode *root = jvalue(&jp);
+    jws(&jp);
+    static const char *const TOP[] = {"records", "groups"};
+    const JNode *recs = root && jp.p == jp.end && root->type == J_OBJ ? jget(root, "records", 7) : NULL;
+    const JNode *grps = root && jp.p == jp.end && root->type == J_OBJ ? jget(root, "groups", 6) : NULL;
+    size_t nr = recs && recs->type == J_ARR ? recs->len : 0, ng = grps && grps->type == J_ARR ? grps->len : 0, npts = 0;
+    for (size_t i = 0; i < ng; i++) {
+        const JNode *p = grps->items[i]->type == J_OBJ ? jget(grps->items[i], "points", 6) : NULL;
+        npts += p && p->type == J_ARR ? p->len : 0;
+    }
+    BdatGimkRec *r = NULL;
+    BdatGimkGroup *g = NULL;
+    if (!root || jp.p != jp.end || root->type != J_OBJ) snprintf(why, cap, "not JSON (an object)");
+    else if (!key_known(root, TOP, 2, why, cap, "the file")) {
+    } else if ((recs && recs->type != J_ARR) || (grps && grps->type != J_ARR) || !(nr + ng))
+        snprintf(why, cap, "no \"records\" or \"groups\" list");
+    else if (!(r = realloc(into->rec, ((size_t)into->nrec + nr + npts + 1) * sizeof *r)))
+        snprintf(why, cap, "out of memory");
+    else if ((into->rec = r), !(g = realloc(into->grp, ((size_t)into->ngrp + ng + 1) * sizeof *g)))
+        snprintf(why, cap, "out of memory");
+    else {
+        into->grp = g;
+        int nrec = into->nrec, ngrp = into->ngrp;
+        char what[48];
+        ok = 1;
+        for (size_t i = 0; ok && i < nr; i++) {
+            snprintf(what, sizeof what, "record %zu", i + 1);
+            ok = gimk_rec(recs->items[i], 1, &r[nrec++], why, cap, what);
+        }
+        for (size_t i = 0; ok && i < ng; i++) {
+            snprintf(what, sizeof what, "group %zu", i + 1);
+            if (!(ok = gimk_group(grps->items[i], ids, nids, into->no_groups, &g[ngrp], why, cap, what))) break;
+            const JNode *p = jget(grps->items[i], "points", 6);
+            if (!p || p->type != J_ARR || !p->len) {
+                snprintf(why, cap, "%s: no \"points\" list", what);
+                ok = 0;
+                break;
+            }
+            for (size_t c = 0; ok && c < p->len; c++) {
+                snprintf(what, sizeof what, "group %zu, point %zu", i + 1, c + 1);
+                if ((ok = gimk_rec(p->items[c], 0, &r[nrec], why, cap, what)) && (r[nrec].set & 7u) != 7u) {
+                    snprintf(why, cap, "%s: needs x, y and z", what);
+                    ok = 0;
+                }
+                if (ok) r[nrec++].group = ngrp;
+            }
+            ngrp++;
+        }
+        if (ok) {
+            into->nrec = nrec;
+            into->ngrp = ngrp;
+        }
+    }
+    afree(&arena);
+    return ok ? 0 : -1;
+}
+
 // ---- the world raster and region paint files (docs/region-paint.md)
 //
 // zone/zone0001.atr says which map region each 10 m cell of Mira is: a 32-byte header, then one byte per cell (the

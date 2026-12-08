@@ -22,6 +22,7 @@ import render_lists  # noqa: E402
 import mod_state  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
+import session_test  # noqa: E402
 
 BASE = 0x7000000000
 
@@ -114,6 +115,18 @@ class HookSites(unittest.TestCase):
     def test_regions(self):
         self.check(regions)
         self.mismatch(regions)
+
+    def test_session_test(self):
+        self.check(session_test)
+        self.mismatch(session_test)
+
+    def test_session_test_patch_guard(self):
+        # a patch on the session test's first instruction would drop the hook; one elsewhere is fine
+        table = SimpleNamespace(sites={'main': {session_test.SESSION_TEST: None}})
+        with self.assertRaises(ValueError):
+            session_test.validate_patches(table)
+        self.assertIsNotNone(hook_checks.refusal([session_test.SESSION_TEST]))
+        session_test.validate_patches(SimpleNamespace(sites={'main': {session_test.SESSION_TEST + 4: None}}))
 
     def test_regions_patch_guard(self):
         # a patch on any hooked site (a checked word, an entry, an after site, a hooked call) stops the generation
