@@ -128,6 +128,20 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_GROUP_NOTE] = "\n\nThese cheats change the same game code, so only one of them can act: pick one, or Off "
                              "for none. The choice applies at once and stays after a restart.",
     [UI_CHEATS_GROUP_NOW] = "\n\nCheat on: %s",
+    [UI_CHEATS_SESSION_MARK] = "until restart",
+    [UI_CHEATS_MARK_PAD] = "%s or a right-click",
+    [UI_CHEATS_MARK_MOUSE] = "A right-click",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s: on only until the game restarts; the next "
+                               "start begins with it off. Again: it stays on after restarts.",
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s: the cheat picked stays on only until "
+                                     "the game restarts (while Off: the first value, on until the restart). Again: it "
+                                     "stays on after restarts.",
+    [UI_CHEATS_ALL_OFF] = "Turn all off",
+    [UI_CHEATS_ALL_OFF_DESC] = "Switches off every cheat that is on, in both lists: press it twice. Values a cheat "
+                               "already set (Funds, items) stay as they are.",
+    [UI_CHEATS_ALL_OFF_COUNT] = "%d on",
+    [UI_CHEATS_ALL_OFF_NONE] = "none on",
+    [UI_CHEATS_ALL_OFF_AGAIN] = "press again",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Gives more time to answer a Soul Voice prompt.",
     [UI_CHEATS_GROUP_AFFINITY] = "Raises affinity by this much each time it goes up.",
@@ -714,6 +728,20 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                              "выберите один или «Выкл.», чтобы отключить все. Выбор действует сразу и сохраняется "
                              "после перезапуска.",
     [UI_CHEATS_GROUP_NOW] = "\n\nВключён чит: %s",
+    [UI_CHEATS_SESSION_MARK] = "до перезапуска",
+    [UI_CHEATS_MARK_PAD] = "%s или правый щелчок",
+    [UI_CHEATS_MARK_MOUSE] = "Правый щелчок",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s: чит включён только до перезапуска игры, "
+                               "при следующем запуске он выключен. Ещё раз: остаётся включённым и после перезапуска.",
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s: выбранный чит включён только до "
+                                     "перезапуска игры (если выключено: первое значение, до перезапуска). Ещё раз: "
+                                     "остаётся включённым и после перезапуска.",
+    [UI_CHEATS_ALL_OFF] = "Выключить все",
+    [UI_CHEATS_ALL_OFF_DESC] = "Выключает все включённые читы в обоих списках: нажмите дважды. Значения, которые чит "
+                               "уже задал (деньги, предметы), остаются.",
+    [UI_CHEATS_ALL_OFF_COUNT] = "включено: %d",
+    [UI_CHEATS_ALL_OFF_NONE] = "ни один не включён",
+    [UI_CHEATS_ALL_OFF_AGAIN] = "нажмите ещё раз",
     [UI_CHEATS_GROUP_SPEED] = "Движение во столько раз быстрее.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Даёт больше времени на ответ на призыв Soul Voice.",
     [UI_CHEATS_GROUP_AFFINITY] = "Каждый раз, когда симпатия (Affinity) растёт, она растёт на это значение.",
@@ -1819,6 +1847,17 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_GROUP_CLASH] = "\n\n其他金手指也修改同一段游戏代码：%s。在此选择一项会将它们关闭；开启其中任意一个时，此项会变为“关”。",
     [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指修改同一段游戏代码，因此只能有一个生效：选择其一，或选择“关”全部关闭。切换立即生效，重启后仍保持。",
     [UI_CHEATS_GROUP_NOW] = "\n\n已开启的金手指：%s",
+    [UI_CHEATS_SESSION_MARK] = "重启前有效",
+    [UI_CHEATS_MARK_PAD] = "%s或右键单击",
+    [UI_CHEATS_MARK_MOUSE] = "右键单击",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s：仅在游戏重启前开启，下次启动时为关。再按一次：重启后仍保持开启。",
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s：所选金手指仅在游戏重启前开启（为关时：开启第一个值，"
+                                     "重启前有效）。再按一次：重启后仍保持开启。",
+    [UI_CHEATS_ALL_OFF] = "全部关闭",
+    [UI_CHEATS_ALL_OFF_DESC] = "关闭两个列表中所有已开启的金手指：需按两次。金手指已设定的数值（资金、道具）保持不变。",
+    [UI_CHEATS_ALL_OFF_COUNT] = "已开启 %d 个",
+    [UI_CHEATS_ALL_OFF_NONE] = "没有开启的",
+    [UI_CHEATS_ALL_OFF_AGAIN] = "再按一次",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "延长回应灵魂之声（Soul Voice）提示的时间。",
     [UI_CHEATS_GROUP_AFFINITY] = "每次好感度上升时，上升这个数值。",

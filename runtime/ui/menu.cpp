@@ -1307,6 +1307,21 @@ static int cheat_clash_list(const int *rows, int nrows, char *out, size_t cap) {
     return n;
 }
 
+// How a cheat takes the until-restart mark: the button of the connected gamepad that the menu reads as X, by its own
+// label (X on top of a Switch-style pad, X or Square on the left of an Xbox or PlayStation pad in the Xbox layout, or a
+// rebound button), and a right-click; a right-click alone without a gamepad. Worked out once a frame for all rows.
+static const char *mark_how(void) {
+    static char buf[96];
+    static int frame = -1;
+    if (frame != ImGui::GetFrameCount()) {
+        frame = ImGui::GetFrameCount();
+        const char *b = binds_pad_button(B_X);
+        if (b) snprintf(buf, sizeof buf, menu_text(UI_CHEATS_MARK_PAD), b);
+        else snprintf(buf, sizeof buf, "%s", menu_text(UI_CHEATS_MARK_MOUSE));
+    }
+    return buf;
+}
+
 // The row of group g: Off, or the choice that is on. More than one can be on only where the cheats combine
 // (Movement Speed: the fastest acts, the last of the list), so the last one on is shown, and a pick switches the others
 // off. Clashing cheats are down to one at load already (cheats.c settle_clashes).
@@ -1321,6 +1336,8 @@ static void cheat_group_row(int g, const CheatGroupRows &gr) {
     }
     char desc[2048];
     int len = snprintf(desc, sizeof desc, "%s%s", menu_text(grp.desc), menu_text(UI_CHEATS_GROUP_NOTE));
+    if (len > 0 && len < (int)sizeof desc)
+        len += snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_GROUP_SESSION_HINT), mark_how());
     CheatRow c = cheats_row(gr.rows[g][cur ? cur - 1 : 0]);   // the cheat behind the choice (Off: the first)
     if (cur && len > 0 && len < (int)sizeof desc)   // by its name in the cheat list, which can say more
         len += snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_GROUP_NOW), c.name);
@@ -1334,11 +1351,23 @@ static void cheat_group_row(int g, const CheatGroupRows &gr) {
         snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_GROUP_CLASH), clash);
     char id[32];
     snprintf(id, sizeof id, "##cheatgroup%d", g);
+    // the mark is the cheat's that is on; X on the row while Off switches its first value on, marked, as on a cheat's
+    // own row
+    bool session = cur && c.session;
+    opt_mark_next(session ? menu_text(UI_CHEATS_SESSION_MARK) : NULL);
     int nv = opt_choice_text(id, grp.label, desc, names, size + 1, cur);
+    if (opt_mark_flipped()) {
+        session = !session;
+        if (cur && nv < 0) cheats_set_session(gr.rows[g][cur - 1], session);   // a new value takes it below
+        else if (nv < 0) nv = 1;   // switched on below, with the mark
+    }
     if (nv < 0) return;
     for (int k = 0; k < size; k++)   // off first, so the one switched on is never undone by a clash of the others
         if (k + 1 != nv && cheats_row(gr.rows[g][k]).enabled) cheats_set(gr.rows[g][k], 0);
-    if (nv) cheats_set(gr.rows[g][nv - 1], 1);
+    if (nv) {
+        cheats_set(gr.rows[g][nv - 1], 1);
+        if (session) cheats_set_session(gr.rows[g][nv - 1], 1);   // another value of a marked row stays marked
+    }
 }
 
 // ---- Cheats: the built-in cheats or each mod folder's (cheats.c), one list at a time when there are both, so a
@@ -1363,6 +1392,28 @@ static void tab_cheats(float scale) {
         char value[96];
         snprintf(value, sizeof value, menu_text(shown ? UI_CHEATS_LIST_FILES : UI_CHEATS_LIST_BUILTIN), counts[shown]);
         if (opt_button("##cheats_list", UI_CHEATS_LIST, UI_CHEATS_LIST_DESC, value)) shown ^= 1;
+    }
+    if (n) {   // every cheat that is on, in both lists, off at once
+        // a second press within 3 s: with one list this is the tab's first row, which takes the cursor when the tab
+        // opens, so a single stray A must not undo every pick. Armed only while the row is drawn frame after frame:
+        // another tab or a closed menu disarms it.
+        static uint64_t armed;   // plat_now_ns deadline of the second press, 0 none
+        static int drawn;        // the frame the row was last drawn
+        uint64_t now = plat_now_ns();
+        int frame = ImGui::GetFrameCount();
+        if (armed && (now > armed || drawn != frame - 1)) armed = 0;
+        drawn = frame;
+        int on = cheats_on_count();
+        if (!on) armed = 0;
+        char value[64];
+        value[0] = 0;
+        if (armed) snprintf(value, sizeof value, "%s", menu_text(UI_CHEATS_ALL_OFF_AGAIN));
+        else if (on) snprintf(value, sizeof value, menu_text(UI_CHEATS_ALL_OFF_COUNT), on);
+        if (!on) opt_disable_next(UI_CHEATS_ALL_OFF_NONE);
+        if (opt_button("##cheats_all_off", UI_CHEATS_ALL_OFF, UI_CHEATS_ALL_OFF_DESC, value)) {
+            if (armed) cheats_all_off(), armed = 0;
+            else armed = now + 3000000000ull;
+        }
     }
     const char *group = NULL;
     for (int i = 0; i < n; i++) {
@@ -1410,6 +1461,9 @@ static void tab_cheats(float scale) {
                                      : c.state == CHEAT_PATCHED   ? UI_CHEATS_PATCHED
                                      : builtin                    ? UI_CHEATS_BUILTIN
                                                                   : UI_CHEATS_DESC));
+        bool markable = runs && !c.master;
+        if (markable && len > 0 && len < (int)sizeof desc)   // early: a long clash list below must not cut it off
+            len += snprintf(desc + len, sizeof desc - len, menu_text(UI_CHEATS_SESSION_HINT), mark_how());
         if (len > 0 && len < (int)sizeof desc && c.state == CHEAT_UNSUPPORTED && *c.note)
             len += snprintf(desc + len, sizeof desc - len, "\n\n%s", c.note);
         if (len > 0 && len < (int)sizeof desc && c.buttons)
@@ -1424,8 +1478,13 @@ static void tab_cheats(float scale) {
         else if (c.state == CHEAT_NOT_BUILT) opt_disable_next(UI_CHEATS_NOTE_SETUP);
         else if (c.state == CHEAT_MALFORMED) opt_disable_next(UI_CHEATS_NOTE_BAD);
         else if (c.master) opt_disable_next(UI_CHEATS_NOTE_MASTER);
+        if (markable) opt_mark_next(c.session ? menu_text(UI_CHEATS_SESSION_MARK) : NULL);
         if (opt_row_text(id, c.name, desc, (c.enabled || c.master) && runs) && runs && !c.master)
             cheats_set(i, !c.enabled);
+        else if (markable && opt_mark_flipped()) {   // X on an Off cheat: on, until the next start
+            if (!c.enabled) cheats_set(i, 1);
+            cheats_set_session(i, !c.session);
+        }
     }
     opt_group(UI_CHEATS_WHERE);
     if (opt_button("##cheats_reload", UI_CHEATS_RELOAD, UI_CHEATS_RELOAD_DESC)) {
