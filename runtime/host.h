@@ -354,9 +354,10 @@ int online_coop_available(void);                            // a co-op add-on re
 // A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
 // native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
 // it registered; the squad screen's card hooks (jmars125/xcx-recomp#420) reach its handlers through online_addon().
-// name must outlive the run. create and join answer 2 (pending) while they are still setting up or connecting: the
-// add-on then calls online_ext_session(1) once the squad is up, and a failure goes through the card hooks' own report
-// call.
+// Play with Friends, Create Private Squad and Play in Private Squad need friends, create and join: an option whose
+// handler is NULL is left out (logged) and stays with the mode's other owner. name must outlive the run. create and
+// join answer 2 (pending) while they are still setting up or connecting: the add-on then calls online_ext_session(1)
+// once the squad is up, and a failure goes through the card hooks' own report call.
 typedef struct {
     unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
     const char *name;                                  // for the log
@@ -375,6 +376,29 @@ enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
 int online_session(void);                                   // who holds the squad session now (SESSION_*)
 void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
 int online_ext_on(void);                                    // an external owner's session is on, whatever online_session says
+// The answer table for the game's online checks (session_answers.c, docs/sim-online/coop.md): while online_ext_on,
+// owners' rows answer a check (the main offset of the function asked) per caller (the return address as a main
+// offset); no row = the game's own answer. The session test main+0x45e710 is asked through it by its entry hook.
+enum { SESSION_KEEP = -1, SESSION_DOWN = 0, SESSION_UP = 1 };
+enum { SESSION_ROW_OWN_CALLS = 1 };                         // the row answers only calls its owner made (tried first)
+enum { SESSION_TEST_CHECK = 0x45e710 };                     // the session test, "is a play session up?"
+int session_answer_owner(const char *name);                 // an owner id (the same for the same name), -1 when full
+// when(c, site): the call's registers and stack as the hook sees them; 0 = the row doesn't apply to this call.
+int session_answer_row(int owner, uint32_t check, uint32_t site, int answer, int (*when)(Cpu *c, uint32_t site),
+                       unsigned flags, const char *why);
+int session_answer_for(Cpu *c, uint32_t check, uint32_t site, const char **who);   // SESSION_* and whose row it is
+// A hook on check asks here, at its entry: the answer for this call (its caller from x30), logged once per caller,
+// owner and answer; SESSION_KEEP while no add-on's session is on, or when no row applies.
+int session_answer_call(Cpu *c, uint32_t check);
+void session_answers_log(void);                             // the rows, in the log
+// Party entries held by a co-op add-on (party_slots.c): entries 0..PARTY_SLOTS-1 of the party at game data +0x1b5dc.
+enum { PARTY_SLOTS = 4 };
+int party_slot_hold(unsigned mask);                         // hold exactly these entries (bits 0-3; listeners told first); 0 = bad mask
+void party_slot_release(void);                              // no entry held
+int party_slot_reserved(int slot);                          // entry slot is held
+unsigned party_slots_reserved(void);                        // the held set, bit s for entry s
+int party_slot_listen(void (*fn)(int slot, int reserved));  // told of each entry held (1) or freed (0); 0 = no room
+void party_slots_reset(void);                               // back at the title: every entry released
 int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value

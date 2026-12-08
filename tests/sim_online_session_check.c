@@ -26,6 +26,8 @@ void *rt_patch_page(void) { return NULL; }
 int rt_world_loaded(void) { return 0; }
 int test_key_set(const char *name) { (void)name; return 0; }
 const char *test_key(const char *name) { (void)name; return NULL; }
+void session_answers_log(void) {}
+void party_slots_reset(void) {}
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)

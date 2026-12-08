@@ -226,8 +226,9 @@ int sim_owns(int opt) { return sim_online_active() && online_owner(opt) == OWN_S
 int online_session(void) { return GET(joined) ? SESSION_SIM : GET(ext_session) ? SESSION_EXT : SESSION_NONE; }
 int online_ext_on(void) { return GET(ext_session); }
 void online_ext_session(int on) {
-    if (__atomic_exchange_n(&ext_session, !!on, __ATOMIC_RELAXED) != !!on)
-        rt_log("sim online: external session %s", on ? "began" : "ended");
+    int was = __atomic_exchange_n(&ext_session, !!on, __ATOMIC_RELAXED);
+    if (was != !!on) rt_log("sim online: external session %s", on ? "began" : "ended");
+    if (on && !was) session_answers_log();   // who answers the game's session test from now on
 }
 
 static const struct { int slot; const char *name; GuestFn fn; } fns[] = {
@@ -275,8 +276,11 @@ int sim_online_active(void) { return sim_set >= 0 && rt_patch_enabled(sim_set); 
 
 // Every controller read (ov_input.c npad_states): simulated online's poll, leaving the squad and the test keys.
 void sim_online_poll(void) {
-    if (!sim_online_active()) return;
+    static int was_loaded;   // the controller-read thread only
     int loaded = rt_world_loaded();
+    if (was_loaded && !loaded) party_slots_reset();   // back at the title: held party entries end with the world
+    was_loaded = loaded;
+    if (!sim_online_active()) return;
     if ((GET(joined) || GET(connected_seen)) && !loaded) leave("back at the title");
     if (!GET(joined) && loaded && join_on_load) join_on_load = 0, join("test key XCX_SIM_JOINED");
     if (__atomic_load_n(&joined, __ATOMIC_ACQUIRE) && leave_after_s > 0 &&
