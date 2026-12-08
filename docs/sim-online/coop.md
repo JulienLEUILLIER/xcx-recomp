@@ -308,8 +308,8 @@ The connect entry's story check is not one of them: simulated online patches not
 them. The built-in list stays until every hook of the later pieces is in `native_ui.py`, so the sites of hooks that are
 not in the tree yet stay guarded. It fails when a `sim_online` site is a hooked entry or a checked word of either list.
 
-It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow five rows of the
-game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec` and `0x12f1`, and the notice table
+It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow four rows of the
+game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec`, and the notice table
 (`0x65CE551F`) row `0x23e`. Simulated online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a
 `sim_text.c` line lands on a borrowed row. `sim_text.c` keys rows by their id hash and the card hooks by row id, so the
 test records the id of each of our lines (in `ROW_IDS`, read once from the game's English text file); a line it has no

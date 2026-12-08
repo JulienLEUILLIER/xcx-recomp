@@ -259,8 +259,9 @@ int main(void){
   {uint64_t r=0;fake_now+=TOAST_NS-1;assert(hook(3,B+0x71632c,0,0,&r)&&r==1&&toast_posts==2&&row_says(MESSAGE_TOAST_ROW,"Third"));
    fake_now+=1;assert(hook(3,B+0x71632c,0,0,&r)&&r==1&&toast_posts==2&&row_says(MESSAGE_TOAST_ROW,NULL)); // restored from idle alone
    assert(mod_native_ui_toast("alpha","From idle")&&hook(3,B+0x71632c,0,0,&r)&&r==1&&toast_posts==3&&row_says(MESSAGE_TOAST_ROW,"From idle"));}
-  // The restore needs neither the state nor the right caller: any later call of a squad screen hook puts the row back.
-  fake_now+=TOAST_NS;assert(!state_hook(B+0x999)&&row_says(MESSAGE_TOAST_ROW,NULL)&&toast_posts==3);
+  // The restore runs from the squad screen's own call sites only, in any state: another caller of the same functions never writes the borrowed row.
+  fake_now+=TOAST_NS;assert(!state_hook(B+0x999)&&!hook(3,B+0x999,0,0,&r)&&row_says(MESSAGE_TOAST_ROW,"From idle")&&toast_posts==3);
+  assert(!state_hook(B+0x71631c)&&row_says(MESSAGE_TOAST_ROW,NULL)&&toast_posts==3);
   ST8((uint64_t)view_page+0x94,0xc);assert(!state_hook(B+0x71631c)); // a state the toast does not care about is untouched
   ST8((uint64_t)view_page+0x94,0);
   assert(mod_native_ui_toast("alpha",t46)&&!state_hook(B+0x71631c)&&toast_posts==4&&row_says(MESSAGE_TOAST_ROW,t46)); // the longest text fits the row

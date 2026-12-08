@@ -397,12 +397,14 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         c->x[0] = 1;
         return 1;
     case HOOK_FLAG: // the named flag the connect state machine's state 18 tests before building squad screen
+        // Gated on an add-on owning a card (the flag above), not on online_owner(OPT_CONNECT): simulated online has no patch on this function or
+        // its call site, so it does not depend on the check running, and when the flag already reads yes this answer changes nothing.
         if (caller != MAIN + 0x78bab4) return 0;
         c->x[0] = 1;
         return 1;
     case HOOK_SQUAD_IDLE: // Squad screen's per-frame idle connection check
+        if (caller != MAIN + 0x71632c) return 0; // the caller test first: 0xc8860 is the generic "online manager up?" query, any caller on any thread
         toast_expire(); // a toast row of an add-on that has since been withdrawn is still put back
-        if (caller != MAIN + 0x71632c) return 0;
         toast_tick(c); // the state hook is not called in idle (state 0), so the toast is driven from here too
         c->x[0] = 1;
         return 1;
@@ -410,8 +412,8 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         if (caller != MAIN + 0x716338) return 0;
         return squad_input(c);
     case HOOK_SQUAD_STATE:
-        toast_expire();
         if (caller != MAIN + 0x71631c) return 0;
+        toast_expire();
         return squad_state(c);
     case HOOK_SQUAD_MESSAGE:
         if (caller != MAIN + 0x716cb8) return 0;
