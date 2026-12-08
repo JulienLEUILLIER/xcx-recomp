@@ -263,8 +263,11 @@ What it does:
    into the card hook's buffer, `passcode_cap` bytes long (the buffer's size, not a player count: the party size stays
    the add-on's own). `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
    0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on calls `online_ext_session(1)` once its
-   squad is up, so the game sees the squad from that moment, and reports a failure through the card hooks' own report
-   call; nothing on our side waits for a second answer. Only the card hooks call the handlers, so the routing doesn't
+   squad is up, so the game sees the squad from that moment. It answers a pending create or join with
+   `mod_native_ui_addon_report(status, text)` (`runtime/mod_native_ui.h`; `text` is the optional words of a failure
+   window), which accepts an answer whenever an add-on is registered, and shows its own toast with
+   `online_addon_toast(text)` (`runtime/host.h`). Nothing on our side waits for a second answer, and a pending answer
+   that does not come ends after 20 seconds as a failure. Only the card hooks call the handlers, so the routing doesn't
    change with this.
 
 ## Who works on which files

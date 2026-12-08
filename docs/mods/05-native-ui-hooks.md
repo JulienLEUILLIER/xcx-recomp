@@ -1,6 +1,6 @@
 # 05 · Native Online screens v1
 
-A loaded Lua mod can ask the game to reuse two of its own Online screens as the front end of the mod: the **connect entry** in the Online menu, and the four-card **squad screen** behind it. The game draws, animates and navigates the screens; the mod decides what each choice does. This page is the whole contract; the mod never touches game memory.
+A loaded Lua mod can ask the game to reuse the four-card **squad screen** behind the Online menu's connect entry as the front end of the mod. The game draws, animates and navigates the screen; the mod decides what each choice does. The connect entry itself is not the mod's to open: it can be chosen early in Online mode Co-op and Hybrid (`docs/sim-online/coop.md`), whatever a mod registers. This page is the whole contract; the mod never touches game memory.
 
 This works only on XCX DE 2.0.0, whose code the generator checks before it adds the hooks (`recomp/native_ui.py`). On any other build `register` returns `nil,'unsupported'` and the game behaves exactly as before.
 
@@ -28,9 +28,9 @@ if not added then host.log('Online add-on not registered: '..why) end
 | Field | Meaning |
 | --- | --- |
 | `version` | Must be `1`. Anything else returns `nil,'unsupported'`. |
-| `online_entry` | `true` lets the connect entry be selected before the story would normally allow it. |
+| `online_entry` | Accepted and has no effect. The connect entry follows the Online mode (Co-op and Hybrid), not a registration. |
 
-The connect entry is the one feature this call requests. A successful call returns `true`; expected rejection returns `nil,reason`:
+The call only reserves the owner of the registration for the mod. A successful call returns `true`; expected rejection returns `nil,reason`:
 
 | Reason | Meaning |
 | --- | --- |
@@ -73,7 +73,7 @@ A refused call takes the add-on's part of the registration back. Malformed value
 
 ## What happens when the player confirms a card
 
-**Create card and join card.** The game raises its own confirmation window first (create asks to confirm making a private squad; join asks to confirm joining with a passcode). Cancel or Back closes it and nothing happens. Confirm queues the mapped button as an ordinary `ui.action` for your mod, exactly like pressing it on the Mods page, **without opening the Mods overlay**, and the squad screen waits for your answer for up to 20 seconds. The action runs on the mod worker; Lua never runs inside the game's UI thread. Answer with `host.native_ui.report`:
+**Create card and join card.** The game raises its own confirmation window first (create asks to confirm making a private squad; join asks to confirm joining with a passcode). Cancel or Back closes it and nothing happens. Confirm queues the mapped button as an ordinary `ui.action` for your mod, exactly like pressing it on the Mods page, **without opening the Mods overlay**, and the squad screen waits for your answer for up to 20 seconds of real time. The action runs on the mod worker; Lua never runs inside the game's UI thread. Answer with `host.native_ui.report`:
 
 ```lua
 host.native_ui.report('ok')                          -- the screen returns to the four cards
@@ -94,7 +94,7 @@ The text is 1 to 46 printable ASCII characters on one line (a longer one, a newl
 
 **First card and second card.** The second card (the friends card) runs the `friends` button on Confirm after the game's press animation (no confirmation window, no `report`) when the add-on serves it. The first card has no handler. Without a handler, or when the button cannot run, they are answered by the game's own "not available offline" toast instead of its online code, which would crash offline. Back, direction keys and every other input still use the game's handling.
 
-Because there is no network service behind the screen, the host also answers the game's "is the online service available" questions with *yes* **only while a mod has registered the add-on**, and only from the exact call sites that the squad screen flow uses (for the card rows, only for a card the add-on has a handler for and is the create or join card). Nothing else about the game's online state, the save file or the story flags is touched.
+Because there is no network service behind the screen, the host also answers the game's "is the online service available" questions with *yes* **only while an add-on is registered and the Online mode gives it a card**, and only from the exact call sites that the squad screen flow uses (for the card rows, only for a card the add-on has a handler for and is the create or join card). In Hybrid the connect option stays simulated online's, so the connect state machine's own question is left to the game's code, which simulated online answers (`online_owner(OPT_CONNECT)` is `OWN_SIM`). Nothing else about the game's online state, the save file or the story flags is touched.
 
 ## Routing per card
 
@@ -112,13 +112,14 @@ When no card is routed to the add-on (Off, Simulated, or Co-op and Hybrid withou
 
 A handler answers `0` (failed), `1` (done now) or `2` (pending). With `0` the screen shows the game's failure window. With `2` it keeps waiting for the mod's `host.native_ui.report`, as for any mapped action. With `1` the hooks answer for the handler themselves, using the report call below.
 
-**Native code can answer too.** `mod_native_ui_addon_report` is for runtime code with no Lua side: the card hooks, for a handler that answered `1`, or a native add-on. It is added with the registration, with the signature below, and does the same checks as `report` with `ok` or `failed`, but needs no owner id:
+**Native code can answer too.** A native add-on registers with `online_addon_register` and needs no Lua side. Its answers go through two calls: `mod_native_ui_addon_report` (`runtime/mod_native_ui.h`) for a pending create or join, and `online_addon_toast` (`runtime/host.h`) for the game's toast with its own words. The card hooks use the report themselves for a handler that answered `1`. Both are accepted whenever `online_addon()` is registered, with no Lua owner or epoch; the Lua `report` and `toast` keep their owner check.
 
 ```c
-int mod_native_ui_addon_report(unsigned status);
+int mod_native_ui_addon_report(unsigned status, const char *text);
+int online_addon_toast(const char *text);
 ```
 
-`status` is the same answer code `mod_native_ui_report` takes (ok or failed). It returns 1 when the answer was accepted.
+`status` is the same answer code `mod_native_ui_report` takes (ok or failed). `text` is the optional text of a failure window (NULL for none; valid only with failed), with the same rules as the Lua `report`. `online_addon_toast` takes the same text as `host.native_ui.toast`. Both return 1 when accepted. The wait for a pending answer ends after 20 seconds of real time.
 
 ## How the borrowed rows are found
 
@@ -128,9 +129,9 @@ Three spare rows and the toast row are the only game rows the adapter ever chang
 
 - It does not make public matchmaking, short codes, friends lists or the first and second cards' own results work; those two cards show the game's "not available offline" toast unless you map them to an action of your own. The cards themselves are not greyed: animation names tried on them had no visible effect.
 - It adds no networking. What your action does is up to the mod and its provider.
-- It does not edit saved progression and sets no global unlock flag; the connect entry answer is a per-call override that disappears with the registration.
+- It does not edit saved progression and sets no global unlock flag; nothing here changes the connect entry.
 - It is not a general hook API. Seven functions of one pinned build are checked by build ID, executable hash and original instruction words at generation time; another build gets no hook, and a mismatch on the pinned build stops the generation.
 
 ## For maintainers
 
-`recomp/native_ui.py` is the catalogue (hook ids, entry addresses, the guarded caller of each) and the validator. The generator inserts `if (rt_native_ui_hook(id, c)) return;` at the entry of exactly those seven functions of the main module (the seventh, the game's message post, is guarded to the one call inside the failure state and only swaps that window's message id for a spare row holding the mod's text); a code patch on a checked word stops the generation (`recomp/hook_checks.py`). `runtime/native_ui_adapter.c` answers only when the caller's return address is the catalogued call site and a registration holds the matching feature. The registry is `runtime/mod_native_ui.c`; the native intent path is `mod_ui_native_intent_submit` in `runtime/mod_settings.c`. Tests: `python tests/native_ui/check.py [--sanitize]` and `tests/hook_sites_test.py`.
+`recomp/native_ui.py` is the catalogue (hook ids, entry addresses, the guarded caller of each) and the validator. The generator inserts `if (rt_native_ui_hook(id, c)) return;` at the entry of exactly those seven functions of the main module (the seventh, the game's message post, is guarded to the one call inside the failure state and only swaps that window's message id for a spare row holding the mod's text); a code patch on a checked word stops the generation (`recomp/hook_checks.py`). `runtime/native_ui_adapter.c` answers the connect entry's story question (hook 0) only from its call site and in Online mode Co-op or Hybrid. The other six hooks answer only from their call sites and only while an add-on owns a card: `rt_native_ui_route_fixed()` reads the route once from `rt_boot`, right after `sim_online_init()`, and each hook tests that one flag first. The registry is `runtime/mod_native_ui.c`; the native intent path is `mod_ui_native_intent_submit` in `runtime/mod_settings.c`. Tests: `python tests/native_ui/check.py [--sanitize]` and `tests/hook_sites_test.py`.
