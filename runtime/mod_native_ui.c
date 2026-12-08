@@ -116,3 +116,5 @@ int mod_native_ui_addon_report(unsigned status,const char *text){
     atomic_store(&answer,status); // the text first: the status publishes it
     return 1;
 }
+// host.h: a native add-on answers with its own OK and FAILED values, so it needs no mod_native_ui.h.
+int online_addon_report(int ok,const char *text){return mod_native_ui_addon_report(ok?MOD_NATIVE_OK:MOD_NATIVE_FAILED,text);}

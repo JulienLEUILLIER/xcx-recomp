@@ -153,6 +153,15 @@ class Registration(unittest.TestCase):
         for bad in ('areport=1:text', 'areport=2:bad\x01text', 'areport=2:'):
             out = self.run_mod(both, steps=(bad,)); self.assertIn('areport 0 result=0', out, bad)   # text only with a failure, and it must be valid
         out = self.run_mod(both, steps=('cancel', 'areport=1')); self.assertIn('areport', out)
+    def test_native_addon_report_in_host_h(self):
+        # online_addon_report(ok, text) with host.h's own values (0 failed, 1 ok): the same answers as mod_native_ui_addon_report.
+        both = 'assert(' + ADDON + ')'
+        out = self.run_mod(both, steps=('oreport=1',)); self.assertIn('oreport 1 result=1', out)
+        out = self.run_mod(both, steps=('oreport=0',)); self.assertIn('oreport 1 result=2', out)
+        out = self.run_mod(both, steps=('oreport=0:It did not work.',)); self.assertIn('oreport 1 result=2', out)
+        for bad in ('oreport=1:text', 'oreport=0:bad\x01text', 'oreport=0:'):
+            out = self.run_mod(both, steps=(bad,)); self.assertIn('oreport 0 result=0', out, bad)
+        out = self.run_mod('', steps=('oreport=1',)); self.assertIn('oreport 0 result=0', out)   # no add-on registered
     def test_addon_toast_from_runtime_code(self):
         out = self.run_mod('assert(' + ADDON + ')', steps=('atoast=From native code',)); self.assertIn('atoast 1', out)
         out = self.run_mod('assert(' + ADDON + ')', steps=('atoast=',)); self.assertIn('atoast 0', out)

@@ -142,12 +142,12 @@ int main(void){
   assert(confirm_option_fake(0xb)&&fake_calls[2]==creates+1&&mod_native_ui_result()==MOD_NATIVE_PENDING&&state_hook(B+0x71631c)&&view_state()==0xc);
   assert(!mod_native_ui_report("alpha",MOD_NATIVE_OK)&&state_hook(B+0x71631c)&&view_state()==0xc); // no Lua owner: the Lua report refuses, the wait goes on
   assert(!mod_native_ui_addon_report(7,NULL)&&!mod_native_ui_addon_report(MOD_NATIVE_OK,"text")&&!mod_native_ui_addon_report(MOD_NATIVE_FAILED,"")&&mod_native_ui_result()==MOD_NATIVE_PENDING);
-  assert(mod_native_ui_addon_report(MOD_NATIVE_OK,NULL)&&state_hook(B+0x71631c)&&view_state()==0);
+  assert(online_addon_report(ONLINE_ADDON_OK,NULL)&&state_hook(B+0x71631c)&&view_state()==0); // host.h's report: a native add-on needs no mod_native_ui.h calls
   // Join: a handler answering 1 is answered by the hook itself; a pending one waits for the report, and a failure shows the game's own window.
   unsigned joins=fake_calls[3];fake_ret[3]=1;assert(confirm_option_fake(0xe)&&fake_calls[3]==joins+1&&mod_native_ui_result()==MOD_NATIVE_OK&&state_hook(B+0x71631c)&&view_state()==0);
   fake_ret[3]=2;assert(confirm_option_fake(0xe)&&mod_native_ui_result()==MOD_NATIVE_PENDING);
-  assert(mod_native_ui_addon_report(MOD_NATIVE_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
-  assert(confirm_option_fake(0xb)&&mod_native_ui_addon_report(MOD_NATIVE_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0);
+  assert(online_addon_report(ONLINE_ADDON_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
+  assert(confirm_option_fake(0xb)&&online_addon_report(ONLINE_ADDON_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0);
   // A native add-on's toast: no Lua owner, the game's own toast with the add-on's words.
   unsigned posts=toast_posts;assert(online_addon_toast("From a native add-on.")&&!online_addon_toast("")&&!online_addon_toast("two\nlines"));
   assert(!state_hook(B+0x71631c)&&toast_posts==posts+1&&row_says(MESSAGE_TOAST_ROW,"From a native add-on."));
@@ -218,7 +218,7 @@ int main(void){
  assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_POOL_ROWS-1]+message_text_row(MESSAGE_POOL_ROWS-1)->length+1,"neighbour"));
  assert(region_calls==searched); // every Confirm so far found live copies: no further search
  // The failure text from native code reaches the window the same way: through mod_native_ui_addon_report, with no Lua owner involved.
- assert(confirm_option(0xb)&&mod_native_ui_addon_report(MOD_NATIVE_FAILED,"Native text.")&&state_hook(B+0x71631c)&&view_state()==0x17);
+ assert(confirm_option(0xb)&&online_addon_report(ONLINE_ADDON_FAILED,"Native text.")&&state_hook(B+0x71631c)&&view_state()==0x17);
  assert(post_message(B+0x716cb8,0x12f5)==message_text_row(2)->id&&row_says(2,"Native text."));ST8((uint64_t)view_page+0x94,0);
  // The registry refuses a text that is empty, too long, not printable, with ok, or from another mod; a refused report changes nothing.
  {char longer[MESSAGE_TEXT_MAX+2];memset(longer,'a',sizeof longer);longer[sizeof longer-1]=0;char exact[MESSAGE_TEXT_MAX+1];memset(exact,'b',sizeof exact);exact[sizeof exact-1]=0;

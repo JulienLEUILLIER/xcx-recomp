@@ -262,13 +262,12 @@ What it does:
    or `leave` for a card routed to `ext`; the hooks and the Lua side are #420's. `create` writes the squad's passcode
    into the card hook's buffer, `passcode_cap` bytes long (the buffer's size, not a player count: the party size stays
    the add-on's own). `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
-   0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on calls `online_ext_session(1)` once its
-   squad is up, so the game sees the squad from that moment. It answers a pending create or join with
-   `mod_native_ui_addon_report(status, text)` (`runtime/mod_native_ui.h`; `text` is the optional words of a failure
-   window), which accepts an answer whenever an add-on is registered, and shows its own toast with
-   `online_addon_toast(text)` (`runtime/host.h`). Nothing on our side waits for a second answer, and a pending answer
-   that does not come ends after 20 seconds as a failure. Only the card hooks call the handlers, so the routing doesn't
-   change with this.
+   0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
+   `online_addon_report(ok, text)` (`runtime/host.h`; `text` is the optional words of a failure window) and shows its own
+   toast with `online_addon_toast(text)`. The report is what ends the wait. `online_ext_session(1)` is separate: it tells
+   the game the squad is up, and an add-on that only calls it gets the failure window after 20 seconds. Nothing on our
+   side waits for a second answer, and a pending answer that does not come ends after 20 seconds as a failure. Only the
+   card hooks call the handlers, so the routing doesn't change with this.
 
 ## Who works on which files
 

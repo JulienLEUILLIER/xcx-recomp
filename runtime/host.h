@@ -356,8 +356,10 @@ int online_coop_available(void);                            // a co-op add-on re
 // it registered; the squad screen's card hooks (jmars125/xcx-recomp#420) reach its handlers through online_addon().
 // Play with Friends, Create Private Squad and Play in Private Squad need friends, create and join: an option whose
 // handler is NULL is left out (logged) and stays with the mode's other owner. name must outlive the run. create and
-// join answer 2 (pending) while they are still setting up or connecting: the add-on then calls online_ext_session(1)
-// once the squad is up, and a failure goes through the card hooks' own report call.
+// join answer 2 (pending) while they are still setting up or connecting. The card hooks then wait for the add-on's answer:
+// online_addon_report(ONLINE_ADDON_OK, NULL) once the squad is up, or online_addon_report(ONLINE_ADDON_FAILED, text) when it
+// is not. Only that report ends the wait. An add-on that only starts its session (online_ext_session(1)) and reports nothing
+// gets the game's failure window after 20 seconds. online_ext_session tells the game about the squad; it is not the answer.
 typedef struct {
     unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
     const char *name;                                  // for the log
@@ -373,6 +375,12 @@ const OnlineAddon *online_addon(void);                      // the registered ad
 // squad screen is open (mod_native_ui.c). 1 when accepted; 0 when no add-on is registered or the text is not valid. The latest
 // request wins while one has not been shown yet.
 int online_addon_toast(const char *text);
+// The add-on's answer to a pending create or join (mod_native_ui.c): ONLINE_ADDON_OK when the squad is up, ONLINE_ADDON_FAILED when it
+// is not. text, only with ONLINE_ADDON_FAILED, may be NULL: the words of the failure window (1 to 75 printable ASCII characters, a
+// newline is allowed); without it the game's own failure text is shown. 1 when accepted; 0 when no add-on is registered, the text is
+// not valid for the answer.
+enum { ONLINE_ADDON_FAILED = 0, ONLINE_ADDON_OK = 1 };
+int online_addon_report(int ok, const char *text);
 int online_mode_setting(void);                              // online_route.c: the Online mode as set (ONLINE_*), for the menu row
 void online_route_close(void);                             // online_route.c: no patch set on this game build: Off
 int online_route_apply(void);                               // online_route.c, once at start: fill the table; 1 = an option is ours
