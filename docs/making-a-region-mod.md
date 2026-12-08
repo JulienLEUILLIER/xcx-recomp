@@ -9,9 +9,7 @@ This guide makes one such mod from start to finish, **Ashen Shoal**: a small isl
 region 24. Each step shows the file the mod ships, or the tool command that writes it with the tool's own output, and
 links the reference doc for the details. All of it is the mod's own: its names, its numbers, its text and its land.
 
-Some steps use features whose pull requests are still open. Those steps say so at their start ("Needs #382"). A build
-without that feature skips what such a step ships, and for one of them (#388) more: see step 5. The table lists every
-step:
+The table lists every step:
 
 | Step | The mod ships | Reference | In |
 |---|---|---|---|
@@ -19,11 +17,11 @@ step:
 | [2. The region's rows](#2-the-regions-rows) | data rows as JSON | [regions.md](regions.md), [bdat-merge.md](bdat-merge.md) | master |
 | [3. Hexagons and survey rewards](#3-hexagons-and-survey-rewards) | new tables, reward rows | [regions.md](regions.md) | master |
 | [4. Its cells on the region map](#4-its-cells-on-the-region-map) | a paint file (or a file patch) | [region-paint.md](region-paint.md), [file-patches.md](file-patches.md) | master |
-| [5. The land](#5-the-land) | map pieces | [map-mods.md](map-mods.md) | master; navmesh grid #388 |
-| [6. Collection points](#6-collection-points) | a region set | [regions.md](regions.md), placement-files.md | master; records as JSON #382 |
+| [5. The land](#5-the-land) | map pieces | [map-mods.md](map-mods.md) | master |
+| [6. Collection points](#6-collection-points) | a region set | [regions.md](regions.md), [placement-files.md](placement-files.md) | master |
 | [7. Enemy Index](#7-enemy-index) | one data row | [regions.md](regions.md) | master |
-| [8. The minimap](#8-the-minimap) | minimap tiles | [regions.md](regions.md) | #397 |
-| [9. Where it sits in the lists](#9-where-it-sits-in-the-lists) | `after` in `mod.json` | [regions.md](regions.md) | #401 |
+| [8. The minimap](#8-the-minimap) | minimap tiles | [regions.md](regions.md) | master |
+| [9. Where it sits in the lists](#9-where-it-sits-in-the-lists) | `after` in `mod.json` | [regions.md](regions.md) | master |
 | [10. Install and check](#10-install-and-check) | a `mods/<id>/` folder | [installer.md](installer.md) | master |
 
 ## What you need
@@ -310,7 +308,7 @@ Pieces hold no region ids: the island is region 24 because of its cells (step 4)
 leave the pieces alone.
 
 A build that doesn't know a line of the mod's `pieces.txt` leaves out all of that mod's pieces, not just the line: a
-`grow` line (#388) or a version 3 bodies file (`make` writes one when the mod changes a game body) needs a build that
+`grow` line or a version 3 bodies file (`make` writes one when the mod changes a game body) needs a build that
 knows it. Ashen Shoal has neither.
 
 **Collision from fields.** `tools/havok_mesh.py` and `tools/havok_tag.py` write collision bodies and mesh
@@ -324,7 +322,7 @@ mapcoli/ma02a_grd provenance: 1 of 1 added bodies and 1 of 1 mesh headers writte
 ok: 2 bodies file(s), every added body and mesh header written from fields
 ```
 
-**Needs #388 (navmesh grid).** Enemies find their way, and a map jump finishes loading, only where the navmesh grid has
+**The navmesh grid.** Enemies find their way, and a map jump finishes loading, only where the navmesh grid has
 cells: it covers about 12 km from Mira's center. Land past that to the east or south grows the grid with a
 `grow winvhe grid 0` line, which `make --nav` writes when your edited header's grid is bigger. Ashen Shoal lies inside
 the game's grid and needs none.
@@ -365,7 +363,7 @@ Each of Ashen Shoal's records is a point on the island with a radius of 1 m and 
 zone must be the key of a row of that zone's item lists, `FLD_Litemlist<zone>`, which says what the point gives (here
 `LI_A001` to `LI_A005`, rows of Primordia's list, zone 1501).
 
-**Needs #382 (placement records as JSON)** for the other way to place things: a mod writes only its records, as JSON,
+**Placement records as JSON** are the other way to place things: a mod writes only its records, as JSON,
 for a placement file the game has, and the recomp combines them with the game's copy and every other mod's (two mods
 adding collection points to Primordia both keep theirs), including enemy spawn groups in a continent's spawn file. A
 region set's own folder has no game copy to combine onto, so its files still ship whole.
@@ -386,7 +384,7 @@ filter's "Region Found" section, labeled with its name; it lists the enemies who
 
 ## 8. The minimap
 
-**Needs #397 (minimap tiles).** The field minimap draws 256 x 256 pixel tiles of 2 m. A mod ships its own, outside its
+The field minimap draws 256 x 256 pixel tiles of 2 m. A mod ships its own, outside its
 RomFS, as `<mod>/minimap/<col>_<row>.dds` (the folder's name in lowercase), where the tile under (x, z) is column
 `floor((x + 9984) / 512)`, row `floor((z + 9984) / 512)`: 256 x 256 BC7 DDS files with all 9 mips. Ashen Shoal's island
 touches four tiles, `minimap/6_34.dds`, `6_35.dds`, `7_34.dds` and `7_35.dds` (87,556 bytes each), drawn in the game's
@@ -396,7 +394,7 @@ minimap's picture". The map screen's picture (Y) is not changed by tiles.
 
 ## 9. Where it sits in the lists
 
-**Needs #401 (region order).** A mod region's row comes after the game's regions in Region Intel, Map Shortcuts, the
+A mod region's row comes after the game's regions in Region Intel, Map Shortcuts, the
 Survey Reward List, the Segments tab and the Enemy Index filter. `"after"` (or `"before"`) in the region's entry of
 `mod.json` puts it next to a game region or another region instead: Ashen Shoal goes after Primordia (step 1). A build
 without region order ignores the key. The names and the rules: [regions.md](regions.md), "Placing a region in the
@@ -457,14 +455,14 @@ What a region mod can't do yet without the game's own content:
 
 - **Land.** The recomp has no tool that makes terrain, props or navmesh from the mod's own models or heights: they come
   from the author's own map tools. Collision can be written from the mod's triangles (step 5).
-- **The map screen's picture.** The map (Y) draws the game's own picture under a new region; minimap tiles (#397) cover
-  only the field minimap.
+- **The map screen's picture.** The map (Y) draws the game's own picture under a new region; minimap tiles (step 8)
+  cover only the field minimap.
 - **Its own Collectopedia page and items.** A region's collection points give items of the game's lists (step 6); items,
   names and rewards of the mod's own are a feature still being split into pull requests.
 - **Enemies of its own.** A region set holds no enemies, and an enemy keeps the region its enemy row names: an enemy
   that shows under the region's Enemy Index checkbox needs an enemy row of the mod's own, whose columns this guide
   doesn't cover.
-- **Placement records by JSON in a region set** (#382 covers placement files the game has); the set's files are written
-  whole.
+- **Placement records by JSON in a region set** (they combine only with placement files the game has); the set's
+  files are written whole.
 - **Columns by plain name.** Many columns are known only by their hashes; the cells this guide sets are described in its
   words, and other columns are left as the game or a row of the game's has them.
