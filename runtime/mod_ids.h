@@ -77,9 +77,11 @@ uint32_t mod_ids_generation(void);
 // Everything the mod in folder mod (its id in romfs-enabled.txt) was given, as the data table merge takes it: one
 // malloc'd block (free it), NULL when none (*n = 0).
 BdatId *mod_ids_of(const char *mod, int *n);
-// 1 when one of the numbers of the mod in folder mod is not the one its own files use: its data tables must be
-// rewritten even when it is the only mod that has them.
-int mod_ids_moved(const char *mod);
+// 1 when one of the numbers of the mod in folder mod, of the kinds in the mask kinds (1 << BDAT_ID_*; MOD_IDS_ANY for
+// all), is not the one its own files use: its data tables (any kind) or its world raster (regions) must be rewritten
+// even when it is the only mod that has them.
+#define MOD_IDS_ANY 0xFFFFFFFFu
+int mod_ids_moved(const char *mod, uint32_t kinds);
 // The regions of the mods' mod.json files that have a number (one handed out, or their own under 24), in Mod priority
 // order (highest first), each mod's in its mod.json order: up to cap of them into out; how many. The strings are
 // copied under the hand-out's lock, so a hand-out on another thread can't change them under the caller.
