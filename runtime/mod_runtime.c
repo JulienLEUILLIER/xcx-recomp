@@ -468,17 +468,11 @@ static int online_register_addon(lua_State *L){
  lua_pushboolean(L,1);return 1;
 }
 
-// host.native_ui.register{version=1, online_entry=bool}. Startup only. online_entry lets the connect entry of the Online menu be chosen
-// before the story allows it (docs/mods/05-native-ui-hooks.md). The same mod may call host.online.register_addon too. Returns true, or
-// nil plus "unsupported", "unavailable" or "full". Only the owner id and the flags enter the registry.
+// host.native_ui.register{version=1}. Startup only. The registry's door for features of the squad screens that a later piece adds (the
+// details screen). This version has no feature to ask for, so every request gets nil plus "unsupported" ("unavailable" outside init) and
+// nothing enters the registry: a mod that still passes an old field, or none, goes on to host.online.register_addon.
 static int native_ui_register(lua_State *L){
  ModState *m=owner(L);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
  luaL_checktype(L,1,LUA_TTABLE);
- lua_getfield(L,1,"version");lua_Integer version=lua_isinteger(L,-1)?lua_tointeger(L,-1):0;lua_pop(L,1);
- if(version!=1){lua_pushnil(L);lua_pushliteral(L,"unsupported");return 2;}
- ModNativeUi r={0};snprintf(r.owner,sizeof r.owner,"%s",m->package->id);
- lua_getfield(L,1,"online_entry");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))return luaL_error(L,"online_entry must be a boolean");if(lua_toboolean(L,-1))r.features|=MOD_NATIVE_ONLINE_ENTRY;}lua_pop(L,1);
- if(!r.features)return luaL_error(L,"native_ui request names nothing");
- const char *error=mod_native_ui_register(&r);if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}
- lua_pushboolean(L,1);return 1;
+ lua_pushnil(L);lua_pushliteral(L,"unsupported");return 2;
 }

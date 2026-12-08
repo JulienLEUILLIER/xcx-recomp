@@ -14,10 +14,11 @@ void mod_native_ui_set_wake(void (*callback)(void)){lock();wake=callback;unlock(
 void mod_native_ui_reset(void){lock();toast_waiting=0;registered=(ModNativeUi){0};supported=0;atomic_store(&published,0);if(epoch!=UINT64_MAX)++epoch;unlock();}
 void mod_native_ui_support(int yes){lock();supported=epoch==UINT64_MAX?-1:yes;if(supported<=0)atomic_store(&published,0);unlock();}
 // The registry lock is held. The first request sets the owner; the same owner may add features it does not hold yet (the
-// add-on's registration and native_ui.register are two Lua calls); anything else is "full".
+// add-on's registration and a later feature's are two Lua calls); anything else is "full".
 static const char *install(const ModNativeUi *r){
     if(!supported)return "unsupported";
     if(supported<0)return "unavailable";
+    if(!r->features)return NULL; // a request for nothing claims nothing: it must not take the single owner from the add-on's registration
     if(!registered.owner[0]){registered=*r;registered.epoch=epoch;}
     else if(strcmp(registered.owner,r->owner)||(registered.features&r->features))return "full";
     else{

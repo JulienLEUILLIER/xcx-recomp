@@ -1,10 +1,10 @@
-// Copied native UI requests from a mod: whether it wants the connect entry and which of its actions each add-on handler
+// Copied native UI requests from a mod: the features it asks for and which of its actions each add-on handler
 // runs. No guest or controller pointer enters the registry.
 #pragma once
 #include "host.h"
 #include <stddef.h>
 #include <stdint.h>
-enum { MOD_NATIVE_ONLINE_ENTRY = 1, MOD_NATIVE_ADDON = 2 };
+enum { MOD_NATIVE_ADDON = 1 };
 enum { MOD_NATIVE_QUICK_ASSIGNMENT, MOD_NATIVE_PLAY_WITH_FRIENDS, MOD_NATIVE_CREATE_PRIVATE, MOD_NATIVE_PLAY_PRIVATE,
        MOD_NATIVE_OPTIONS,                       // the four squad screen cards; then the add-on's leave handler
        MOD_NATIVE_LEAVE = MOD_NATIVE_OPTIONS, MOD_NATIVE_ACTIONS };

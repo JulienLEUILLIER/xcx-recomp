@@ -162,12 +162,14 @@ int main(void){
  // From here the fixture stands in for host.online.register_addon: the add-on's handlers hand the cards to a Lua mod's actions.
  // Every card is the add-on's until the routing cases below.
  answer_consumed=toast_posts=0;mode_now=ONLINE_COOP;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);
- ModNativeUi request={0};strcpy(request.owner,"alpha");request.features=MOD_NATIVE_ONLINE_ENTRY|MOD_NATIVE_ADDON;
+ ModNativeUi request={0};strcpy(request.owner,"alpha");request.features=MOD_NATIVE_ADDON;
  strcpy(request.action[MOD_NATIVE_CREATE_PRIVATE],"host");strcpy(request.action[MOD_NATIVE_PLAY_PRIVATE],"join");strcpy(request.action[MOD_NATIVE_LEAVE],"leave");
  assert(!strcmp(mod_native_ui_register(&request),"unsupported")); // support never switched on
  mod_native_ui_support(1);
+ { ModNativeUi plain={0};strcpy(plain.owner,"beta"); // a request for nothing claims no owner: the add-on's registration after it still succeeds
+   assert(!mod_native_ui_register(&plain)&&!mod_native_ui_features()); }
  assert(!mod_native_ui_register(&request)&&!strcmp(mod_native_ui_register(&request),"full"));
- assert(mod_native_ui_features()==(MOD_NATIVE_ONLINE_ENTRY|MOD_NATIVE_ADDON));
+ assert(mod_native_ui_features()==MOD_NATIVE_ADDON);
  // The three connection checks answer yes only from their own call sites.
  struct {unsigned id;uint64_t site;} sites[]={{1,0x78b8e4},{2,0x78bab4},{3,0x71632c}};
  for(unsigned i=0;i<3;++i){r=7;assert(hook(sites[i].id,B+sites[i].site,0,0,&r)&&r==1);assert(!hook(sites[i].id,B+sites[i].site+4,0,0,&r)&&!hook(sites[i].id,B,0,0,&r));}

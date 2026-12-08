@@ -2,7 +2,7 @@
 
 A loaded Lua mod can ask the game to reuse the four-card **squad screen** behind the Online menu's connect entry as the front end of the mod. The game draws, animates and navigates the screen; the mod decides what each choice does. The connect entry itself is not the mod's to open: it can be chosen early in Online mode Co-op and Hybrid (`docs/sim-online/coop.md`), whatever a mod registers. This page is the whole contract; the mod never touches game memory.
 
-This works only on XCX DE 2.0.0, whose code the generator checks before it adds the hooks (`recomp/native_ui.py`). On any other build `register` returns `nil,'unsupported'` and the game behaves exactly as before.
+This works only on XCX DE 2.0.0, whose code the generator checks before it adds the hooks (`recomp/native_ui.py`). On any other build `host.online.register_addon` returns `nil,'unsupported'` and the game behaves exactly as before.
 
 **No game text lives in this repository.** The docs, comments and tests describe the game's windows in plain words instead of quoting them, and the code finds the few game rows it borrows by table shape, row ID, length and hash (see "How the borrowed rows are found" below). Please keep it that way: describe a window, do not quote it.
 
@@ -11,11 +11,6 @@ This works only on XCX DE 2.0.0, whose code the generator checks before it adds 
 Call after `host.settings.register`, from `init` (or the startup table the host passes to it):
 
 ```lua
-local ok,reason=host.native_ui.register {
- version=1,
- online_entry=true
-}
-if not ok then host.log('Native Online screens unavailable: '..reason) end
 local added,why=host.online.register_addon {
  version=1,
  create='host',
@@ -25,20 +20,9 @@ local added,why=host.online.register_addon {
 if not added then host.log('Online add-on not registered: '..why) end
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `version` | Must be `1`. Anything else returns `nil,'unsupported'`. |
-| `online_entry` | Accepted and has no effect. The connect entry follows the Online mode (Co-op and Hybrid), not a registration. |
+The registration is the whole opt-in; the next section lists its fields and errors. There is one owner per process, claimed first come, first served, like the menu row.
 
-The call only reserves the owner of the registration for the mod. A successful call returns `true`; expected rejection returns `nil,reason`:
-
-| Reason | Meaning |
-| --- | --- |
-| `unsupported` | Unknown version, or an executable without the checked hooks |
-| `full` | Another mod already holds the native-screen registration, or this mod already holds the feature it asked for |
-| `unavailable` | Called outside init, or the host is shutting down |
-
-Malformed values (a non-boolean `online_entry`, an action that is empty, longer than 64 bytes, not a string, or contains a NUL) raise a protected Lua error and fault the owner. There is one owner per process, no unregister, and it is claimed first come, first served, like the menu row. The same mod may call `host.native_ui.register` and `host.online.register_addon` in either order; each adds what the other did not ask for.
+`host.native_ui.register` is the door of the registry for features of the squad screens that a later piece adds. This version has none, so every call returns `nil,'unsupported'` (`nil,'unavailable'` outside init), claims nothing and leaves the owner to `host.online.register_addon`.
 
 ## Register the add-on
 
