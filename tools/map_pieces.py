@@ -1042,7 +1042,8 @@ def safe_name(s):
 
 
 def find_ci(base, rel):
-    """base/rel with each name matched case-insensitively when the exact one isn't there (map_overlay.c find_ci)."""
+    """base/rel with each name matched case-insensitively when the exact one isn't there (map_overlay.c find_ci and
+    its listing lookup, listed)."""
     out = base
     for seg in rel.split('/'):
         nxt = os.path.join(out, seg)
@@ -1229,7 +1230,10 @@ def parse(folder, game_hash):
 
 def check_files(folder, ops):
     """{file: info} for every file the lines name, checked as runtime/map_overlay.c check_files checks them; Left
-    otherwise."""
+    otherwise. Only the files whose bytes the runtime looks at in its build (map chunks, fix targets, bodies files) have
+    their xbc1 header checked; a navmesh tile is checked by its size."""
+    eager = {op[5] for op in ops if op[0] == 'chunk' and op[1] == 'wismhd'} | \
+        {op[1] for op in ops if op[0] == 'fix'} | {op[2] for op in ops if op[0] == 'bodies'}
     info = {}
     for op in ops:
         name = op[5] if op[0] == 'chunk' else op[1] if op[0] == 'fix' else op[2] if op[0] == 'bodies' else None
@@ -1242,7 +1246,7 @@ def check_files(folder, ops):
         if not data:
             raise Left("%s is empty or can't be read" % name)
         x = {'path': path, 'data': data, 'xbc1': False, 'zlib': False, 'un': 0}
-        if len(data) >= 48 and data[:4] == b'xbc1':
+        if name in eager and len(data) >= 48 and data[:4] == b'xbc1':
             if 48 + u32(data, 12) > len(data):
                 raise Left('%s: its xbc1 header says more data than the file has' % name)
             x.update(xbc1=True, zlib=u32(data, 4) == 1, un=u32(data, 8))
