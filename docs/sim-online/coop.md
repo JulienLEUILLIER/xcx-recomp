@@ -131,8 +131,10 @@ What it does:
 2. **What is kept.** A copy of the struct, read up to `size`: an add-on built with a shorter struct gets the fields it
    lacks as zero (NULL handlers), one built with a longer struct (a later version) is read up to the fields this build
    knows. `size` must cover `options`, or the call is refused. `name` is kept as a pointer, so it must outlive the run.
-   Option bits this build doesn't have are left out, with a log line. One add-on at a time: a second call is logged
-   and returns 0.
+   Option bits this build doesn't have are left out, with a log line. So are Play with Friends, Create Private Squad
+   and Play in Private Squad when their handler (`friends`, `create`, `join`) is NULL: the card hooks would have
+   nothing to call, so such an option stays with the mode's other owner, and the log says which bits went. One add-on
+   at a time: a second call is logged and returns 0.
 3. **Then.** `online_coop_available()` says yes, so Co-op and Hybrid apply. The table routes to `ext` only the options
    the add-on registered, and only in Co-op and Hybrid; in Simulated and Off the add-on serves nothing. The log line at
    start shows the routes, and `online: add-on <name> registered, serving friends create passcode` shows what it

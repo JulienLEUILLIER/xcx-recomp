@@ -354,9 +354,10 @@ int online_coop_available(void);                            // a co-op add-on re
 // A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
 // native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
 // it registered; the squad screen's card hooks (jmars125/xcx-recomp#420) reach its handlers through online_addon().
-// name must outlive the run. create and join answer 2 (pending) while they are still setting up or connecting: the
-// add-on then calls online_ext_session(1) once the squad is up, and a failure goes through the card hooks' own report
-// call.
+// Play with Friends, Create Private Squad and Play in Private Squad need friends, create and join: an option whose
+// handler is NULL is left out (logged) and stays with the mode's other owner. name must outlive the run. create and
+// join answer 2 (pending) while they are still setting up or connecting: the add-on then calls online_ext_session(1)
+// once the squad is up, and a failure goes through the card hooks' own report call.
 typedef struct {
     unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
     const char *name;                                  // for the log

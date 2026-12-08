@@ -18,12 +18,14 @@ void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 const char *test_key(const char *key) { return !strcmp(key, "XCX_ONLINE_OWNERS") ? owners_setting : NULL; }
 static char last_log[512];
 static int unknown_logged;   // the line for an online_mode that isn't one of the four
+static char drop_log[512];   // the last line about options left out for a NULL handler
 void rt_log(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(last_log, sizeof last_log, fmt, ap);
     va_end(ap);
     unknown_logged |= strstr(last_log, "is not off, simulated, coop or hybrid") != NULL;
+    if (strstr(last_log, "without their handler")) snprintf(drop_log, sizeof drop_log, "%s", last_log);
 }
 
 static int fails;
@@ -120,14 +122,52 @@ int main(void) {
     CHECK(online_addon_register(&a) == 1 && online_route_apply() == 0);
     for (int o = 0; o < OPT_COUNT; o++) CHECK(online_owner(o) == OWN_GAME);
 
-    // Size: an add-on built with a shorter struct (up to options) is read that far; its handlers read as NULL.
+    // Size: an add-on built with a shorter struct (up to options) is read that far; its handlers read as NULL, so the
+    // options that need them are left out and stay with the mode's other owner.
     reset("coop");
     a = fake();
+    a.options = PRIVATE | 1u << OPT_QUICK;
     a.size = (unsigned)(offsetof(OnlineAddon, options) + sizeof a.options);
     CHECK(online_addon_register(&a) == 1);
     got = online_addon();
-    CHECK(got && got->options == PRIVATE && !got->create && !got->join && !got->friends && !got->leave);
+    CHECK(got && got->options == 1u << OPT_QUICK && !got->create && !got->join && !got->friends && !got->leave);
     CHECK(got && got->size == sizeof(OnlineAddon));
+    CHECK(online_route_apply() == 0);
+    for (int o = 0; o < OPT_COUNT; o++) CHECK(online_owner(o) == (o == OPT_QUICK ? OWN_EXT : OWN_GAME));
+
+    // A handler left NULL takes only its own option out, and the log names it: create missing drops Create Private
+    // Squad, join missing drops Play in Private Squad; Hybrid routes them as usual (the game's: simulated online
+    // doesn't answer them).
+    reset("hybrid");
+    a = fake();
+    a.create = NULL;
+    drop_log[0] = 0;
+    CHECK(online_addon_register(&a) == 1 && strstr(last_log, "registered") && online_addon()->options ==
+          (1u << OPT_FRIENDS | 1u << OPT_PASSCODE));
+    CHECK(strstr(drop_log, "left out: create (no create)") && !strstr(drop_log, "friends") && !strstr(drop_log, "join"));
+    CHECK(online_route_apply() == 1);
+    for (int o = 0; o < OPT_COUNT; o++)
+        CHECK(online_owner(o) == (o == OPT_FRIENDS || o == OPT_PASSCODE ? OWN_EXT : SIMV(o)));
+    reset("coop");
+    a = fake();
+    a.join = NULL, a.friends = NULL;
+    drop_log[0] = 0;
+    CHECK(online_addon_register(&a) == 1 && online_addon()->options == 1u << OPT_CREATE);
+    CHECK(strstr(drop_log, "left out: friends (no friends) passcode (no join)"));
+    // ... a NULL handler whose option isn't named drops nothing and logs nothing.
+    reset("coop");
+    a = fake();
+    a.options = 1u << OPT_FRIENDS;
+    a.create = NULL, a.join = NULL;
+    drop_log[0] = 0;
+    CHECK(online_addon_register(&a) == 1 && online_addon()->options == 1u << OPT_FRIENDS && !drop_log[0]);
+    // ... and an add-on left with nothing still counts as present: Co-op applies, every option the game's.
+    reset("coop");
+    a = fake();
+    a.create = NULL, a.join = NULL, a.friends = NULL;
+    CHECK(online_addon_register(&a) == 1 && online_addon()->options == 0 && strstr(last_log, "nothing"));
+    CHECK(online_route_apply() == 0 && online_mode() == ONLINE_COOP);
+    for (int o = 0; o < OPT_COUNT; o++) CHECK(online_owner(o) == OWN_GAME);
 
     // ... one without its options, or none at all, is refused.
     reset("coop");
