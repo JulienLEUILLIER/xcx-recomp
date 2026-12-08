@@ -112,6 +112,27 @@ site xcx60 main 23effc 1e212800 1e213800
 site xcx60 main 927e4c 1e201821 @page:x9 bd404121 1e220003 1e230821
 site xcx60 main 927e50 1e201840 1e210840
 
+# The model viewer camera (issue #376: turning the character in the character creator ran fast above 30 fps, twice the
+# console's speed at 60 and four times at 120). The camera that orbits a model in the creator and in the other menus
+# that show one (about 30 callers share it) keeps targets at +0x5c (turn), +0x68 (up/down offset) and +0x6c (distance)
+# of the object at [camera+0x90]. The stick handlers add a share of a frame's worth to them each frame: main+0x68f120
+# turns by curve(stick) * 0.122 rad (7 degrees), main+0x68f1e4 (View Model's Move) moves by curve * 0.08 and
+# main+0x68f060 (View Model's Zoom) zooms by curve * -0.3. The camera's per-frame update (main+0x68f8c4) then moves its
+# current values a fixed share of the way to the targets (0.4, or 0.1 for the camera position and the look-at height).
+# Both count 30 fps frames, so each step and share is multiplied by the patch page's +0x4c (30 / frame rate). (Its glide
+# to a new preset, a tab change, already takes the frame time: main+0x68f90c with the menu value tweens below.) A scaled
+# share is close to the console's but not exact: the 0.4 share closes 40% of the gap per 1/30 s at 30 fps and 34% at 120
+# fps (0.1 four times); the 0.1 share 10% and 9.6%.
+# Registers: s2 is dead after main+0x68f1b0 and main+0x68f0f0, s4 and x10 are unused in main+0x68f1e4, x9 is unused in
+# main+0x68f120 and main+0x68f060, and in the update's follow branch (main+0x68fdec..+0x68ffb8) x9 and s19 are unused;
+# w8 is read only by the fmov after each constant.
+site xcx60 main 68f1c0 1e210800 @page:x9 bd404d22 1e210800 1e220800
+site xcx60 main 68f280 1e270122 @page:x10 bd404d44 1e270122 1e240842
+site xcx60 main 68f100 1e210803 @page:x9 bd404d22 1e210803 1e220863
+site xcx60 main 68fefc 1e270112 @page:x9 bd404d33 1e270112 1e330a52
+site xcx60 main 68ff58 1e270111 @page:x9 bd404d33 1e270111 1e330a31
+site xcx60 main 68ff98 1e270104 @page:x9 bd404d33 1e270104 1e330884
+
 # The sky's cloud turn and fade (issue #89): main+0xa16eec sets the render scene's step in 30 fps frames each frame
 # (+0x894 of the scene, 1.0, or 0.5 in the Switch 2 Edition's 60 fps mode). The sky update advances its cloud layers'
 # turn at +0x1c and +0x20 by speed * 1/30 s * step (main+0xa1116c and main+0xa11180) and its fade at +0x4c by
