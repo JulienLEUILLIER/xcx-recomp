@@ -89,11 +89,12 @@ uint8_t *bdat_gimk_combine(const BdatInput *game, const BdatInput *mods, int n, 
 
 // What a mod's JSON files for one placement file ask for (romfs/gimmick/<zone>/arrangement_<x>/<any>.json):
 // records by label (files whose labels are names), and spawn groups (the enemy spawn file, whose labels are groups).
-// set bits of a record: f[0..8] (x, y, z, rx, ry, rz, the three sizes), then BDAT_GIMK_KIND, BDAT_GIMK_LIKE and
-// BDAT_GIMK_TYPE.
+// set bits of a record: f[0..8] (x, y, z, rx, ry, rz, the three sizes), then BDAT_GIMK_KIND, BDAT_GIMK_LIKE,
+// BDAT_GIMK_TYPE and BDAT_GIMK_ZONE.
 #define BDAT_GIMK_KIND (1u << 9)
 #define BDAT_GIMK_LIKE (1u << 10)
 #define BDAT_GIMK_TYPE (1u << 11)
+#define BDAT_GIMK_ZONE (1u << 12)
 #define BDAT_GIMK_NO_LIKE 0xFFFFFFFFu   // a spawn group's like when the JSON gives none
 #define BDAT_GIMK_WORDS 38   // a spawn group's 32-bit words (152 bytes)
 typedef struct {
@@ -104,6 +105,7 @@ typedef struct {
     float f[9];
     uint32_t kind, like;   // like: the file's record a new one is a copy of (default: its last)
     uint32_t type;         // the u32 at +44
+    uint32_t zone;         // a new 20-byte label's +16 (the zone whose item or NPC list it is a row of)
 } BdatGimkRec;
 typedef struct {
     char name[33];    // the author's name for it, for the lines only
@@ -149,6 +151,10 @@ uint8_t *bdat_merge(const BdatInput *base, const BdatInput *mods, int n, size_t 
 // count of tables whose rebuilt bytes differ from the file's own, or -1 when data isn't a file it reads.
 int bdat_rewrite_check(const uint8_t *data, size_t size);
 
+// The game's own copy of RomFS file key from its archive, unpacked (malloc'd, size in *n); NULL with the reason in
+// why. mount: the RomFS mount. For runtime/sim_text.c.
+uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why, size_t cap);
+
 // One enabled mod's files for a data table: its full copy (host path, or NULL) and its bdat-toolset JSON tables.
 typedef struct {
     const char *id;
@@ -174,11 +180,18 @@ int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *m
 int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
                            size_t cap);
 
-// The base of a placement file the game doesn't have (a mod zone's), for bdat_merge_serve_whole: key is the served key
-// (gimmick/<zone>/arrangement_<kind>.gimk); returns the file unpacked, malloc'd (the serve frees it), or NULL when it
-// has none for key. Set by whatever makes such zones; with none set, or NULL, such a file is not combined.
+// The base of a placement file the game doesn't have (a mod zone's, a mod region's set), for bdat_merge_serve_whole:
+// key is the served key (gimmick/<folder>/arrangement_<kind>.gimk); returns the file unpacked, malloc'd (the serve
+// frees it), or NULL when it has none for key. Added once a boot by whatever makes such folders (up to 4; one caller at
+// a time, serves may already run), asked in the order added until one answers; with none answering, such a file is not
+// combined. When a file with a base and no mod's whole copy can't be combined, the base itself is served (empty),
+// unless it can't be written either.
 typedef uint8_t *(*BdatGimkBaseFn)(const char *key, size_t *n);
-void bdat_merge_set_gimk_base(BdatGimkBaseFn fn);
+void bdat_merge_add_gimk_base(BdatGimkBaseFn fn);
+// An empty placement file whose label section has magic ('GMIP', 'GMLD', ...): the 'SPT ' header, a GIMK section with
+// no records and a label section with no entries (48 bytes, malloc'd; NULL when out of memory). Its entry size follows
+// from the magic (docs/placement-files.md, "An empty base").
+uint8_t *bdat_gimk_empty(const char magic[4], size_t *n);
 void bdat_merge_next_clear(void);
 
 // What this run's merges said about mod id, for its row in the Mods tab: "adds nothing" when it adds nothing to any

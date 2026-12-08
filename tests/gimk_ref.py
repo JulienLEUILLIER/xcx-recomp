@@ -252,10 +252,10 @@ def f32(v):
 def rec_of(o, by_label):
     known = {'x', 'y', 'z', 'rx', 'ry', 'rz', 'size', 'kind', 'type', 'like'}
     if by_label:
-        known |= {'label', 'index'}
+        known |= {'label', 'index', 'zone'}
     if not isinstance(o, dict) or set(o) - known:
         raise Bad('record')
-    r = {'label': '', 'index': -1, 'group': -1, 'f': {}, 'kind': None, 'type': None, 'like': None}
+    r = {'label': '', 'index': -1, 'group': -1, 'f': {}, 'kind': None, 'type': None, 'like': None, 'zone': None}
     if by_label:
         lab = o.get('label')
         if not isinstance(lab, str) or not 1 <= len(lab) <= 16 or any(not printable(ord(c)) for c in lab):
@@ -265,6 +265,10 @@ def rec_of(o, by_label):
             if not whole(o['index'], 0, 0xFFFF):
                 raise Bad('index')
             r['index'] = o['index']
+        if 'zone' in o:
+            if not whole(o['zone'], 0, 0xFFFFFFFF):
+                raise Bad('zone')
+            r['zone'] = o['zone']
     for i, f in enumerate(FIELDS):
         if f in o:
             if not number(o[f]):
@@ -429,6 +433,11 @@ def apply(base, e, zone=0):
             continue
         want = r['label'].encode().ljust(16, b'\0')
         k = next((k for k in range(len(ents)) if ents[k][:16] == want), -1)
+        if r['zone'] is not None:
+            if g.esz != 20 or (k >= 0 and k not in made):
+                return None, 'zone'
+            if k >= 0 and struct.unpack_from('<I', ents[k], 16)[0] != r['zone']:
+                return None, 'zone differs'
         if k >= 0 and k not in made:
             hit, seen = False, 0
             for q in range(len(recs)):
@@ -451,6 +460,8 @@ def apply(base, e, zone=0):
                 ents.append(want + ents[g.nent - 1][16:])
             else:
                 ents.append(want + (struct.pack('<I', zone) if g.esz == 20 else bytes(g.esz - 16)))
+            if r['zone'] is not None:
+                ents[k] = want + struct.pack('<I', r['zone'])
             made.add(k)
         t = g.rec(r['like'] if r['like'] is not None else g.nrec - 1) if g.nrec else bytes(REC)
         recs.append(new_rec(t, k, r))

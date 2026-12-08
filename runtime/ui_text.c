@@ -128,6 +128,20 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_GROUP_NOTE] = "\n\nThese cheats change the same game code, so only one of them can act: pick one, or Off "
                              "for none. The choice applies at once and stays after a restart.",
     [UI_CHEATS_GROUP_NOW] = "\n\nCheat on: %s",
+    [UI_CHEATS_SESSION_MARK] = "until restart",
+    [UI_CHEATS_MARK_PAD] = "%s or a right-click",
+    [UI_CHEATS_MARK_MOUSE] = "A right-click",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s: on only until the game restarts; the next "
+                               "start begins with it off. Again: it stays on after restarts.",
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s: the cheat picked stays on only until "
+                                     "the game restarts (while Off: the first value, on until the restart). Again: it "
+                                     "stays on after restarts.",
+    [UI_CHEATS_ALL_OFF] = "Turn all off",
+    [UI_CHEATS_ALL_OFF_DESC] = "Switches off every cheat that is on, in both lists: press it twice. Values a cheat "
+                               "already set (Funds, items) stay as they are.",
+    [UI_CHEATS_ALL_OFF_COUNT] = "%d on",
+    [UI_CHEATS_ALL_OFF_NONE] = "none on",
+    [UI_CHEATS_ALL_OFF_AGAIN] = "press again",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Gives more time to answer a Soul Voice prompt.",
     [UI_CHEATS_GROUP_AFFINITY] = "Raises affinity by this much each time it goes up.",
@@ -234,6 +248,15 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                            "the glow, for a clearer picture (above all with HDR on); Strong makes it half again as big, "
                            "Intense twice, a dreamier look; Off removes it. Applies at once.",
     [UI_MENU_BLOOM_ORIGINAL] = "Original", [UI_MENU_BLOOM_SOFT] = "Soft", [UI_MENU_BLOOM_STRONG] = "Strong", [UI_MENU_BLOOM_INTENSE] = "Intense",
+    [UI_MENU_SIM_ONLINE_GROUP] = "Online",
+    [UI_MENU_SIM_ONLINE] = "Online mode",
+    [UI_MENU_SIM_ONLINE_DESC] = "Simulated: online play with no server. Connect to Server (Online in the main "
+                                "menu) joins a squad that lives on this computer. Off: online play as the "
+                                "game ships, which can't connect. Co-op (play with real players) and Hybrid "
+                                "(your division simulated, friends and private squads real) are coming with the "
+                                "co-op add-on; until then they run as Simulated. Takes effect at the next start.",
+    [UI_MENU_ONLINE_OFF] = "Off", [UI_MENU_ONLINE_SIMULATED] = "Simulated", [UI_MENU_ONLINE_COOP] = "Co-op",
+    [UI_MENU_ONLINE_HYBRID] = "Hybrid", [UI_MENU_ONLINE_SOON] = "Coming soon",
     [UI_MENU_GRASS] = "Grass distance",
     [UI_MENU_GRASS_DESC] = "How far from the camera grass loads and is drawn. Original keeps the game's ranges (10 to 90 m "
                            "per grass layer); higher values multiply them, so grass appears further away and its denser "
@@ -705,6 +728,20 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                              "выберите один или «Выкл.», чтобы отключить все. Выбор действует сразу и сохраняется "
                              "после перезапуска.",
     [UI_CHEATS_GROUP_NOW] = "\n\nВключён чит: %s",
+    [UI_CHEATS_SESSION_MARK] = "до перезапуска",
+    [UI_CHEATS_MARK_PAD] = "%s или правый щелчок",
+    [UI_CHEATS_MARK_MOUSE] = "Правый щелчок",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s: чит включён только до перезапуска игры, "
+                               "при следующем запуске он выключен. Ещё раз: остаётся включённым и после перезапуска.",
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s: выбранный чит включён только до "
+                                     "перезапуска игры (если выключено: первое значение, до перезапуска). Ещё раз: "
+                                     "остаётся включённым и после перезапуска.",
+    [UI_CHEATS_ALL_OFF] = "Выключить все",
+    [UI_CHEATS_ALL_OFF_DESC] = "Выключает все включённые читы в обоих списках: нажмите дважды. Значения, которые чит "
+                               "уже задал (деньги, предметы), остаются.",
+    [UI_CHEATS_ALL_OFF_COUNT] = "включено: %d",
+    [UI_CHEATS_ALL_OFF_NONE] = "ни один не включён",
+    [UI_CHEATS_ALL_OFF_AGAIN] = "нажмите ещё раз",
     [UI_CHEATS_GROUP_SPEED] = "Движение во столько раз быстрее.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Даёт больше времени на ответ на призыв Soul Voice.",
     [UI_CHEATS_GROUP_AFFINITY] = "Каждый раз, когда симпатия (Affinity) растёт, она растёт на это значение.",
@@ -810,6 +847,14 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                            "игры; «Мягкое» вдвое слабее, чище (особенно с HDR); «Сильное» в полтора раза ярче, "
                            "«Интенсивное» вдвое; «Выкл.» убирает. Применяется сразу.",
     [UI_MENU_BLOOM_ORIGINAL] = "Как в игре", [UI_MENU_BLOOM_SOFT] = "Мягкое", [UI_MENU_BLOOM_STRONG] = "Сильное", [UI_MENU_BLOOM_INTENSE] = "Интенсивное",
+    [UI_MENU_SIM_ONLINE_GROUP] = "Онлайн",
+    [UI_MENU_SIM_ONLINE] = "Онлайн-режим",
+    [UI_MENU_SIM_ONLINE_DESC] = "«Имитация»: онлайн без сервера, отряд живёт на этом компьютере. «Выкл.»: онлайн как "
+                                "в игре, без подключения. «Совместная игра» и «Гибрид» появятся с дополнением для совместной "
+                                "игры, пока работают как «Имитация». Вступает в силу после перезапуска.",
+    [UI_MENU_ONLINE_OFF] = "Выкл.", [UI_MENU_ONLINE_SIMULATED] = "Имитация",
+    [UI_MENU_ONLINE_COOP] = "Совместная игра", [UI_MENU_ONLINE_HYBRID] = "Гибрид",
+    [UI_MENU_ONLINE_SOON] = "Скоро",
     [UI_MENU_GRASS] = "Дальность травы",
     [UI_MENU_GRASS_DESC] = "Как далеко от камеры загружается и рисуется трава. «Как в игре» оставляет дальность игры "
                            "(от 10 до 90 м для каждого слоя травы); большие значения умножают её, и трава появляется "
@@ -924,6 +969,14 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_RUMBLE_CURVE_DESC] = "Чем ниже значение, тем сильнее слабая вибрация.",
     [UI_MENU_RUMBLE_TRIGGERS] = "Вибрация триггеров (Xbox)",
     [UI_MENU_RUMBLE_TRIGGERS_DESC] = "Вибрация и в триггерах контроллера Xbox.",
+    [UI_MENU_GLYPH_STYLE] = "Тип значков кнопок",
+    [UI_MENU_GLYPH_STYLE_DESC] = "Автоматически: устройство ввода определяется само (по умолчанию)",
+    [UI_MENU_GLYPH_APPEARANCE] = "Вид кнопок",
+    [UI_MENU_GLYPH_AUTOMATIC] = "Автоматически", [UI_MENU_GLYPH_STEAM] = "Steam Controller",
+    [UI_MENU_GLYPH_KEYBOARD] = "Клавиатура/мышь", [UI_MENU_GLYPH_COLORED] = "Цветной",
+    [UI_MENU_GLYPH_STANDARD] = "Обычный",
+    [UI_MENU_GLYPH_APPEARANCE_DESC] = "Цветной — цветные или залитые значки, где они есть\nОбычный — бесцветные значки, где они есть",
+    [UI_MENU_GLYPH_UNSUPPORTED] = "Доступно только для проверенной версии XCX 2.0.0",
     [UI_MENU_PAD_LAYOUT] = "Кнопка подтверждения",
     // under 432 bytes of UTF-8: desc_set's 512-byte pane also holds the "set by environment variable" note
     [UI_MENU_PAD_LAYOUT_DESC] = "Какая кнопка подтверждает (A в игре).\n"
@@ -1371,6 +1424,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS] = "战斗结算",
     [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
+    [UI_MENU_SIM_ONLINE_GROUP] = "在线",
+    [UI_MENU_SIM_ONLINE] = "在线模式",
+    [UI_MENU_SIM_ONLINE_DESC] = "模拟：无需服务器的在线游玩。“连接到服务器”（主菜单中的“在线”）会加入一个只存在于本机的小队。关：游戏原本的在线功能，无法连接。联机（与真实玩家一起游玩）和混合（所属军团小队为模拟，好友和私人小队为真人）将随联机插件推出，在此之前按模拟运行。重启后生效。",
+    [UI_MENU_ONLINE_OFF] = "关", [UI_MENU_ONLINE_SIMULATED] = "模拟", [UI_MENU_ONLINE_COOP] = "联机",
+    [UI_MENU_ONLINE_HYBRID] = "混合", [UI_MENU_ONLINE_SOON] = "即将推出",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
     [UI_MENU_MOTION] = "体感控制",
@@ -1776,6 +1834,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_LIST_WRITE_FAILED] = "模组列表写入失败，列表保持不变（原因见日志）。",
     [UI_MODS_CHANGED_UPDATED] = "游戏启动后已更新",
     [UI_MODS_CHANGED_ON] = "游戏启动后已开启",
+    [UI_MODS_IDS] = "分配给内容模组的编号（已变动的显示为黄色，未分到编号的名称显示为橙色；保存在存档目录的 mod-ids.txt 中）",
+    [UI_MODS_MAP_PIECES] = "地图分块（世界地图由游戏自带的地图加上各模组的改动组成，在地图首次加载时拼合）",
+    [UI_MODS_MAP_STALE] = "模组的地图分块在游戏启动后发生了变化。地图每次启动只拼合一次，因此改动要在重启后生效。",
     [UI_CHEATS_LIST] = "显示",
     [UI_CHEATS_LIST_DESC] = "在重编译版自带金手指与 mods 文件夹中的金手指文件之间切换。两个列表的金手指可同时开启。",
     [UI_CHEATS_LIST_BUILTIN] = "内置金手指（%d）",
@@ -1786,6 +1847,17 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_GROUP_CLASH] = "\n\n其他金手指也修改同一段游戏代码：%s。在此选择一项会将它们关闭；开启其中任意一个时，此项会变为“关”。",
     [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指修改同一段游戏代码，因此只能有一个生效：选择其一，或选择“关”全部关闭。切换立即生效，重启后仍保持。",
     [UI_CHEATS_GROUP_NOW] = "\n\n已开启的金手指：%s",
+    [UI_CHEATS_SESSION_MARK] = "重启前有效",
+    [UI_CHEATS_MARK_PAD] = "%s或右键单击",
+    [UI_CHEATS_MARK_MOUSE] = "右键单击",
+    [UI_CHEATS_SESSION_HINT] = "\n\n%s：仅在游戏重启前开启，下次启动时为关。再按一次：重启后仍保持开启。",
+    [UI_CHEATS_GROUP_SESSION_HINT] = "\n\n%s：所选金手指仅在游戏重启前开启（为关时：开启第一个值，"
+                                     "重启前有效）。再按一次：重启后仍保持开启。",
+    [UI_CHEATS_ALL_OFF] = "全部关闭",
+    [UI_CHEATS_ALL_OFF_DESC] = "关闭两个列表中所有已开启的金手指：需按两次。金手指已设定的数值（资金、道具）保持不变。",
+    [UI_CHEATS_ALL_OFF_COUNT] = "已开启 %d 个",
+    [UI_CHEATS_ALL_OFF_NONE] = "没有开启的",
+    [UI_CHEATS_ALL_OFF_AGAIN] = "再按一次",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "延长回应灵魂之声（Soul Voice）提示的时间。",
     [UI_CHEATS_GROUP_AFFINITY] = "每次好感度上升时，上升这个数值。",

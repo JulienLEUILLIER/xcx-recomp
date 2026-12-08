@@ -85,7 +85,8 @@ and the whole copy of the highest mod that has one is served, else the game's ow
 
 ## Making a paint file
 
-`tools/region_paint.py` writes paint files from shapes of the mod's own: it never reads the game's map.
+`tools/region_paint.py` writes paint files from shapes of the mod's own: it never reads the game's map. It creates any
+missing folders on the output path, so it can write straight into a new mod (`romfs/zone/zone0001/land.json`).
 
 ```
 python tools/region_paint.py polygon reef.json --region "@region:cinder-reef" --points "-4650,8700 -4200,8700 -4200,9500 -4650,9500"

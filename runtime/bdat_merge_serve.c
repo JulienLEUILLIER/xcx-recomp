@@ -34,7 +34,7 @@
 #include "platform/platform.h"
 
 #define VERSION "bdat-merge 9"   // part of the cache name: a change to the merge rules makes new files
-#define GIMK_VERSION "gimk-merge 3"   // the same for placement files (bdat_merge_serve_whole) alone
+#define GIMK_VERSION "gimk-merge 4"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
 #define STATUS_EVENTS 8          // left-out and caveat lines per merge in the Mods tab; the report has all
@@ -148,9 +148,31 @@ static uint8_t *game_stored(const char *mount, const char *key, size_t *n, char 
     return NULL;
 }
 
-// The base of a placement file the game lacks (bdat_merge_set_gimk_base); set once, before the first serve.
-static BdatGimkBaseFn gimk_base;
-void bdat_merge_set_gimk_base(BdatGimkBaseFn fn) { __atomic_store_n(&gimk_base, fn, __ATOMIC_RELEASE); }
+// The bases of placement files the game lacks (bdat_merge_add_gimk_base): added by one caller at a time (the region
+// sets once the game's data is loaded), while serves may already run: a slot is filled before the count that
+// publishes it is raised, and a serve reads the count first.
+#define GIMK_BASES 4
+static BdatGimkBaseFn gimk_base[GIMK_BASES];
+static int ngimk_base;
+void bdat_merge_add_gimk_base(BdatGimkBaseFn fn) {
+    int k = __atomic_load_n(&ngimk_base, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < k; i++)
+        if (gimk_base[i] == fn) return;
+    if (!fn || k == GIMK_BASES) {
+        if (fn) rt_log("bdat merge: more than %d makers of placement file bases; one more is not used", GIMK_BASES);
+        return;
+    }
+    gimk_base[k] = fn;
+    __atomic_store_n(&ngimk_base, k + 1, __ATOMIC_RELEASE);
+}
+
+// The base of key from the first maker that has one; NULL when none has.
+static uint8_t *gimk_base_of(const char *key, size_t *n) {
+    int k = __atomic_load_n(&ngimk_base, __ATOMIC_ACQUIRE);
+    uint8_t *b = NULL;
+    for (int i = 0; i < k && !b; i++) b = gimk_base[i](key, n);
+    return b;
+}
 
 // The game's stored copy p (game_stored, freed here) unpacked into a new buffer; NULL with the reason in why.
 static uint8_t *game_unpack(uint8_t *p, size_t got, const char *key, size_t *n, char *why, size_t cap) {
@@ -169,6 +191,13 @@ static uint8_t *game_unpack(uint8_t *p, size_t got, const char *key, size_t *n, 
     }
     *n = un;
     return out;
+}
+
+// The game's own copy of RomFS file key (unpacked), for sim_text.c; NULL with the reason in why.
+uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why, size_t cap) {
+    size_t got = 0;
+    uint8_t *p = game_stored(mount, key, &got, why, cap);
+    return p ? game_unpack(p, got, key, n, why, cap) : NULL;
 }
 
 // ---- status lines and events
@@ -449,11 +478,13 @@ typedef struct { const char *suffix; const char *keep; char dir[2100]; } Prune;
 // One of this game file's merges: "<32 hex digits>-<flat>" with nothing after it, ".txt" (its report), ".sum" (its
 // check) or a temporary file a write left (".<...>.tmp", from a process ended in the middle of a merge); or a
 // temporary file of the quick note; or "game-<flat>", the copy of the game's own file earlier builds served when a
-// merge of JSON tables failed (now the archive serves it). Only the exact form: another file's key that ends like this
-// one never matches.
+// merge of JSON tables failed (now the archive serves it); or "empty-<flat>", the empty base served when a file the
+// game lacks couldn't be combined. Only the exact form: another file's key that ends like this one
+// never matches.
 static int merge_file_of(const char *name, const char *flat) {
     size_t f = strlen(flat);
     if (!strncmp(name, "game-", 5) && !strcmp(name + 5, flat)) return 1;
+    if (!strncmp(name, "empty-", 6) && !strcmp(name + 6, flat)) return 1;
     if (!strncmp(name, flat, f) && !strncmp(name + f, ".quick.", 7)) return strlen(name) > 4 && !strcmp(name + strlen(name) - 4, ".tmp");
     for (int i = 0; i < 32; i++)
         if (!isxdigit((unsigned char)name[i])) return 0;
@@ -1139,11 +1170,11 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
     int ok = 0;
     char why[400] = "", dir[2100], file[2400], report[2500], name[300], flat[256], label[64][160], quick[2400];
     char qkey[33] = "";
-    uint8_t *data[64] = {0}, *game = NULL, *combined = NULL, *stored = NULL;
+    uint8_t *data[64] = {0}, *game = NULL, *combined = NULL, *stored = NULL, *empty = NULL;
     uint64_t size[64] = {0};
     BdatId *ids[64] = {0};
     int nids[64] = {0};
-    size_t game_n = 0, stored_n = 0, combined_n = 0;
+    size_t game_n = 0, stored_n = 0, combined_n = 0, empty_n = 0;
     Notes notes = {.key = key};
     snprintf(flat, sizeof flat, "%s", key);
     for (char *c = flat; *c; c++)
@@ -1157,11 +1188,19 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
     for (int k = 0; k < n; k++) ids[k] = mod_ids_of(mods[k].id, &nids[k]);   // for "@row:<name>" in a spawn group
     // the same inputs as at an earlier start (the quick key, as for the data tables): its file, unread mods
     if (!(stored = game_stored(mount, key, &stored_n, why, sizeof why))) {
-        // not in the game's archive (a mod zone's file): the base its maker gives, if any; a read error stays one
-        BdatGimkBaseFn base_fn = __atomic_load_n(&gimk_base, __ATOMIC_ACQUIRE);
-        if (strncmp(why, "the game has no ", 16) || !base_fn || !(stored = base_fn(key, &stored_n))) goto done;
-        rt_log("bdat merge: %s: no game copy, the base from the mod zone (%zu bytes)", key, stored_n);
-        add_status(0, "%s: no game copy, base from the mod zone", key);
+        // not in the game's archive (a mod zone's file, a mod region set's): the base its maker gives, if any; a read
+        // error stays one
+        if (strncmp(why, "the game has no ", 16) || !(stored = gimk_base_of(key, &stored_n))) goto done;
+        rt_log("bdat merge: %s: no game copy; an empty base (%zu bytes)", key, stored_n);
+        add_status(0, "%s: no game copy; an empty base", key);
+        // kept for the end: when nothing can be combined and no mod has a whole copy, the base itself is served, so
+        // the file the archive was told a mod has opens (with no objects) instead of being missing
+        int whole = 0;
+        for (int k = 0; k < n; k++) whole |= mods[k].full != NULL;
+        if (!whole && (empty = malloc(stored_n))) {
+            memcpy(empty, stored, stored_n);
+            empty_n = stored_n;
+        }
     }
     if (quick_key(GIMK_VERSION, key, stored, stored_n, mods, n, ids, nids, qkey)) {
         uint64_t qn = 0;
@@ -1291,6 +1330,28 @@ quick_note:
         if (w > 0 && (size_t)w < sizeof line) plat_file_write_atomic(quick, line, (size_t)w);
     }
 done:
+    if (!ok && empty) {
+        // a file the game lacks, with a base and no mod's whole copy, that couldn't be combined (records all refused,
+        // a JSON file unreadable, the combined file unwritable): its empty base, so the file the archive was told a mod
+        // has opens. Written only when the file there differs (the name is fixed and a game may hold it open); when it
+        // can't be written either, nothing is served
+        snprintf(file, sizeof file, "%s/empty-%s", dir, flat);
+        plat_file_mkdir_p(dir);
+        uint64_t had_n = 0;
+        uint8_t *had = strlen(file) < cap ? plat_file_read(file, &had_n) : NULL;
+        int same = had && had_n == empty_n && !memcmp(had, empty, empty_n);
+        free(had);
+        if (strlen(file) < cap && (same || plat_file_write_atomic(file, empty, empty_n))) {
+            snprintf(out, cap, "%s", file);
+            ok = 1;
+            rt_log("bdat merge: %s: placement file not combined (%s); the empty base is used (no objects of its kind)",
+                   key, why);
+            add_status(1, "%s: not combined (%s); empty", key, why);
+            const char *body = notes.text && strchr(notes.text, '\n') ? strchr(notes.text, '\n') + 1 : "";
+            status_events(key, body);   // the records left out, and why, for the Mods tab as after a combine
+            tag_events(key, body, mods, label, n);
+        }
+    }
     if (!ok) {
         rt_log("bdat merge: %s: placement file not combined (%s); the highest mod's whole copy, or else the game's, is "
                "used", key, why);
@@ -1305,6 +1366,7 @@ done:
     free(stored);
     free(game);
     free(combined);
+    free(empty);
     free(notes.text);
     return ok;
 }
