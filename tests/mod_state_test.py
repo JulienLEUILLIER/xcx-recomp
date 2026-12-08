@@ -529,6 +529,38 @@ class ModState(unittest.TestCase):
                       '\n'.join(out))
         self.assertEqual([x for x in rec if x.startswith('region')], ['region - 24 low #24'])
 
+    def test_region_places_in_priority_and_mod_json_order(self):
+        # after/before ride with every region the mod keeps, a region under 24 included, in mod.json order; a region
+        # that moved keeps its place under its new number
+        self.mod('low', {'id': 'low', 'regions': [{'name': 'cove', 'id': 20, 'before': 'primordia'},
+                                                  {'name': 'isle', 'id': 24, 'after': 'cove'}, 25,
+                                                  {'name': 'cape', 'id': 30, 'after': 'isle/isle'}]})
+        self.enable('isle', 'low')
+        out, _ = self.handed('places')
+        self.assertEqual([x for x in out if x.startswith('place ')],
+                         ['place 24 isle #24 - -', 'place 20 low cove before primordia', 'place 26 low isle after cove',
+                          'place 25 low #25 - -', 'place 30 low cape after isle/isle'])
+
+    def test_a_bad_place_is_left_out_and_the_mod_kept(self):
+        # after/before is a hint for the lists: a value that can't be a name is logged and left out, never the file
+        self.mod('odd', {'id': 'odd', 'regions': [{'name': 'a', 'id': 30, 'after': None},
+                                                  {'name': 'b', 'id': 31, 'before': 'x' * 160},
+                                                  {'name': 'c', 'id': 32, 'after': 'say "hi"'},
+                                                  {'name': 'd', 'id': 33, 'after': ' cauldros'},
+                                                  {'name': 'e', 'id': 34, 'after': ''},
+                                                  {'name': 'f', 'id': 35, 'after': 'oblivia', 'before': 5}],
+                         'flags': [{'name': 'seen', 'type': 1}]})
+        self.enable('odd')
+        out, rec = self.handed('places')
+        text = '\n'.join(out)
+        self.assertNotIn('odd/mod.json: not readable', text)
+        self.assertEqual(len([x for x in rec if x.startswith('region ')]), 6)   # every name got its number
+        self.assertEqual(len([x for x in rec if x.startswith('flag ')]), 1)
+        self.assertEqual(text.count('odd/mod.json: a region\'s "'), 5)
+        self.assertEqual([x for x in out if x.startswith('place ')],
+                         ['place 30 odd a - -', 'place 31 odd b - -', 'place 32 odd c - -', 'place 33 odd d - -',
+                          'place 34 odd e - -', 'place 35 odd f after oblivia'])
+
     def test_a_renamed_name_takes_its_number_back(self):
         self.mod('ren', {'id': 'ren', 'regions': [30]})
         self.enable('ren')

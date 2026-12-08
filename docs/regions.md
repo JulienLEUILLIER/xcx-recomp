@@ -76,6 +76,39 @@ which the objects' loading and lookups use in place of any row of the game's, an
 A collection point's items come from the list its label names (`FLD_Litemlist<zone>`, with the zone beside the label),
 so they don't depend on the region.
 
+## Placing a region in the lists
+
+By default a mod region's row comes after the game's regions (before Mira on Region Intel, after Skell on Map
+Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighbor instead, with `"after"` or
+`"before"`:
+
+```json
+"regions": [ { "name": "ashen-shoal", "id": 24, "after": "cauldros" },
+             { "name": "ashen-reef", "id": 25, "after": "ashen-shoal" } ]
+```
+
+- The neighbor is a game region: `primordia`, `noctilum`, `oblivia`, `sylvalum`, `cauldros`, `industrial-district`,
+  `commercial-district`, `residential-district`, `undeveloped-area`, `administrative-district`, `armory-alley`
+  (Map Shortcuts' NLA Armory Alley), `blade-barracks`; or a region of the same mod by its name; or another mod's
+  region as `"<mod id>/<name>"`. A game region's name wins over a region of the mod with the same name, and a region
+  whose name has a `/` is named with its mod id in front. The value is a string of at most 159 bytes, without quotes,
+  backslashes or spaces at its ends; any other value is left out (the log says so) and the rest of `mod.json` is read
+  as usual. With both keys the last usable one counts; `""` is the same as none.
+- Regions that name the same neighbor go in the Mods tab's priority order (highest first) and, within one mod, in
+  `mod.json` order: `after` ones below the neighbor, `before` ones above it. A region placed next to a mod region goes
+  right beside it, and the regions placed next to that one come along with it. So mods that know nothing of each other
+  still get one order, the same on every start.
+- A panel that doesn't show the neighbor (the FrontierNav tab shows the five continents only, Map Shortcuts has no
+  districts) puts the region after the nearest game region before it in the list above that the panel does show, else
+  before the nearest one after it.
+- A region without a neighbor goes at the end in priority order, and so does one whose neighbor isn't found (no such
+  region, or a mod that is off); the regions no `mod.json` names come after them, by region id. Regions placed
+  next to each other in a circle, and the regions placed next to those, come last. The log says why for each.
+- Each panel lists the game's regions in its own order (the Map tab's Region Intel has BLADE Barracks and the
+  Administrative District before the other districts); a region goes beside its neighbor wherever that panel has it.
+- The Survey Reward List's extra pages, the Segments tab's region list and the Enemy Index's "Region Found"
+  checkboxes follow the same order.
+
 ## What the game then does
 
 - **Field objects**: entering the region loads its set, wherever the party comes from, and its collection points appear;
@@ -87,11 +120,12 @@ so they don't depend on the region.
   game's total is the plain mean of the regions' rates, so a small region weighs as much as a continent).
 - **Survey Reward List**: a page per mod region with rewards, after the game's pages.
 - **Region Intel** (hold ZL on the map; the Segments, Map and FrontierNav tabs) and **Map Shortcuts** (X on the map):
-  a row or entry for each mod region, in id order (on the Segments tab before Mira's row); on the Map tab with the
+  a row or entry for each mod region, where "Placing a region in the lists" puts it (on the Segments tab before Mira's
+  row); on the Map tab with the
   region's mission count.
 - **Enemy Index**: a region with a `BTL_EnBookZone` row gets a checkbox in the filter's "Region Found" section,
   labeled with its `FLD_FieldNameList` name (the name its enemies show as "Region Found" in their info), before
-  "Other", in id order; "Other" no longer lists that region's enemies. The section scrolls, so there is no cap.
+  "Other", in the lists' order; "Other" no longer lists that region's enemies. The section scrolls, so there is no cap.
 - **Region Discovered** banner, wrecks, enemies, data probes and the survey reward pop-up work in the region as in the
   game's own. Wrecks and enemies a mod adds to a continent's own files are there while that continent's objects are
   loaded (see Limits).
@@ -183,15 +217,16 @@ game.
 - A mod region without a set (and without a row of the game's: 23 has an empty one) loads nothing and keeps the last
   two regions' objects loaded. Collection points among them don't appear there.
 - Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs takes
-  effect at the next start (as its data tables do).
+  effect at the next start (as its data tables do). So is their order in the lists: a change of the Mods tab's
+  priority or of a `mod.json` takes effect at the next start.
 - The minimap outlines a hexagon only while the player is in that hexagon's region (the region map decides, cell by
   cell), as for the game's regions; paint a region's cells to match its hexagons.
 - The Segments tab's region list holds 24 entries (the five continents and 19 mod regions): it lives inside the map
   screen's object, whose fields after it are used throughout the map code. Mod regions past the 19th have no hexagons
   drawn there (their survey rate, rewards and panel rows are unaffected); the log says so once.
 - Region Intel (Segments, Map and FrontierNav tabs) and Map Shortcuts have rows for as many mod regions as fit on the
-  screen with the panel at half size or more (25 to 27 in each). Mod regions go in id order; one past that is left out
-  of the panel, and the log says so once.
+  screen with the panel at half size or more (25 to 27 in each). One past that (the bottom of the list, see "Placing a
+  region in the lists") is left out of the panel, and the log says so once.
 - A mod's own copy of one of the three panel layouts that brings region rows of its own (more rows than the game's) is
   not used: the rows are made from the game's copy instead, so two region mods never clash on that file (only when
   no layout can be made from the game's copy does the game read the mod's copy as it is; the log says so). A copy
