@@ -2,6 +2,7 @@
 #include "mod_internal.h"
 #include "mod_provider.h"
 #include "mod_menu.h"
+#include "mod_native_ui.h"
 #include "mod_text.h"
 #include "lua.h"
 #include "lauxlib.h"
@@ -81,6 +82,7 @@ static void select_fields(lua_State *L,int original,const char *const *names) {
 static int settings_register(lua_State *L);
 static int settings_get(lua_State *L);
 static int menu_register(lua_State *L);
+static int native_ui_register(lua_State *L);
 static int provider_status(lua_State *L);
 static int provider_submit(lua_State *L);
 static int ui_status(lua_State *L);
@@ -107,6 +109,7 @@ static int setup(lua_State *L) {
     lua_newtable(L);lua_pushcfunction(L,provider_status);lua_setfield(L,-2,"status");lua_pushcfunction(L,provider_submit);lua_setfield(L,-2,"submit");lua_setfield(L,-2,"provider");
     lua_newtable(L);lua_pushcfunction(L,ui_status);lua_setfield(L,-2,"status");lua_pushcfunction(L,ui_enable);lua_setfield(L,-2,"enable");lua_setfield(L,-2,"ui");
     lua_newtable(L);lua_pushcfunction(L,menu_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"menu");
+    lua_newtable(L);lua_pushcfunction(L,native_ui_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"native_ui");
     lua_pushinteger(L,1); lua_setfield(L,-2,"api"); lua_pushstring(L,owner(L)->package->id); lua_setfield(L,-2,"id"); lua_setglobal(L,"host");
     return 0;
 }
@@ -137,6 +140,7 @@ static int invoke(lua_State *L) {
     ModState *m=owner(L); int slot=m->phase==5?0:m->phase==6?1:m->phase==9?3:m->phase==10?4:m->phase==11?5:2;
     lua_rawgeti(L,LUA_REGISTRYINDEX,m->refs[slot]);
     if (slot==1) { lua_newtable(L); lua_newtable(L);lua_pushcfunction(L,menu_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"menu");
+    lua_newtable(L);lua_pushcfunction(L,native_ui_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"native_ui");
     lua_pushinteger(L,1); lua_setfield(L,-2,"api"); lua_pushliteral(L,"startup"); lua_setfield(L,-2,"phase"); }
     if(slot==3) {
         ModField *f=&m->view.fields[m->action_field];lua_newtable(L);
@@ -269,7 +273,7 @@ int mod_runtime_actions(ModRuntime *rt,ModCancelled cancelled) {
 }
 void mod_runtime_stop(ModRuntime *rt) {
     if (!rt) return;
-    rt->stopping=1;mod_menu_support(0);mod_menu_invalidate();
+    rt->stopping=1;mod_menu_support(0);mod_menu_invalidate();mod_native_ui_support(0);mod_native_ui_invalidate();
     if(!mod_providers_stop(rt->providers)){rt->log("providers: fatal cleanup failure; Lua states not closed");abort();}
     mod_providers_free(rt->providers);rt->providers=NULL;
     for (int n=rt->count-1;n>=0;--n) {
@@ -399,4 +403,19 @@ static int menu_register(lua_State *L){
  for(int i=0;i<3;++i){lua_getfield(L,1,keys[i]);luaL_checktype(L,-1,LUA_TSTRING);const char *v=lua_tolstring(L,-1,&n);if(!n||n>=caps[i]||memchr(v,0,n))return luaL_error(L,"invalid menu string");for(size_t j=0;j<n;++j)if(i==2?!((v[j]>='a'&&v[j]<='z')||(v[j]>='A'&&v[j]<='Z')||(v[j]>='0'&&v[j]<='9')||v[j]==' '||v[j]=='-'||v[j]=='_'||v[j]=='.'||v[j]=='('||v[j]==')'):!((v[j]>='a'&&v[j]<='z')||(j&&((v[j]>='0'&&v[j]<='9')||v[j]=='.'||v[j]=='_'||v[j]=='-'))))return luaL_error(L,"invalid menu label or ID");memcpy(dest[i],v,n);lua_pop(L,1);}
  if(!m->view.page_id[0]||strcmp(e.page,m->view.page_id)){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
  const char *error=mod_menu_register(&e);if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}lua_pushboolean(L,1);return 1;
+}
+
+// host.native_ui.register{version=1, online_entry=true}. Startup only. online_entry lets the connect entry of the Online
+// menu be chosen before the story allows it (docs/mods/05-native-ui-hooks.md). Returns true, or nil plus "unsupported",
+// "unavailable" or "full". Only the owner id and the flags enter the registry.
+static int native_ui_register(lua_State *L){
+ ModState *m=owner(L);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
+ luaL_checktype(L,1,LUA_TTABLE);
+ lua_getfield(L,1,"version");lua_Integer version=lua_isinteger(L,-1)?lua_tointeger(L,-1):0;lua_pop(L,1);
+ if(version!=1){lua_pushnil(L);lua_pushliteral(L,"unsupported");return 2;}
+ ModNativeUi r={0};snprintf(r.owner,sizeof r.owner,"%s",m->package->id);
+ lua_getfield(L,1,"online_entry");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))return luaL_error(L,"online_entry must be a boolean");if(lua_toboolean(L,-1))r.features|=MOD_NATIVE_ONLINE_ENTRY;}lua_pop(L,1);
+ if(!r.features)return luaL_error(L,"native_ui request names nothing");
+ const char *error=mod_native_ui_register(&r);if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}
+ lua_pushboolean(L,1);return 1;
 }
