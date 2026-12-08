@@ -39,6 +39,8 @@ TESTS = [
     (['tests/installer_play_test.py', '-v'], BOTH, [r'the Linux location'], 'Play from Setup with a fake game'),
     (['tests/installer_gui_test.py'], BOTH, [r'build/install-test is absent'],
      'the installer window (its end-to-end cases need a finished install, build/install-test)'),
+    (['tests/beard_mod_test.py', '-v'], BOTH, [],
+     'tools/beard_mod.py: counts, manifest, environment check, archive reader (on a made-up archive)'),
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
     (['tests/cheats_clash_test.py', '-v'], BOTH, [], "tools/cheats.py's pairs of cheats that cannot act together"),
     (['tests/cheats_groups_test.py', '-v'], BOTH, [], "the Cheats tab's group rows against the built-in cheat list"),
