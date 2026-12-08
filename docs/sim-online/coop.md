@@ -61,15 +61,14 @@ of simulated online adds its options to that list.
 
 - **Each of our answers checks first.** A host function that answers an option starts with `sim_owns(option)`. When the
   option is routed elsewhere it gives the game's own offline answer: a request that fails, a reply that times out, a
-  "no". So a hook on the screens above it (the layer jmars125/xcx-recomp#419-#422 work at) sees the game behave as shipped
-  and can step in. Three sites serve no single option and apply while the patch set is on, whoever holds the squad: "is
-  the online manager up?", Accept and Recruit's not-connected path, and the stand-in sessions a feature opens once it is
-  connected.
-- **The patch set follows the table.** The `sim_online` patch set is on only while some option is routed to `sim`, so
-  in Off and Co-op the game's online code runs exactly as shipped.
-- **Testing a single option.** The test key `XCX_ONLINE_OWNERS` (environment only, not read from `xcx.ini`) overrides
-  options one by one, as `option:route` pairs: `XCX_ONLINE_OWNERS=quick:game,friends:ext`. An option set to `sim` that
-  simulated online doesn't answer still ends up `game`.
+  "no". So a hook on the screens above it (the layer jmars125/xcx-recomp#419-#422 work at) sees the game behave as
+  shipped and can step in. Three sites serve no single option and apply while the patch set is on, whoever holds the
+  squad: "is the online manager up?", Accept and Recruit's not-connected path, and the stand-in sessions a feature opens
+  once it is connected. - **The patch set follows the table.** The `sim_online` patch set is on only while some option
+  is routed to `sim`, so in Off and Co-op the game's online code runs exactly as shipped. - **Testing a single option.**
+  The test key `XCX_ONLINE_OWNERS` (environment only, not read from `xcx.ini`) overrides options one by one, as
+  `option:route` pairs: `XCX_ONLINE_OWNERS=quick:game,friends:ext`. An option set to `sim` that simulated online doesn't
+  answer still ends up `game`.
 
 ## The session: who holds the squad
 
@@ -169,23 +168,22 @@ A short note in the pull request or the discussion is enough.
 
 ## The overlap check with the native screen hooks
 
-The native screen hooks (#419, extended by #420-#422) add checked entry hooks: their generator stops when a code patch sits on a hooked function's first instruction or on
-one of the instruction words it checks. Simulated online patches some of the same functions, so its sites sit inside
-them: the hook at the entry runs first, and our patch answers only when the hook doesn't. Two sites are there for this:
-the squad screen's idle "online available?" (its call to the manager, main+0xc8880) and the online manager's "logged in"
-(one instruction in, after the frame push, main+0x4e3ae8).
+The native screen hooks (#419, extended by #420-#422) add checked entry hooks: their generator stops when a code patch
+sits on a hooked function's first instruction or on one of the instruction words it checks. Simulated online patches
+some of the same functions, so its sites sit inside them: the hook at the entry runs first, and our patch answers only
+when the hook doesn't. Two sites are there for this: the squad screen's idle "online available?" (its call to the
+manager, main+0xc8880) and the online manager's "logged in" (one instruction in, after the frame push, main+0x4e3ae8).
 
 `tests/sim_online_hooks_test.py` keeps it that way. It reads the hook catalog from `recomp/native_ui.py` (#419) when
 that file is in the tree; otherwise it uses a built-in list, the hook entries and checked words as #142 had them. It
 fails when a `sim_online` site is a hooked entry or a checked word.
 
-It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow five rows of
-the game's text in memory: the main message
-table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec` and `0x12f1`, and the notice table (`0x65CE551F`) row `0x23e`. Simulated
-online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a `sim_text.c` line lands on a borrowed
-row. `sim_text.c` keys rows by their id hash and the card hooks by row id, so the test records the id of each of our lines (in
-`ROW_IDS`, read once from the game's English text file); a line it has no id for fails until its id is added. No game
-files needed:
+It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow five rows of the
+game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec` and `0x12f1`, and the notice table
+(`0x65CE551F`) row `0x23e`. Simulated online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a
+`sim_text.c` line lands on a borrowed row. `sim_text.c` keys rows by their id hash and the card hooks by row id, so the
+test records the id of each of our lines (in `ROW_IDS`, read once from the game's English text file); a line it has no
+id for fails until its id is added. No game files needed:
 
 ```text
 python tests/sim_online_hooks_test.py
