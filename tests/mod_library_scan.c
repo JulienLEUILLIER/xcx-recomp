@@ -26,9 +26,15 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
     return 0;
 }
 
+int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
+                           size_t cap) {   // nor placement files
+    (void)mount; (void)key; (void)mods; (void)n; (void)out; (void)cap;
+    return 0;
+}
 // No mod.json hand-out here (runtime/mod_ids.c): no mod's numbers move.
-int mod_ids_moved(const char *mod) {
+int mod_ids_moved(const char *mod, uint32_t kinds) {
     (void)mod;
+    (void)kinds;
     return 0;
 }
 // nor a merge made ahead for the next start

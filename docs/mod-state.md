@@ -71,11 +71,14 @@ to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
   place has its `mod.json` read again). Top-level parts of the file this version doesn't know are kept as they are;
   inside a mod's section only `flags`, `rewards` and `version` are kept.
 - **Loads.** A slot's state replaces the one in memory when the slot is loaded. The save and load screens read every
-  slot whole to list them; such a read changes nothing: the file of another save never matches the game's save time,
-  and the save in play is read again from its file only after the title screen (loading it again from there drops
-  what wasn't saved, as the game does). A save loaded without a state file starts empty: when the game holds a save
-  time the state isn't for, with no save being written and no load waiting for its file, for two seconds, the state
-  is cleared. Values the game set since that load began are kept. A New Game is meant to be caught the same way.
+  slot whole to list them; such a read changes nothing: the file of another save never matches the game's save time, and
+  the save in play is read again from its file only when it is loaded again (from the title screen or the in-game menu's
+  Load; that drops what wasn't saved, as the game does). A save loaded without a state file starts empty: when the game
+  holds a save time the state isn't for, with no save being written and no load waiting for its file, for two seconds,
+  the state is cleared. Values the game set since that load began are kept. A New Game is meant to be caught the same
+  way. A save loaded with the in-game menu's Data > Load brings its state file, or starts empty without one. Another
+  save is only reached through the title screen or that Load, so a save time that moves in the world with neither since
+  belongs to the same play (a fast travel re-stamps it): the state follows the new time and keeps its values.
 - **Leaving a mod's land.** The file records the region the player saved in and the last spot outside every mod's
   `regions`, sampled twice a second while playing (a spot counts once the next sample is outside too: right after a
   warp the position changes before the region does). A save made on a mod's land and loaded with that mod off would put
@@ -126,8 +129,8 @@ generator refuses it. It refuses one at the claim's store (main+0x561f7c) too, a
 The runtime side is `runtime/mod_state.c`. `runtime/fs_host.c` tells it which slot files the game wrote and which one
 it read to the end (a load), and calls it right before each Commit. `runtime/romfs_mods.c` lists the enabled mods and
 tells from the files the game loads whether it is at the title screen or in the world (the game data stays in place
-at the title, so this is how a load is told from the save screen listing the slots). `runtime/boot.c` calls it once a
-frame.
+at the title, so this is how a load is told from the save screen listing the slots). `runtime/load_menu.c` tells it
+when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once a frame.
 
 ## Cost
 
