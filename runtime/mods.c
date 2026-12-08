@@ -2,7 +2,6 @@
 #include "mods.h"
 #include "mod_internal.h"
 #include "mod_menu.h"
-#include "mod_native_ui.h"
 #include "platform/platform.h"
 #include <stdatomic.h>
 #include <stdio.h>
@@ -62,8 +61,7 @@ void rt_mods_start(void) {
         if (!slash || (size_t)(slash-root)+6>=sizeof root) return;
         strcpy(slash+1,"mods");
     }
-    mod_menu_reset();mod_native_ui_reset();
-    extern int rt_native_ui_capable(void);mod_native_ui_support(rt_native_ui_capable());
+    mod_menu_reset();
     extern int rt_mod_menu_capable(void);mod_menu_support(rt_mod_menu_capable());
     plan=mod_packages_read(root,log_message);
     // The loader compares schema-2 requirements with actual linked game metadata.
@@ -76,7 +74,7 @@ void rt_mods_start(void) {
     plat_mutex_unlock(&lock);
 }
 void rt_mods_shutdown(void) {
-    mod_menu_support(0);mod_menu_invalidate();mod_native_ui_support(0);mod_native_ui_invalidate();
+    mod_menu_support(0);mod_menu_invalidate();
     plat_mutex_lock(&lock);
     mod_ui_shutdown();
     atomic_store_explicit(&stopping,1,memory_order_release); plat_cond_broadcast(&condition);
