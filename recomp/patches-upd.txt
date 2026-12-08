@@ -542,7 +542,7 @@ site ddkeys main 988c80 a9402c09 a9402c09 @page:x10 f904b549
 # manager is up) says yes, and otherwise parks in state 0x1b.
 set sim_online XCX_SIM_ONLINE 1
 # main+0xc8860 answers (manager != 0) & main+0x4e3fa0(manager). The site is that call (bl main+0x4e3fa0), so the null
-# check stays the game's and its entry stays clear for a checked entry hook there (jmars125/xcx-recomp#142 hooks this
+# check stays the game's and its entry stays clear for a checked entry hook there (jmars125/xcx-recomp#420 hooks this
 # function): the manager, when there is one, says it is up.
 site sim_online main c8880 94106dc8 52800020   # online available: mov w0, #1
 # Tried and taken out: holding Nintendo's client library's

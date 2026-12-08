@@ -23,15 +23,15 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# #142's hook entries and the instruction words it checks (main-relative offsets), until its catalog is in the tree.
+# #142's hook entries and the instruction words it checks (main-relative offsets), until #419's catalog is in the tree.
 ENTRIES = (0xc89f0, 0x4e3ae4, 0x54ace0, 0xc8860, 0x717460, 0x716370, 0x9262a0, 0xc8960, 0x715e84, 0x8f0218, 0xc8908)
 WORDS = (0xc89f0, 0x4e3ae4, 0x54ace0, 0xc8860, 0x717460, 0x40b93c, 0x55faf4, 0x716370, 0x8383e4, 0x78b8e0, 0x78bab0,
          0x716328, 0x716334, 0x716318, 0x7174a0, 0x9262a0, 0x716cb4, 0xc8960, 0x715e84, 0x8f0218, 0x715c80, 0x715ca0,
          0x715d74, 0xc8908, 0x838444)
 
 
-# #142's borrowed rows (table hash: row ids), until runtime/message_text.h is in this tree: the main message table's
-# spare rows and the Details timer label, and the notice table's offline toast row.
+# #142's borrowed rows (table hash: row ids), until #420's runtime/message_text.h is in this tree: the main message
+# table's spare rows and the Details timer label, and the notice table's offline toast row.
 BORROWED = {0xD4EE20D2: {0x12EA, 0x12EB, 0x12EC, 0x12F1}, 0x65CE551F: {0x23E}}
 
 # The row ids of sim_text.c's lines (table hash, row id hash): id), from the game's English common_ms.bdat (2.0.0).
@@ -42,7 +42,7 @@ ROW_IDS = {
 
 
 def borrowed():
-    """#142's borrowed rows: from its runtime/message_text.h when that is in the tree, else the list above."""
+    """The card hooks' (#420) borrowed rows: from runtime/message_text.h when it is in the tree, else the list above."""
     path = ROOT / 'runtime' / 'message_text.h'
     if not path.exists():
         return BORROWED, 'the rows as of #142 on 2026-11-29'
