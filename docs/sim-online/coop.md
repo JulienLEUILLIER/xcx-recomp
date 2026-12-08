@@ -119,15 +119,15 @@ table, the same clash rules and the same log once something hooks them.
   as shipped. While it is true, the call's answer comes from the table (`runtime/session_answers.c`). This is the only
   hook on the function: an add-on adds rows and never hooks it itself. With no add-on's session on, the hook costs two
   function calls and one flag read per call.
-- **Other checks.** A hook on another check asks the table the same way, at its entry:
-  `session_answer_call(c, check)` gives `SESSION_UP`, `SESSION_DOWN`, or `SESSION_KEEP` for the game's own answer
-  (always while no add-on's session is on), and logs each caller once. The session test's hook is its first user;
-  this is also the call the connect and session hooks of jmars125/xcx-recomp#419 and #422 can make for their checks
-  (`main+0xc8960`, `main+0xc8908`, `main+0x4e3ae4`), so their per-caller answers and the session test's share one
-  table and one log. No rows for those checks come with this: they come with the hooks that ask.
-- **Rows.** An owner registers once by name and adds rows, each keyed by the check and by the caller's return address
-  as an offset in `main`, with an answer: `SESSION_UP`, `SESSION_DOWN` or `SESSION_KEEP` (the game's own answer, which
-  with your session on is your provider's):
+- **Other checks.** A hook on another check asks the table the same way, at its entry: `session_answer_call(c, check)`
+  gives `SESSION_UP`, `SESSION_DOWN`, or `SESSION_KEEP` for the game's own answer (always while no add-on's session is
+  on), and logs each caller once per owner and answer it gets. The session test's hook is its first user; this is also
+  the call the connect and session hooks of jmars125/xcx-recomp#419 and #422 can make for their checks (`main+0xc8960`,
+  `main+0xc8908`, `main+0x4e3ae4`), so their per-caller answers and the session test's share one table and one log. No
+  rows for those checks come with this: they come with the hooks that ask.
+- **Rows.** An owner registers once by name and adds rows, each keyed by the check and by the caller's return address as
+  an offset in `main`, with an answer: `SESSION_UP`, `SESSION_DOWN` or `SESSION_KEEP` (the game's own answer, which with
+  your session on is your provider's):
 
   ```c
   int me = session_answer_owner("my co-op");             // the same id for the same name; up to 8 owners
@@ -139,7 +139,7 @@ table, the same clash rules and the same log once something hooks them.
   calls from a caller and not others. Rows are added, never removed (up to 256, for all checks together): to switch a
   row off, give it a `when()`. Registering works at any time and from any thread. The table keeps pointers, so the
   owner's name, each row's `why` and its `when()` must stay valid for the whole run (string literals, static data). A
-  refused row (no such owner, an answer that is not up, down or keep, a check that is not 4-aligned, a site that is
+  refused row (no such owner, an answer that is not up, down or keep, a check that is 0 or not 4-aligned, a site that is
   not 4-aligned, a full table) returns 0 and the log says why.
 - **Which row answers.** The first row that applies to the check and caller: rows marked `SESSION_ROW_OWN_CALLS`
   first, then the others, each group in registration order. No row: the game's own answer. An own-calls row is one

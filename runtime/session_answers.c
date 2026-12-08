@@ -93,7 +93,8 @@ int session_answer_owner(const char *name) {
 int session_answer_row(int owner, uint32_t check, uint32_t site, int answer, int (*when)(Cpu *c, uint32_t site),
                        unsigned flags, const char *why) {
     const char *bad = answer < SESSION_KEEP || answer > SESSION_UP ? "not up, down or keep"
-                      : check & 3 || !check                     ? "not a function (not 4-aligned)"
+                      : !check                                  ? "no check (0)"
+                      : check & 3                               ? "not a function (not 4-aligned)"
                       : site & 3                                ? "not a return address (not 4-aligned)"
                                                                 : NULL;
     take();
@@ -192,6 +193,7 @@ int session_answer_call(Cpu *c, uint32_t check) {
 // The session test's entry hook (recomp/session_test.py): 1 = answered, x0 holds the answer and the function returns
 // to its caller.
 int rt_session_test(Cpu *c) {
+    if (!online_ext_on()) return 0;   // the usual case, kept to one call: session_answer_call checks it too
     int a = session_answer_call(c, SESSION_TEST_CHECK);
     if (a == SESSION_KEEP) return 0;
     c->x[0] = (uint64_t)a;

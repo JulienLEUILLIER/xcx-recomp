@@ -213,7 +213,7 @@ int main(void) {
     CHECK(!session_answer_row(ra, T, 0x31, SESSION_UP, NULL, 0, "") && logs == 1 && strstr(last_log, "4-aligned"));
     CHECK(!session_answer_row(ra, T, 0x34, 7, NULL, 0, "") && strstr(last_log, "not up, down or keep"));
     CHECK(!session_answer_row(5, T, 0x34, SESSION_UP, NULL, 0, "") && strstr(last_log, "no such owner"));
-    CHECK(!session_answer_row(ra, 0, 0x34, SESSION_UP, NULL, 0, "") && strstr(last_log, "not a function"));
+    CHECK(!session_answer_row(ra, 0, 0x34, SESSION_UP, NULL, 0, "") && strstr(last_log, "no check"));
     CHECK(!session_answer_row(ra, T + 2, 0x34, SESSION_UP, NULL, 0, "") && strstr(last_log, "not a function"));
 
     // Rows name their check: the same caller asking two checks gets each check's own answer, clashes and log lines
