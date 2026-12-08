@@ -18,6 +18,12 @@ One row in the F1 menu, **Game > Online > Online mode**, read at start:
 | Co-op | the options the co-op add-on registered served by it, the rest the game's |
 | Hybrid | the options the add-on registered served by it, Connect to Server and Join Your Division simulated, the rest the game's |
 
+In Co-op and Hybrid the connect entry of the Online menu can be chosen before the story allows it. The hook of #419
+(`recomp/native_ui.py`, id 0) answers the story question of the entry's enabled check with yes, from that one call
+site and only while `online_mode()` is Co-op or Hybrid. In Off and Simulated, and in Co-op or Hybrid without an add-on
+(`online_mode()` is Simulated then), the game keeps its story gate. Nothing is written to the save. In Hybrid that
+also opens the `connect` option, which stays simulated online's.
+
 To pick a mode for testing:
 
 - `xcx.ini`, section `[game]`: `online_mode = off | simulated | coop | hybrid` (unset or another value: Off,
@@ -287,7 +293,8 @@ A short note in the pull request or the discussion is enough.
 The native screen hooks (#419, extended by #420-#422) add checked entry hooks: their generator stops when a code patch
 sits on a hooked function's first instruction or on one of the instruction words it checks. Simulated online patches
 some of the same functions, so its sites sit inside them: the hook at the entry runs first, and our patch answers only
-when the hook doesn't. Two sites are there for this: the squad screen's idle "online available?" (its call to the
+when the hook doesn't. The connect entry's story check (#419) is not one of them: simulated online patches nothing at
+it. Two sites are there for this: the squad screen's idle "online available?" (its call to the
 manager, main+0xc8880) and the online manager's "logged in" (one instruction in, after the frame push, main+0x4e3ae8).
 
 `tests/sim_online_hooks_test.py` keeps it that way. It reads the hook catalog from `recomp/native_ui.py` (#419) when
