@@ -8,7 +8,8 @@
 //
 // State: "logged in" whenever the set is on (Connect to Server then builds the online HUD); "joined" once the player
 // picks a squad (Quick Assignment's request, main+0x4de270), after which the manager's "connected" queries say yes.
-// Leaving: back at the title (the world unloads); the game's own disconnect is still to find.
+// Leaving: back at the title, or a save loading from the menu (the world unloads); the game's own disconnect is still
+// to find.
 //
 // The switch: the Online mode row (xcx.ini online_mode, the F1 menu's Game tab; default Off). Off leaves the
 // game's online code as shipped. Read at start only, like the game's text file our wording goes in (sim_text.c), so a
@@ -22,8 +23,6 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
-
-int rt_world_loaded(void);   // romfs_mods.c
 
 enum { SIM_SLOTS = 0x400, SIM_NSLOTS = 32 };   // patch page +0x400..+0x4ff: host function addresses
 _Static_assert(SIM_SLOTS + 8 * SIM_NSLOTS <= 0x1000, "the simulated online slots must fit on the patch page");

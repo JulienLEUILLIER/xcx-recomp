@@ -826,13 +826,22 @@ static int guest_string(uint64_t p, char *out, size_t cap) {
 
 // The scene, from what the game loads: the title screen's scene (ev/title/) at boot and at each
 // return to the title; the world's map information and collision once a save is loaded or a new game started.
-static int at_title;            // the last of those was a title file
-static uint32_t world_loads;    // world files loaded after a title file: one per load of the world
-int romfs_mods_at_title(void) { return __atomic_load_n(&at_title, __ATOMIC_RELAXED); }
-uint32_t romfs_mods_world_loads(void) { return __atomic_load_n(&world_loads, __ATOMIC_RELAXED); }
+// One word, so a reader never sees one half changed without the other: bit 0 is set while the last of those was a
+// title file; the rest counts the world files loaded after a title file (one per load of the world), times two.
+static uint32_t scene;
+uint32_t romfs_mods_scene(void) { return __atomic_load_n(&scene, __ATOMIC_RELAXED); }
+int romfs_mods_at_title(void) { return (int)(romfs_mods_scene() & 1); }
+uint32_t romfs_mods_world_loads(void) { return romfs_mods_scene() >> 1; }
+// (the menu's Load runs fld_continue, which loads the world's map information and collision again, as a load from the
+// title does: that ends the "at the title" this sets)
+void romfs_mods_load_started(void) { __atomic_or_fetch(&scene, 1, __ATOMIC_RELAXED); }
 // 1 once a save is loaded (or a new game started): the world's files were read after the title screen's. 0 at the
-// title and before the game has read either (romfs_game_in_world counts that "not known yet" as in the world).
-int rt_world_loaded(void) { return romfs_mods_world_loads() && !romfs_mods_at_title(); }
+// title and before the game has read either (romfs_game_in_world counts that "not known yet" as in the world). One read
+// of the scene word, so the count and the title bit are from the same moment.
+int rt_world_loaded(void) {
+    uint32_t s = romfs_mods_scene();
+    return (s >> 1) && !(s & 1);
+}
 
 static int (*claim_also)(const char *key);
 void romfs_mods_claim_also(int (*claims)(const char *key)) { __atomic_store_n(&claim_also, claims, __ATOMIC_RELEASE); }
@@ -852,10 +861,11 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     // the title's scene (ev/title/) at boot and at each return to the title.
     if (!strncmp(one, "ev/title/", 9)) {
         __atomic_store_n(&in_world, 0, __ATOMIC_RELAXED);
-        __atomic_store_n(&at_title, 1, __ATOMIC_RELAXED);
+        __atomic_or_fetch(&scene, 1, __ATOMIC_RELAXED);
     } else if (!strcmp(one, "gimmick/world_info.bin") || !strncmp(one, "map/mapcoli/", 12)) {
         __atomic_store_n(&in_world, 1, __ATOMIC_RELAXED);
-        if (__atomic_exchange_n(&at_title, 0, __ATOMIC_RELAXED)) __atomic_add_fetch(&world_loads, 1, __ATOMIC_RELAXED);
+        uint32_t s = __atomic_load_n(&scene, __ATOMIC_RELAXED);   // at the title: off it, one world load more
+        while ((s & 1) && !__atomic_compare_exchange_n(&scene, &s, s + 1, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     }
     // The world map's files, when an enabled mod has map pieces: served by runtime/map_overlay.c (map_overlay_claims),
     // ahead of any mod's whole copy, a higher mod's too: a whole header can't be combined with pieces, and the pieces of
