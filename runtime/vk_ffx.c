@@ -236,7 +236,8 @@ static int lib_load(void) {
 }
 
 // The library, loaded once for the device hooks and ffx_init and kept across vk_shutdown and vk_init. One that is
-// missing or lacks an entry point is not looked for again.
+// missing or lacks an entry point is not looked for again; one ffx_init closed (no FSR 4 on that GPU) is loaded again
+// at the next device creation, which may be on another GPU.
 static int lib_ready(void) {
     static int missing;
     if (!X.lib && !missing) missing = !lib_load();
@@ -248,6 +249,12 @@ static uint32_t version_key(const char *name) {
     unsigned a = 0, b = 0, c = 0;
     if (!name || sscanf(name, "%u.%u.%u", &a, &b, &c) < 1) return 0;
     return a << 20 | (b & 0x3ff) << 10 | (c & 0x3ff);
+}
+
+// A GPU without FSR 4 does not keep the library loaded for the run, nor the debug callback it was given.
+static void lib_unload(void) {
+    plat_lib_close(X.lib);
+    X.lib = NULL;
 }
 
 static void ffx_init(void) {
@@ -271,6 +278,7 @@ static void ffx_init(void) {
     uint32_t r = X.query(NULL, &q.header);
     if (r != FX_OK) {
         rt_log("fsr4: the library lists no upscaler versions (%u): FSR 4 off", r);
+        lib_unload();
         return;
     }
     char list[256] = "";
@@ -287,6 +295,7 @@ static void ffx_init(void) {
     if (!best) {
         rt_log("fsr4: the library offers %s on this GPU, no FSR 4 (it needs an AMD Radeon RX 9000, 7000 or 6000): "
                "FSR 4 off", count ? list : "nothing");
+        lib_unload();
         return;
     }
     X.available = 1;
