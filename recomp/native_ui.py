@@ -1,4 +1,4 @@
-"""Verified XCX DE 2.0.0 hook points of the native Online screens.
+"""Verified XCX DE 2.0.0 hook points of the native Online screens, for Lua mods (docs/mods/05-native-ui-hooks.md).
 
 Each hook is one guest function entry that the generator starts with `if (rt_native_ui_hook(id, c)) return;`. The
 runtime (runtime/native_ui_adapter.c) answers a hook only when its caller is the one guarded call (`caller`, the return
