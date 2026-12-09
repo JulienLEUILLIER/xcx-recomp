@@ -457,16 +457,21 @@ static int context_far(Feat *f, int infinite) {
 // (vk_sync.c, claim_slot, adds command buffers on demand). So before a dispatch, the submission that held the
 // context's dispatch three back must be done on the GPU. In a normal frame it is long done and this costs one query.
 // The wait is on the timeline itself, not vk_sync_fence_wait, whose completion thread may need locks the replay holds.
-static void bound_in_flight(Feat *f) {
+// 0 when that submission is not done after 5 s: dispatching then would let the library destroy views the GPU may still
+// read, so ffx_evaluate turns FSR 4 off instead.
+static int bound_in_flight(Feat *f) {
     uint64_t now = vk_exec_recording_fence(), *old = &f->sent[0];
     if (*old && *old < now) {
         const VkCtx *c = vk_ctx();
         VkSemaphoreWaitInfo wi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1,
                                   .pSemaphores = &c->timeline, .pValues = old};
-        if (vkWaitSemaphores(c->device, &wi, 5000000000ull) != VK_SUCCESS)
+        if (vkWaitSemaphores(c->device, &wi, 5000000000ull) != VK_SUCCESS) {
             rt_log("fsr4: the dispatch three back (value %llu) is not done after 5 s", (unsigned long long)*old);
+            return 0;
+        }
     }
     f->sent[0] = f->sent[1], f->sent[1] = f->sent[2], f->sent[2] = now;
+    return 1;
 }
 
 // vk_upscale.c's conventions against the FidelityFX API's (SDK docs/techniques/super-resolution-ml.md and
@@ -542,7 +547,7 @@ static int ffx_evaluate(VkCommandBuffer cb, void *p, const VkUpscaleEval *in) {
     d.cameraFovAngleVertical = known ? in->cam_fov_y : 1.0471976f;
     d.viewSpaceToMetersFactor = 1.0f;
     d.flags = FX_DISPATCH_NON_LINEAR_COLOR_SRGB;
-    bound_in_flight(f);
+    if (!bound_in_flight(f)) return vk_upscale_fail("FSR 4 in-flight wait", 0), 0;
     // The copies, barriers and clears above (and ffx_create's) went through the recorder's ring (vk_rec.h) when it owns
     // cb: all of them must be in cb before the library records into it from this thread.
     rec_drain();
