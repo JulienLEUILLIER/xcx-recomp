@@ -70,7 +70,10 @@
 # Scaling to the window when it is larger than the game resolution: fsr (AMD FSR 1) or bilinear, and FSR's sharpening
 # from 0 (off) to 100. Changes while the game runs take effect at once. dlss (NVIDIA RTX cards, nvngx_dlss.dll next to
 # xcx.exe) also runs DLSS on the 3D scene in place of the game's FXAA: DLAA at render_scale game or 100, DLSS upscaling
-# below; the window scaling stays FSR 1. Switching to or from dlss takes effect after a restart.
+# below; the window scaling stays FSR 1. fsr4 does the same with AMD FSR 4 (Radeon RX 9000, 7000 and 6000 cards;
+# amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll next to xcx.exe, amd_fidelityfx_upscaler_vk.so next
+# to xcx on Linux): Native AA at render_scale game or 100, FSR 4 upscaling below; elsewhere the game keeps its FXAA.
+# Switching to or from dlss or fsr4 takes effect after a restart.
 # upscaler = fsr
 # sharpness = 80
 # Anisotropic filtering: 0 keeps the game's own level; 2, 4, 8 or 16 force it on mipmapped textures with linear

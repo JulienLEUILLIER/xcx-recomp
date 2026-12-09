@@ -10,8 +10,10 @@
 //   build/fsr4_lib_check /path/to/amd_fidelityfx_upscaler_vk.so [out.ppm]
 //
 // fsr4up-vk picks its network by itself; FSR4UP_INT8=1 in the environment forces an INT8 one, FSR4UP_VERBOSE=1 prints
-// which. The FFX structures are declared here, as runtime code would declare them, with no SDK header. Building with
-// -DFSR4_CHECK_SDK_HEADERS -I<SDK>/Kits/FidelityFX/api/include -I<SDK>/Kits/FidelityFX/upscalers/include compares
+// which. The FFX structures are declared here, as runtime code would declare them, with no SDK header: from the
+// layouts in FidelityFX SDK 2.4.0's api/include/ffx_api.h, ffx_api_types.h, api/include/vk/ffx_api_vk.h and
+// upscalers/include/ffx_upscale.h, Copyright (C) 2026 Advanced Micro Devices, Inc., MIT (THIRD_PARTY_NOTICES.md).
+// Building with -DFSR4_CHECK_SDK_HEADERS -I<SDK>/Kits/FidelityFX/api/include -I<SDK>/Kits/FidelityFX/upscalers/include compares
 // these declarations with AMD's headers (sizes and field offsets).
 #include <dlfcn.h>
 #include <math.h>
