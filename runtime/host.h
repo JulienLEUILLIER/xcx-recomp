@@ -360,6 +360,8 @@ int online_coop_available(void);                            // a co-op add-on re
 // online_addon_report(wait, ONLINE_ADDON_OK, NULL) once the squad is up, or online_addon_report(wait, ONLINE_ADDON_FAILED, text) when it
 // is not. Only that report ends the wait. An add-on that only starts its session (online_ext_session(1)) and reports nothing
 // gets the game's failure window after 20 seconds. online_ext_session tells the game about the squad; it is not the answer.
+// create, join, friends and leave run on the game's UI thread, inside the squad screen hook: return at once and hand slow work to
+// your own thread.
 typedef struct {
     unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
     const char *name;                                  // for the log
@@ -367,7 +369,7 @@ typedef struct {
     int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, 0 = failed, 2 = pending
     int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
     int  (*friends)(void);                             // Play with Friends: 1 = session started
-    void (*leave)(void);                               // the player left the add-on's squad
+    void (*leave)(void);                               // drop the pending create or join: called once when its wait times out (leaving the squad comes later)
 } OnlineAddon;
 int online_addon_register(const OnlineAddon *addon);        // 1 = accepted; reads only the fields that fit in size
 const OnlineAddon *online_addon(void);                      // the registered add-on (fields it lacked are zero), or NULL

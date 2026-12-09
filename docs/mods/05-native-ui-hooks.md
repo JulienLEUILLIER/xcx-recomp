@@ -98,7 +98,9 @@ When no card is routed to the add-on (Off, Simulated, or Co-op and Hybrid withou
 
 A handler answers `0` (failed), `1` (done now) or `2` (pending). With `0` the screen shows the game's failure window. With `2` it keeps waiting for the mod's `host.native_ui.report`, as for any mapped action. With `1` the hooks answer for the handler themselves, using the report call below.
 
-**Native code can answer too.** A native add-on registers with `online_addon_register` and needs no Lua side. Its answers go through two calls in `runtime/host.h`, so it does not include `mod_native_ui.h`: `online_addon_report` for a pending create or join, and `online_addon_toast` for the game's toast with its own words. The card hooks answer for a handler that returned `1` themselves. Both are accepted whenever `online_addon()` is registered, with no Lua owner or epoch; the Lua `report` and `toast` keep their owner check.
+**Native code can answer too.** A native add-on registers with `online_addon_register` and needs no Lua side. Its answers go through two calls in `runtime/host.h`, so it does not include `mod_native_ui.h`: `online_addon_report` for a pending create or join, and `online_addon_toast` for the game's toast with its own words. The card hooks answer for a handler that returned `1` themselves. Both need an add-on registered with `online_addon_register` and no Lua owner or epoch; `online_addon_report` also takes only the open wait's number, once (below). The Lua `report` and `toast` keep their owner check.
+
+The handlers (`create`, `join`, `friends` and `leave`) run on the game's UI thread, inside the squad screen hook. Return at once and hand slow work to a thread of your own.
 
 ```c
 enum { ONLINE_ADDON_FAILED = 0, ONLINE_ADDON_OK = 1 };
