@@ -395,6 +395,34 @@ class Command(unittest.TestCase):
                 self.assertIn('--heads must include fc111002', err)
                 self.assertIn('beside chr/fc/fc111002.wimdo', err)
 
+    def make_heads(self, folder, names, ext=('wimdo', 'wismt')):
+        fc = Path(folder, 'romfs', 'chr', 'fc')
+        fc.mkdir(parents=True)
+        for name in names:
+            for e in ext:
+                (fc / ('%s.%s' % (name, e))).write_bytes(b'x')
+
+    def test_other_heads_of_the_folder_are_found_by_either_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(bm.other_heads(tmp, bm.HEADS), [])   # no romfs folder yet
+            self.make_heads(tmp, bm.HEADS[1:3])
+            Path(tmp, 'romfs', 'chr', 'fc', bm.HEADS[4] + '.wismt').write_bytes(b'x')   # a head with only one of its two files counts too
+            Path(tmp, 'romfs', 'chr', 'fc', 'fc999999.wimdo').write_bytes(b'x')   # not one of the tool's heads
+            self.assertEqual(bm.other_heads(tmp, [bm.ANCHOR_HEAD]), [bm.HEADS[1], bm.HEADS[2], bm.HEADS[4]])
+            self.assertEqual(bm.other_heads(tmp, [bm.ANCHOR_HEAD, bm.HEADS[2]]), [bm.HEADS[1], bm.HEADS[4]])
+            self.assertEqual(bm.other_heads(tmp, bm.HEADS), [])
+
+    def test_a_partial_run_over_a_folder_with_other_heads_is_refused_before_any_file_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_heads(tmp, ('fc121001', 'fc131003'), ext=('wimdo',))
+            code, err = self.run_main('--romfs', 'nowhere', '--out', tmp, '--heads', 'fc111002')
+            self.assertEqual(code, 2)
+            self.assertIn('already holds fc121001, fc131003', err)
+            self.assertIn('List all the heads of the mod in --heads', err)
+            self.assertEqual(sorted(p.name for p in Path(tmp, 'romfs', 'chr', 'fc').iterdir()), ['fc121001.wimdo', 'fc131003.wimdo'])   # nothing was written
+            code, err = self.run_main('--romfs', 'nowhere', '--out', tmp, '--heads', 'fc111002,fc121001,fc131003')   # the same heads and more is fine: it goes on to read the game
+            self.assertNotIn('already holds', err)
+
     def test_no_style_at_all_is_refused(self):
         code, err = self.run_main('--romfs', 'a', '--out', 'b', '--upper', '-1', '--lower', '0')
         self.assertEqual(code, 2)

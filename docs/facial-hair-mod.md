@@ -34,7 +34,7 @@ To build only some heads, or fewer styles, while you're trying things:
 python tools/beard_mod.py --romfs ... --out ... --heads fc111002,fc131003 --upper 2 --lower 4
 ```
 
-`--upper` takes 0 to 4 and `--lower` 0 to 8. A value outside that range is limited to it, and the tool says so. They keep the first n styles of the list below, so style numbers never change. `--heads` takes some of `fc111002`, `fc121001`, `fc121002`, `fc121003`, `fc131001`, `fc131002`, `fc131003`. The list must include `fc111002`: the game finds the manifest beside `chr/fc/fc111002.wimdo` and sees no mod without that head.
+`--upper` takes 0 to 4 and `--lower` 0 to 8. A value outside that range is limited to it, and the tool says so. They keep the first n styles of the list below, so style numbers never change. `--heads` takes some of `fc111002`, `fc121001`, `fc121002`, `fc121003`, `fc131001`, `fc131002`, `fc131003`. The list must include `fc111002`: the game finds the manifest beside `chr/fc/fc111002.wimdo` and sees no mod without that head. The manifest lists the heads of one run, so a run that writes only some heads is refused when `--out` already holds the model files of other heads; list all the heads of the mod in one run, delete those files, or use another folder.
 
 To look at a finished mod:
 
@@ -134,3 +134,4 @@ Almost all game data is in `sts.arh` and `sts.ard` inside the RomFS image. `romf
 | `<head>.wismt` holds no xbc1 vertex block, or is not a version 10040 model | The file isn't a head model of the update. Use the update's RomFS. |
 | `--heads takes some of` | A head name isn't one of the seven listed above. |
 | `--heads must include fc111002` | The list lacks `fc111002`, the head the game looks for the manifest beside. |
+| `already holds <heads>, which this run would not write` | `--out` has model files of heads that `--heads` leaves out. Name all the heads, delete those files or use another `--out`. |

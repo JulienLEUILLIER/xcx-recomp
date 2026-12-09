@@ -1135,6 +1135,12 @@ def write_manifest(folder, text):
         raise
 
 
+def other_heads(folder, heads):
+    """The heads of the mod folder that a run writing `heads` would leave as they are: the ones with a model file there that are not in the list."""
+    out = os.path.join(folder, 'romfs', 'chr', 'fc')
+    return [h for h in HEADS if h not in heads and any(os.path.exists(os.path.join(out, h + ext)) for ext in ('.wimdo', '.wismt'))]
+
+
 def write_mod(folder, heads, donors, upper, lower, cfg):
     """Writes the head files and then the manifest into the mod folder.
 
@@ -1193,6 +1199,10 @@ def main(argv=None):
         ap.error('--heads takes some of: %s (got %s)' % (', '.join(HEADS), args.heads or 'nothing'))
     if ANCHOR_HEAD not in heads:
         ap.error('--heads must include %s: the game finds the manifest beside chr/fc/%s.wimdo, so a mod without that head is not seen (got %s)' % (ANCHOR_HEAD, ANCHOR_HEAD, ','.join(heads)))
+    left = other_heads(args.out, heads)
+    if left:
+        ap.error('%s already holds %s, which this run would not write, and the new manifest would not describe them (the manifest lists the heads of one run). '
+                 'List all the heads of the mod in --heads, delete those files, or use another --out' % (args.out, ', '.join(left)))
     check_environment(cfg.smooth > 0)
     arc = Archive(args.romfs)
 
