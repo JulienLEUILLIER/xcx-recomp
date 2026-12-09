@@ -3,6 +3,7 @@ text runtime/avatar_beard.c reads. The format is described in docs/facial-hair-m
 
 This module has no game data and needs nothing but the standard library.
 """
+import hashlib
 import os
 import re
 import tempfile
@@ -22,11 +23,18 @@ class ManifestError(ValueError):
     pass
 
 
+def styles_hash(upper, lower):
+    """Names the list of donor styles in 16 lowercase hex digits: the first 8 bytes of the SHA-256 of the donor head names, the mustaches' first and then the
+    beards', in the order of the creator's grids, joined with "\n" (no newline after the last; an empty list hashes the empty text). Two mods have the same
+    hash when style n of each grid is the same donor's, so a pick saved with one is the same style in the other."""
+    return hashlib.sha256('\n'.join(tuple(upper) + tuple(lower)).encode('ascii')).digest()[:8].hex()
+
+
 def manifest_text(upper, lower, mesh_lines):
-    """The text of facial-hair-styles.txt: the version line, the two counts, the "mesh" lines of beard_mod.fit_manifest, then one comment per style naming its donor head.
-    `upper` and `lower` are the donor head names of the styles, in the order of the creator's grids."""
+    """The text of facial-hair-styles.txt: the version line, the two counts, the "styles" hash, the "mesh" lines of beard_mod.fit_manifest, then one comment per
+    style naming its donor head. `upper` and `lower` are the donor head names of the styles, in the order of the creator's grids."""
     upper, lower = tuple(upper)[:MAX_UPPER], tuple(lower)[:MAX_LOWER]
-    out = ['%s %d' % (MANIFEST_MAGIC, MANIFEST_VERSION), 'upper %d' % len(upper), 'lower %d' % len(lower)]
+    out = ['%s %d' % (MANIFEST_MAGIC, MANIFEST_VERSION), 'upper %d' % len(upper), 'lower %d' % len(lower), 'styles %s' % styles_hash(upper, lower)]
     out += mesh_lines
     for kind, names in (('upper', upper), ('lower', lower)):
         out += ['# %s %d: %s' % (kind, n, d) for n, d in enumerate(names, 1)]
@@ -64,11 +72,12 @@ def parse_run(text):
 
 
 def parse_manifest(text):
-    """Reads facial-hair-styles.txt. Returns {'version', 'upper', 'lower', 'meshes'}: the counts limited to 0..MAX_UPPER and 0..MAX_LOWER, and one dict per
+    """Reads facial-hair-styles.txt. Returns {'version', 'upper', 'lower', 'styles', 'meshes'}: the counts limited to 0..MAX_UPPER and 0..MAX_LOWER, the hash of the
+    "styles" line (None when the file has none: the line is optional) and one dict per
     "mesh" line (head, upper, n, offset, stride, first, last, vertices: the used vertex numbers as (first, last) runs). Blank lines, comments and lines
     of another kind are skipped. The first line that is not blank or a comment must be the version line, and the version must be MANIFEST_VERSION; a
     malformed count or mesh line raises ManifestError."""
-    out = dict(version=None, upper=0, lower=0, meshes=[])
+    out = dict(version=None, upper=0, lower=0, styles=None, meshes=[])
     for no, line in enumerate(text.splitlines(), 1):
         f = line.split()
         if not f or f[0].startswith('#'):
@@ -96,6 +105,10 @@ def parse_manifest(text):
             if count is None:
                 raise bad('"%s" takes one whole number' % f[0])
             out[f[0]] = max(0, min(MAX_UPPER if f[0] == 'upper' else MAX_LOWER, count))
+        elif f[0] == 'styles':
+            if len(f) != 2 or not re.fullmatch('[0-9a-f]{16}', f[1]):
+                raise bad('"styles" takes 16 lowercase hex digits')
+            out['styles'] = f[1]
         elif f[0] == 'mesh':
             if len(f) != 10:
                 raise bad('a mesh line has 9 fields after "mesh", this one has %d' % (len(f) - 1))

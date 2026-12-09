@@ -73,6 +73,25 @@ class CheckMod(unittest.TestCase):
         self.assertEqual((code, err), (0, ''))
         self.assertIn('format version 1, 2 mustache styles, 1 beard styles, 3 meshes on 1 heads', out)
 
+    def test_the_donor_list_of_the_manifest_is_compared_with_this_tools(self):
+        lines = [mesh_line(tag='U1'), mesh_line(tag='U2'), mesh_line(tag='D1')]
+        self.write(bm.manifest_text(bm.DONORS_UPPER[:2], bm.DONORS_LOWER[:1], lines))
+        code, out, err = self.check()
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('styles %s: the donor list of this tool' % bm.styles_hash(bm.DONORS_UPPER[:2], bm.DONORS_LOWER[:1]), out)
+        self.write(bm.manifest_text(bm.DONORS_UPPER[1:3], bm.DONORS_LOWER[:1], lines))   # other donors in the same places
+        code, out, err = self.check()
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('not the donor list of this tool', out)
+        self.write(''.join(l + '\n' for l in bm.manifest_text(bm.DONORS_UPPER[:2], bm.DONORS_LOWER[:1], lines).splitlines() if not l.startswith('styles')))
+        code, out, err = self.check()
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('no styles line', out)
+
+    def test_the_hash_of_the_shipped_donor_lists(self):
+        # a changed list changes the hash of every mod built from it: the example in docs/facial-hair-mod.md names this value
+        self.assertEqual(bm.styles_hash(bm.DONORS_UPPER, bm.DONORS_LOWER), '6f9959d2fc1c5c69')
+
     def test_every_head_of_a_mod_is_checked(self):
         heads = ('fc121001', 'fc121003', 'fc131002')
         lines = [mesh_line(head=h, tag='U1') for h in heads]
@@ -240,7 +259,7 @@ class WriteMod(unittest.TestCase):
 
     def assert_no_styles(self):
         """The manifest is there, says upper 0 and lower 0 and lists no mesh; the folder holds nothing else but the heads."""
-        self.assertEqual(bm.parse_manifest(self.manifest.read_text()), dict(version=1, upper=0, lower=0, meshes=[]))
+        self.assertEqual(bm.parse_manifest(self.manifest.read_text()), dict(version=1, upper=0, lower=0, styles='e3b0c44298fc1c14', meshes=[]))
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
 
     def test_a_finished_run_has_every_head_and_a_manifest_that_lists_them(self):
@@ -255,7 +274,7 @@ class WriteMod(unittest.TestCase):
         self.write()
         placeholder = bm.manifest_text((), (), [])
         self.assertEqual(self.seen, [placeholder] * len(self.HEADS))
-        self.assertEqual(placeholder, 'xcx-facial-hair-styles 1\nupper 0\nlower 0\n')
+        self.assertEqual(placeholder.splitlines()[:3], ['xcx-facial-hair-styles 1', 'upper 0', 'lower 0'])
 
     def test_a_failure_after_the_heads_leaves_the_manifest_without_styles(self):
         self.fail_manifest_of = self.HEADS[-1]

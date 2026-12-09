@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from installer.game_paths import xxh64  # noqa: E402  (the sts.arh path hash, already read by the installer's layout check)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from beard_manifest import (ANCHOR_HEAD, HEADS, MANIFEST_NAME, MAX_LOWER, MAX_STRIDE, MAX_UPPER, ManifestError, manifest_text,  # noqa: E402
-                            parse_manifest, write_manifest)
+                            parse_manifest, styles_hash, write_manifest)
 
 
 # ---- game archive (sts.arh/sts.ard inside romfs.bin) ----------------------------------------------------------------------------------------------
@@ -1010,6 +1010,13 @@ def check_mod(folder):
         return 1
     heads = list(dict.fromkeys(x['head'] for x in m['meshes']))
     print('%s: format version %d, %d mustache styles, %d beard styles, %d meshes on %d heads' % (path, m['version'], m['upper'], m['lower'], len(m['meshes']), len(heads)))
+    ours = styles_hash(DONORS_UPPER[:m['upper']], DONORS_LOWER[:m['lower']])
+    if m['styles'] is None:
+        print('the manifest has no styles line, so its donor list is not known')
+    elif m['styles'] != ours:
+        print('styles %s: not the donor list of this tool (%s): style numbers may name other styles than a mod built by it would' % (m['styles'], ours))
+    else:
+        print('styles %s: the donor list of this tool' % ours)
     bad = 0
     for head in heads:
         for ext in ('wimdo', 'wismt'):

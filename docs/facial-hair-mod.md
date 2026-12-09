@@ -85,6 +85,7 @@ On the donor's own head a style is exactly the game's own draw. On every other h
 xcx-facial-hair-styles 1
 upper 4
 lower 8
+styles 6f9959d2fc1c5c69
 mesh fc121001 U2 4096 16 3 40 <hex> <hex> 3-17,20,22-40
 # upper 1: fc121003
 ```
@@ -93,10 +94,11 @@ mesh fc121001 U2 4096 16 3 40 <hex> <hex> 3-17,20,22-40
 |---|---|
 | `xcx-facial-hair-styles <version>` | The format version, currently 1. It must be the first line, and a reader refuses a version it doesn't know, including a file without it. |
 | `upper <n>`, `lower <n>` | The number of mustache styles (0 to 4) and beard styles (0 to 8). A reader limits them to those ranges. |
+| `styles <hash>` | Names the list of donor styles the mod was built with: 16 lowercase hex digits, the first 8 bytes of the SHA-256 of the donor head names joined with newlines (no newline after the last), the mustaches' names first and then the beards', both in the order of the creator's grids. The example's value is the tool's own list (`fc121003`, `fc131001`, `fc131002`, `fc131003`, then `fc121001`, `fc121002`, `fc121003`, `fc131001`, `fc131002`, `fc131003`, `fc181060`, `fc181030`); a mod without styles has the hash of the empty text, `e3b0c44298fc1c14`. Test vector: the names `fc121003`, `fc131001`, `fc121001` give `cdf26da00f3223d9`. The line is optional for a reader, and two mods with the same hash have the same donor at every style number. |
 | `mesh <head> <U or D><n> <offset> <stride> <first> <last> <first vertex> <last vertex> <used vertices>` | One numbered style mesh of one head: the offset of its vertex buffer in the vertex stream, the vertex size in bytes (at most 48), the first and last used vertex number, the bytes of those two vertices in hex, and every used vertex number as ascending runs (`3-17,20`). A game build finds a head's vertex stream in memory by the two vertices' bytes. |
 | `# ...` | A comment: one line per style naming its donor head. |
 
-Lines of any other kind are skipped, so a reader that knows only the counts keeps working when lines are added. `parse_manifest` in `tools/beard_manifest.py` reads the format with these limits, and `--check` uses it. Numbers are plain decimal digits of at most nine; a count may have a minus sign, which a reader limits to 0.
+Lines of any other kind are skipped, so a reader that knows only the counts keeps working when lines are added (the game build's reader takes `upper` and `lower` and skips the `styles` line, which is why the format version stays 1). `parse_manifest` in `tools/beard_manifest.py` reads the format with these limits, and `--check` uses it. Numbers are plain decimal digits of at most nine; a count may have a minus sign, which a reader limits to 0.
 
 The tool changes the manifest in one step (it writes a temporary file in the folder and renames it over the old one), and a folder under construction always has one. Before the first head is written the manifest says `upper 0` and `lower 0` and lists no mesh, which the game reads as a mod without styles; the finished manifest replaces it after the last head. A run that stops half way leaves the heads it had written and that manifest without styles, never the manifest of an earlier run next to heads it doesn't describe.
 

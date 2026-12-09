@@ -47,19 +47,53 @@ class Text(unittest.TestCase):
         lines = text.splitlines()
         self.assertEqual(lines[0], 'xcx-facial-hair-styles 1')
         self.assertEqual(lines[1:3], ['upper 1', 'lower 2'])
-        self.assertTrue(lines[3].startswith('mesh fc121001 U2 4096 16 3 40 '))
-        self.assertEqual(lines[4:], ['# upper 1: fc121003', '# lower 1: fc121001', '# lower 2: fc121002'])
+        self.assertEqual(lines[3], 'styles ' + bman.styles_hash(UPPER[:1], LOWER[:2]))
+        self.assertTrue(lines[4].startswith('mesh fc121001 U2 4096 16 3 40 '))
+        self.assertEqual(lines[5:], ['# upper 1: fc121003', '# lower 1: fc121001', '# lower 2: fc121002'])
         self.assertTrue(text.endswith('\n'))
 
-    def test_a_manifest_without_styles_is_three_lines(self):
-        self.assertEqual(bman.manifest_text((), (), []), 'xcx-facial-hair-styles 1\nupper 0\nlower 0\n')
+    def test_a_manifest_without_styles_is_four_lines(self):
+        self.assertEqual(bman.manifest_text((), (), []), 'xcx-facial-hair-styles 1\nupper 0\nlower 0\nstyles e3b0c44298fc1c14\n')
+
+    def test_the_hash_line_is_for_the_styles_that_are_written(self):
+        m = bman.parse_manifest(bman.manifest_text(['a'] * (bman.MAX_UPPER + 5), ['b'] * (bman.MAX_LOWER + 12), []))
+        self.assertEqual(m['styles'], bman.styles_hash(['a'] * bman.MAX_UPPER, ['b'] * bman.MAX_LOWER))
 
     def test_a_longer_list_is_cut_to_the_limits(self):
         m = bman.parse_manifest(bman.manifest_text(['a'] * (bman.MAX_UPPER + 5), ['b'] * (bman.MAX_LOWER + 12), []))
         self.assertEqual((m['upper'], m['lower']), (bman.MAX_UPPER, bman.MAX_LOWER))
 
 
+class StylesHash(unittest.TestCase):
+    """The definition in docs/facial-hair-mod.md, "The manifest": the first 8 bytes of the SHA-256 of the donor names joined with newlines."""
+
+    def test_test_vectors(self):
+        self.assertEqual(bman.styles_hash((), ()), 'e3b0c44298fc1c14')   # the SHA-256 of the empty text starts e3b0c44298fc1c149afbf4c8996fb924
+        self.assertEqual(bman.styles_hash(('fc121003', 'fc131001'), ('fc121001',)), 'cdf26da00f3223d9')
+        self.assertEqual(bman.styles_hash(['fc121003', 'fc131001', 'fc121001'], []), 'cdf26da00f3223d9')   # lists or tuples; the counts are the manifest's own lines
+
+    def test_it_is_16_lowercase_hex_digits(self):
+        self.assertRegex(bman.styles_hash(UPPER, LOWER), '^[0-9a-f]{16}$')
+
+    def test_the_order_and_the_names_change_it(self):
+        base = bman.styles_hash(UPPER[:2], LOWER[:2])
+        self.assertNotEqual(base, bman.styles_hash(UPPER[1::-1], LOWER[:2]))
+        self.assertNotEqual(base, bman.styles_hash(UPPER[:2], LOWER[1::-1]))
+        self.assertNotEqual(base, bman.styles_hash(UPPER[:2], LOWER[:1]))
+        self.assertNotEqual(bman.styles_hash(('ab', 'c'), ()), bman.styles_hash(('a', 'bc'), ()))
+
+
 class Reading(unittest.TestCase):
+    def test_the_styles_line_is_read_and_may_be_missing(self):
+        self.assertEqual(bman.parse_manifest(HEADER + 'styles 0123456789abcdef\n')['styles'], '0123456789abcdef')
+        self.assertIsNone(bman.parse_manifest(HEADER + 'upper 1\n')['styles'])   # a manifest of an earlier tool
+
+    def test_a_malformed_styles_line_is_refused(self):
+        for line in ('styles', 'styles 0123456789abcde', 'styles 0123456789abcdef0', 'styles 0123456789ABCDEF', 'styles 0123456789abcdeg', 'styles \u0661123456789abcdef',
+                     'styles 0123456789abcdef x'):
+            with self.subTest(line=line), self.assertRaisesRegex(bman.ManifestError, 'line 2: "styles" takes 16 lowercase hex digits'):
+                bman.parse_manifest(HEADER + line + '\n')
+
     def test_counts_are_limited_when_read(self):
         for body, want in (('upper -3\nlower 99\n', (0, bman.MAX_LOWER)), ('upper 99\nlower -1\n', (bman.MAX_UPPER, 0)), ('upper 0\nlower 0\n', (0, 0))):
             m = bman.parse_manifest(HEADER + body)
