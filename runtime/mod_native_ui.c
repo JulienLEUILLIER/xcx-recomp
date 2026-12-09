@@ -16,6 +16,8 @@ void mod_native_ui_reset(void){lock();toast_waiting=0;wait_open=0;registered=(Mo
 void mod_native_ui_support(int yes){lock();supported=epoch==UINT64_MAX?-1:yes;if(supported<=0)atomic_store(&published,0);unlock();}
 // The registry lock is held. The first request sets the owner; the same owner may add features it does not hold yet (the
 // add-on's registration and a later feature's are two Lua calls); anything else is "full".
+// mod_native_ui_register, mod_native_ui_features, mod_native_ui_has_action, the published flag they read and this merge of a
+// second feature under the same owner are kept for the details screen, which comes later: it opts in through the same registry.
 static const char *install(const ModNativeUi *r){
     if(!supported)return "unsupported";
     if(supported<0)return "unavailable";

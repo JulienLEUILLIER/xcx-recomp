@@ -245,9 +245,9 @@ uint64_t (*rt_native_ui_read64)(uint64_t) = read_guest_word;
 // TOAST_HOLD_NS of real time. The request only queues the id on the manager; the text is read when the toast is shown, so the
 // row must stay until then. Only one toast at a time; a text asked for meanwhile waits. If the row cannot be found the request
 // is dropped. The clock is real time, not frames: the squad screen update calls the state hook only outside idle (state 0),
-// so a frame count stalled after the first run (owner run 5, 2026-11-12); the idle hook ticks too.
+// so a frame count would stall after the first run; the idle hook ticks too.
 enum { TOAST_ID = 0x241 };
-static const uint64_t TOAST_HOLD_NS = 4000000000ull; // owner run 6: the toast stays up 2-3 s; 4 s keeps a margin
+static const uint64_t TOAST_HOLD_NS = 4000000000ull; // the toast stays up 2-3 s; 4 s keeps a margin
 static uint64_t toast_until; // kern_now_ns() at which the row is put back; 0 = no toast showing
 static void toast_restore(void) {
     for (unsigned i = 0; i < row_copies[MESSAGE_TOAST_ROW]; i++)
