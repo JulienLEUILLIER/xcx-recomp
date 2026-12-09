@@ -58,8 +58,9 @@ extern const OnlineAddon *addon_test_override;
 static int fake_ret[4]={-1,-1,-1,-1},fake_cap;static unsigned fake_calls[4],fake_leaves;static char fake_text[16],fake_pass[16]="31337";
 static int fake_friends(void){fake_calls[1]++;return fake_ret[1]<0?(mod_native_ui_confirm(MOD_NATIVE_PLAY_WITH_FRIENDS)?2:0):fake_ret[1];}
 static unsigned fake_wait; // the open wait's number as the last create or join read it
-static int fake_create(char *code,int cap){fake_calls[2]++;fake_wait=online_addon_wait();fake_cap=cap;if(fake_ret[2]==1)snprintf(code,16,"%s",fake_pass);return fake_ret[2]<0?(mod_native_ui_confirm(MOD_NATIVE_CREATE_PRIVATE)?2:0):fake_ret[2];}
-static int fake_join(const char *code){fake_calls[3]++;fake_wait=online_addon_wait();snprintf(fake_text,sizeof fake_text,"%s",code);return fake_ret[3]<0?(mod_native_ui_confirm(MOD_NATIVE_PLAY_PRIVATE)?2:0):fake_ret[3];}
+static int fake_self=-1; // 0 or 1: create and join report that answer themselves with online_addon_report, before they return
+static int fake_create(char *code,int cap){fake_calls[2]++;fake_wait=online_addon_wait();if(fake_self>=0)online_addon_report(fake_wait,fake_self,NULL);fake_cap=cap;if(fake_ret[2]==1)snprintf(code,16,"%s",fake_pass);return fake_ret[2]<0?(mod_native_ui_confirm(MOD_NATIVE_CREATE_PRIVATE)?2:0):fake_ret[2];}
+static int fake_join(const char *code){fake_calls[3]++;fake_wait=online_addon_wait();if(fake_self>=0)online_addon_report(fake_wait,fake_self,NULL);snprintf(fake_text,sizeof fake_text,"%s",code);return fake_ret[3]<0?(mod_native_ui_confirm(MOD_NATIVE_PLAY_PRIVATE)?2:0):fake_ret[3];}
 static void fake_leave(void){fake_leaves++;mod_native_ui_confirm(MOD_NATIVE_LEAVE);}
 static const OnlineAddon fake_addon={.size=sizeof(OnlineAddon),.name="fake",.options=(1u<<OPT_FRIENDS)|(1u<<OPT_CREATE)|(1u<<OPT_PASSCODE),.create=fake_create,.join=fake_join,.friends=fake_friends,.leave=fake_leave};
 static unsigned toast_posts;static uint64_t toast_manager,toast_id;
@@ -179,6 +180,15 @@ int main(void){
   assert(fake_leaves==leaves+1); // a settled retry does not call leave
   // A handler that refuses (0) is a failure the add-on knows about: no leave.
   fake_ret[2]=0;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0x17&&fake_leaves==leaves+1);ST8((uint64_t)view_page+0x94,0);fake_ret[2]=2;
+  // A handler that reports itself and then returns 1: OK stands (the card's own report is refused, the wait already has its answer), so there
+  // is no failure window. A FAILED report followed by a 1 still shows the failure.
+  fake_ret[2]=fake_ret[3]=1;fake_self=ONLINE_ADDON_OK;
+  assert(confirm_option_fake(0xb)&&mod_native_ui_result()==MOD_NATIVE_OK&&state_hook(B+0x71631c)&&view_state()==0&&fake_leaves==leaves+1);
+  assert(confirm_option_fake(0xe)&&mod_native_ui_result()==MOD_NATIVE_OK&&state_hook(B+0x71631c)&&view_state()==0);
+  fake_self=ONLINE_ADDON_FAILED;
+  assert(confirm_option_fake(0xb)&&mod_native_ui_result()==MOD_NATIVE_FAILED&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0);
+  assert(confirm_option_fake(0xe)&&mod_native_ui_result()==MOD_NATIVE_FAILED&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
+  fake_self=-1;fake_ret[2]=2;
   fake_ret[1]=fake_ret[2]=fake_ret[3]=-1;
  }
  // From here the fixture stands in for host.online.register_addon: the add-on's handlers hand the cards to a Lua mod's actions.

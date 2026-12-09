@@ -73,7 +73,8 @@ extern uint64_t (*rt_native_ui_read64)(uint64_t); // defined below; the tests re
 // Calls the add-on's handler for a card on the game thread: create(buffer, its size), join(text) or friends(). The return
 // is the handler's: 0 refused, 1 done now, anything else pending (the answer comes later through the mod's report calls, read with
 // mod_native_ui_result). A 1 for Create or Join is answered here with mod_native_ui_addon_report (ok) for the wait `wait` the caller
-// opened; when that report is refused the call counts as a 0. No handler is a 0. A handler that goes through a mod's action
+// opened; when that report is refused the call counts as a 0, unless the handler already answered OK itself (it reported and then
+// returned 1: the wait has its answer, so the 1 stands). No handler is a 0. A handler that goes through a mod's action
 // (host.online.register_addon) hands the open wait's number to the action (mod_native_ui_confirm).
 static int card_call(unsigned option, const char *text, unsigned wait) {
     const OnlineAddon *a = online_addon();
@@ -86,6 +87,7 @@ static int card_call(unsigned option, const char *text, unsigned wait) {
     code[sizeof code - 1] = 0;
     if (r != 1 || option == MOD_NATIVE_PLAY_WITH_FRIENDS) return r; // nothing waits for the friends option: no answer to give
     if (!mod_native_ui_addon_report(wait, MOD_NATIVE_OK, NULL)) {
+        if (mod_native_ui_result() == MOD_NATIVE_OK) return 1; // the handler reported OK itself before returning 1: the squad is up
         rt_log("native ui: the add-on's answer for option %u was refused by the registry", option);
         return 0;
     }
