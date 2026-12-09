@@ -10,7 +10,8 @@ those components can then show exactly one mustache and one beard on any of the 
     <out>/facial-hair-styles.txt          the style counts and the vertex ranges of every style (docs/facial-hair-mod.md, "The manifest")
 
 The numbered components start visible and nothing in the game switches them, so a build that doesn't hide them shows every style at once on
-every male head that uses these seven files. Install the mod only on a build that controls them.
+every male head that uses these seven files. Install the mod only on a build that controls them. That is a build lifted with
+`--avatar-hair-hook`; without it the game ignores the heads (the runtime guard drops them).
 
 Everything is derived from your own game files, read from an extracted RomFS folder (the one with `index.json` and `romfs.bin`, made by
 tools/extract.py). The output holds parts of the game's models: keep it for your own use and out of the repository.
@@ -33,6 +34,7 @@ import math
 import os
 import struct
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -1114,7 +1116,41 @@ def ranged(lo, hi):
 def finish_note(out):
     """What the tool says when a mod is written: it is not switched on, and what has to control the numbered components."""
     return ('wrote %s. It is not switched on: add its folder name to mods/romfs-enabled.txt on a game build that controls the numbered facial hair components '
-            '(higeU1.., higeD1..); without one every style shows at once (docs/facial-hair-mod.md).' % out)
+            '(higeU1.., higeD1..); without one every style shows at once (docs/facial-hair-mod.md). '
+            'The mod needs a build lifted with --avatar-hair-hook; without it the game ignores the heads (the runtime guard drops them).' % out)
+
+
+def write_mod(folder, heads, donors, upper, lower, cfg):
+    """Writes the head files and then the manifest into the mod folder.
+
+    The runtime takes the manifest as the sign of a finished mod, so no run may leave one next to heads it did not describe: the old manifest
+    is removed before the first head is written, and the new one is written last, to a temporary file in the same folder that replaces it in one
+    step. A run that fails or is interrupted leaves heads and no manifest.
+    """
+    manifest = os.path.join(folder, MANIFEST_NAME)
+    out = os.path.join(folder, 'romfs', 'chr', 'fc')
+    os.makedirs(out, exist_ok=True)
+    try:
+        os.remove(manifest)
+    except FileNotFoundError:
+        pass
+    for name in heads:
+        wimdo, wismt, what = build_head(donors[name], donors, upper, lower, cfg)
+        with open(os.path.join(out, name + '.wimdo'), 'wb') as f:
+            f.write(wimdo)
+        with open(os.path.join(out, name + '.wismt'), 'wb') as f:
+            f.write(wismt)
+        print('%s: %s, %d + %d bytes' % (name, what, len(wimdo), len(wismt)))
+    mesh_lines = [line for name in heads for line in fit_manifest(name, os.path.join(out, name + '.wimdo'), os.path.join(out, name + '.wismt'))]
+    fd, temp = tempfile.mkstemp(dir=folder, prefix=MANIFEST_NAME + '.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(manifest_text(upper, lower, mesh_lines))
+        os.replace(temp, manifest)
+    except BaseException:
+        if os.path.exists(temp):
+            os.remove(temp)
+        raise
 
 
 def main(argv=None):
@@ -1165,18 +1201,7 @@ def main(argv=None):
         donors = {n: load(n) for n in dict.fromkeys(upper + lower + HEADS)}
     finally:
         arc.close()
-    out = os.path.join(args.out, 'romfs', 'chr', 'fc')
-    os.makedirs(out, exist_ok=True)
-    for name in heads:
-        wimdo, wismt, what = build_head(donors[name], donors, upper, lower, cfg)
-        with open(os.path.join(out, name + '.wimdo'), 'wb') as f:
-            f.write(wimdo)
-        with open(os.path.join(out, name + '.wismt'), 'wb') as f:
-            f.write(wismt)
-        print('%s: %s, %d + %d bytes' % (name, what, len(wimdo), len(wismt)))
-    mesh_lines = [line for name in heads for line in fit_manifest(name, os.path.join(out, name + '.wimdo'), os.path.join(out, name + '.wismt'))]
-    with open(os.path.join(args.out, MANIFEST_NAME), 'w', encoding='utf-8', newline='\n') as f:
-        f.write(manifest_text(upper, lower, mesh_lines))
+    write_mod(args.out, heads, donors, upper, lower, cfg)
     print(finish_note(args.out))
     return 0
 

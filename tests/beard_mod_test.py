@@ -262,6 +262,89 @@ class ArchiveReader(unittest.TestCase):
                 bm.Archive(tmp)
 
 
+class WriteMod(unittest.TestCase):
+    """The manifest is the sign of a finished mod, so it is written last and no failed run leaves one next to heads it does not describe.
+    build_head and fit_manifest read game models; the tests stand in for them."""
+
+    HEADS = bm.HEADS[:3]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.manifest = self.folder / bm.MANIFEST_NAME
+        self.generation = b'first'
+        self.fail_head = None
+        self.fail_manifest_of = None
+        for target, fake in (('build_head', self.build_head), ('fit_manifest', self.fit_manifest)):
+            patcher = mock.patch.object(bm, target, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def build_head(self, head, donors, upper, lower, cfg):
+        if head == self.fail_head:
+            raise RuntimeError('cannot build ' + head)
+        return self.generation + b' wimdo of ' + head.encode(), self.generation + b' wismt of ' + head.encode(), 'stand-in'
+
+    def fit_manifest(self, name, wimdo_path, wismt_path):
+        if name == self.fail_manifest_of:
+            raise RuntimeError('cannot read ' + name)
+        return [mesh_line(head=name, tag='U1')]
+
+    def write(self):
+        donors = {h: h for h in bm.HEADS}   # the stand-in build_head takes the head's name where the tool passes its model
+        with contextlib.redirect_stdout(io.StringIO()):
+            bm.write_mod(str(self.folder), self.HEADS, donors, bm.DONORS_UPPER[:1], (), bm.Placement())
+
+    def head_files(self):
+        return sorted(p.name for p in (self.folder / 'romfs' / 'chr' / 'fc').iterdir())
+
+    def test_a_finished_run_has_every_head_and_a_manifest_that_lists_them(self):
+        self.write()
+        self.assertEqual(self.head_files(), sorted('%s.%s' % (h, e) for h in self.HEADS for e in ('wimdo', 'wismt')))
+        m = bm.parse_manifest(self.manifest.read_text())
+        self.assertEqual([x['head'] for x in m['meshes']], list(self.HEADS))
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
+
+    def test_a_failure_after_the_heads_leaves_no_manifest(self):
+        self.fail_manifest_of = self.HEADS[-1]
+        with self.assertRaisesRegex(RuntimeError, 'cannot read'):
+            self.write()
+        self.assertEqual(len(self.head_files()), 2 * len(self.HEADS))
+        self.assertFalse(self.manifest.exists())
+
+    def test_a_failure_while_writing_the_manifest_leaves_neither_it_nor_a_temporary_file(self):
+        with mock.patch.object(bm, 'manifest_text', side_effect=RuntimeError('disk full')):
+            with self.assertRaisesRegex(RuntimeError, 'disk full'):
+                self.write()
+        self.assertFalse(self.manifest.exists())
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['romfs'])
+
+    def test_a_failing_rerun_does_not_leave_the_old_manifest_next_to_new_heads(self):
+        self.write()
+        self.assertTrue(self.manifest.exists())
+        self.generation, self.fail_head = b'second', self.HEADS[1]
+        with self.assertRaisesRegex(RuntimeError, 'cannot build'):
+            self.write()
+        self.assertFalse(self.manifest.exists())
+        first = (self.folder / 'romfs' / 'chr' / 'fc' / (self.HEADS[0] + '.wimdo')).read_bytes()
+        self.assertTrue(first.startswith(b'second'))
+
+    def test_a_rerun_that_fails_on_its_first_head_removes_the_old_manifest_too(self):
+        self.write()
+        self.fail_head = self.HEADS[0]
+        with self.assertRaises(RuntimeError):
+            self.write()
+        self.assertFalse(self.manifest.exists())
+
+    def test_a_good_rerun_replaces_the_manifest(self):
+        self.write()
+        self.generation = b'second'
+        self.write()
+        self.assertEqual([x['head'] for x in bm.parse_manifest(self.manifest.read_text())['meshes']], list(self.HEADS))
+        self.assertTrue((self.folder / 'romfs' / 'chr' / 'fc' / (self.HEADS[2] + '.wismt')).read_bytes().startswith(b'second'))
+
+
 class Command(unittest.TestCase):
     def run_main(self, *argv):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
@@ -313,6 +396,8 @@ class Command(unittest.TestCase):
         self.assertIn('mods/beards', note)
         self.assertIn('not switched on', note)
         self.assertIn('romfs-enabled.txt', note)
+        self.assertIn('--avatar-hair-hook', note)
+        self.assertIn('ignores the heads', note)
 
     def test_a_file_that_is_not_a_model_is_named(self):
         with self.assertRaisesRegex(SystemExit, r'fc111002\.wimdo is not a version 10040 model'):
