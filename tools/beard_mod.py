@@ -98,6 +98,12 @@ class Archive:
 
 # ---- head model files -----------------------------------------------------------------------------------------------------------------------
 
+def require(ok, what):
+    """Stops with `what` when a game file is not laid out the way this tool reads it. (An assert statement would vanish under python -O.)"""
+    if not ok:
+        raise SystemExit('unexpected game file: ' + what)
+
+
 def u32(b, o):
     return struct.unpack_from('<I', b, o)[0]
 
@@ -413,7 +419,7 @@ def uv_transfer(src, mesh, dy=0.0):
     """A function (x, y, z) -> texture coordinate: the coordinate of the nearest point of the draw `mesh` of head `src` (its triangles' coordinates blended by
     where the nearest point lies), for a point shifted by dy in height. The points of another head's shape get the texture layout of a shape that sits where they do."""
     vb, ib = src.vbs[src.meshes[mesh][2]], src.ibs[src.meshes[mesh][3]]
-    assert vb['attrs'][2] == (5, 8)
+    require(vb['attrs'][2] == (5, 8), 'the vertices of the mesh to take texture coordinates from have no 2 float texture coordinate as their third attribute')
     idx = struct.unpack_from('<%dH' % ib['count'], src.vd, ib['off'])
     pos = {k: struct.unpack_from('<3f', src.vd, vb['off'] + k * vb['stride']) for k in set(idx)}
     uv = {k: struct.unpack_from('<2f', src.vd, vb['off'] + k * vb['stride'] + 16) for k in set(idx)}
@@ -673,13 +679,13 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
         used = sorted(set(idx))
         local = {o: n for n, o in enumerate(used)}
         verts = bytearray()
+        require(vb['attrs'][0] == (0, 12) and vb['attrs'][1] == (3, 4), 'the vertices of a facial hair mesh do not start with a position and a weight index')
+        require(not P.get('uv_const') or vb['attrs'][2] == (5, 8), 'the vertices of a facial hair mesh have no 2 float texture coordinate as their third attribute')
         for k in used:
             v = bytearray(raw_verts[k])
-            assert vb['attrs'][0] == (0, 12) and vb['attrs'][1] == (3, 4)   # position, then the weight index
             put32(v, 12, weight(D, bone_map, slot, u32(v, 12)))
             struct.pack_into('<3f', v, 0, *wrapped[k])
             if P.get('uv_const'):
-                assert vb['attrs'][2] == (5, 8)
                 struct.pack_into('<2f', v, 16, *P['uv_const'](struct.unpack_from('<3f', raw_verts[k], 0)))
             verts += v
         aoff = place(b''.join(struct.pack('<HH', t, s) for t, s in vb['attrs']))
@@ -718,10 +724,10 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
     for at, data in writes:
         vd[at:at + len(data)] = data
     hdr_end = 0x30 + 24 * len(R.vbs) + 12 * len(R.ibs)
-    assert not any(vd[hdr_end:0x1000])
+    require(not any(vd[hdr_end:0x1000]), 'the vertex stream does not have free space after its header')
     vbo = align(hdr_end, 16)
     ibo = align(vbo + 24 * len(vb_desc), 16)
-    assert ibo + 12 * len(ib_desc) <= 0x1000
+    require(ibo + 12 * len(ib_desc) <= 0x1000, 'the buffer descriptions of the extended model do not fit in the vertex stream header')
     for i, t in enumerate(vb_desc):
         struct.pack_into('<6I', vd, vbo + 24 * i, *t)
     for i, t in enumerate(ib_desc):
@@ -749,7 +755,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
         old += struct.pack('<16I', *raw)
     put32(w, R.model_at, alloc(bytes(old)) - m)
     put32(w, R.model_at + 4, len(old) // 64)
-    assert u32(w, m + 92) == len(R.ibs)   # the game sizes its per-index-buffer arrays by this word
+    require(u32(w, m + 92) == len(R.ibs), 'the model\'s index buffer count word does not match its index buffers')   # the game sizes its per-index-buffer arrays by this word
     put32(w, m + 92, len(ib_desc))
 
     # the textures of other heads that the added materials use: each donor's small Mibl goes to the end of the low-resolution region, and the texture
@@ -769,7 +775,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
             e = struct.unpack_from('<4I', blk, lt_p + off + 16 * i)
             lows.append([e[0], e[1], e[2], cstr(blk, lt_p + e[3])])
         low_start, low_size = entries[2][0], entries[2][1]
-        assert len(vd) == low_start + low_size, 'the low-resolution textures are not at the end of the stream'
+        require(len(vd) == low_start + low_size, 'the low-resolution textures are not at the end of the stream')
         for D, k in add_tex:
             dsb, dh = D.streaming, D.xbc_pos - 0x10
             dblk = bytes(D.w[dsb:dsb + dh])
@@ -778,7 +784,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
             name = cstr(dblk, d_lt + e[3])
             slot_start = e[2] + D.entries[2][0]
             data = D.vd[slot_start:slot_start + e[1]]
-            assert data[-4:] == b'LBIM', 'not a Mibl slot'
+            require(data[-4:] == b'LBIM', 'a texture slot of the donor is not a Mibl')
             lows.append([e[0], len(data), low_size, name])
             vd.extend(data)
             low_size += len(data)

@@ -3,15 +3,18 @@ game archive reader on a small archive the test builds itself.
 
 Run: python tests/beard_mod_test.py -v
 """
+import ast
 import builtins
 import contextlib
 import io
 import json
+import subprocess
 import struct
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -127,6 +130,37 @@ class CheckMod(unittest.TestCase):
     def test_a_manifest_without_meshes_fails(self):
         self.write('xcx-facial-hair-styles 1\nupper 1\nlower 1\n')
         self.assertEqual(self.check()[0], 1)
+
+
+class GameFileChecks(unittest.TestCase):
+    """What the tool needs of a game file is checked with real tests, not assert statements, which python -O removes."""
+
+    TOOLS = ROOT / 'tools'
+
+    def donor_with_attributes(self, attrs):
+        return SimpleNamespace(meshes=[(0, 0, 0, 0)], vbs=[dict(attrs=attrs)], ibs=[dict()])
+
+    def test_require_passes_and_stops(self):
+        bm.require(True, 'never shown')
+        with self.assertRaisesRegex(SystemExit, 'unexpected game file: the stream is cut'):
+            bm.require(False, 'the stream is cut')
+
+    def test_a_donor_without_texture_coordinates_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, 'no 2 float texture coordinate'):
+            bm.uv_transfer(self.donor_with_attributes([(0, 12), (3, 4), (6, 8)]), 0)
+
+    def test_the_same_refusal_holds_under_python_O(self):
+        code = ('from types import SimpleNamespace as N\nimport beard_mod\n'
+                'try:\n    beard_mod.uv_transfer(N(meshes=[(0, 0, 0, 0)], vbs=[dict(attrs=[(0, 12), (3, 4), (6, 8)])], ibs=[dict()]), 0)\n'
+                'except SystemExit as e:\n    raise SystemExit(0 if "texture coordinate" in str(e) else "wrong message: %s" % e)\n'
+                'raise SystemExit("accepted")\n')
+        result = subprocess.run([sys.executable, '-O', '-c', code], cwd=self.TOOLS, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+
+    def test_the_tool_has_no_assert_statements(self):
+        for name in ('beard_mod.py', 'beard_manifest.py'):
+            tree = ast.parse((self.TOOLS / name).read_text(encoding='utf-8'))
+            self.assertEqual([n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)], [], name)
 
 
 class Environment(unittest.TestCase):
