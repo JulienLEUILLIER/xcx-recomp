@@ -1,10 +1,10 @@
-"""Verified XCX DE 2.0.0 hook points of the native Online screens, for Lua mods (docs/mods/05-native-ui-hooks.md).
+"""Verified XCX DE 2.0.0 hook points of the native Online screens.
 
 Each hook is one guest function entry that the generator starts with `if (rt_native_ui_hook(id, c)) return;`. The
 runtime (runtime/native_ui_adapter.c) answers a hook only when its caller is the one guarded call (`caller`, the return
-address of that call) and a mod registered the matching feature, so a hook never changes any other use of the same
-function. Every hooked entry and every guarded call is checked against its original instruction word; another build
-gets no hook.
+address of that call) and the Online mode in effect asks for it (Co-op or Hybrid, see docs/sim-online/coop.md), so a
+hook never changes any other use of the same function. Every hooked entry and every guarded call is checked against
+its original instruction word; another build gets no hook.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
