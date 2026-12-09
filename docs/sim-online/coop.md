@@ -18,9 +18,9 @@ One row in the F1 menu, **Game > Online > Online mode**, read at start:
 | Co-op | the options the co-op add-on registered served by it, the rest the game's |
 | Hybrid | the options the add-on registered served by it, Connect to Server and Join Your Division simulated, the rest the game's |
 
-In Co-op and Hybrid the connect entry of the Online menu can be chosen before the story allows it. The hook of #419
-(`recomp/native_ui.py`, id 0) answers the story question of the entry's enabled check with yes, from that one call
-site and only while `online_mode()` is Co-op or Hybrid. In Off and Simulated, and in Co-op or Hybrid without an add-on
+In Co-op and Hybrid the connect entry of the Online menu can be chosen before the story allows it. The entry hook in
+`recomp/native_ui.py` answers the story question of the entry's enabled check with yes, from that one call site and
+only in a run started in Co-op or Hybrid. In Off and Simulated, and in Co-op or Hybrid without an add-on
 (`online_mode()` is Simulated then), the game keeps its story gate. Nothing is written to the save. In Hybrid that
 also opens the `connect` option, which stays simulated online's.
 
