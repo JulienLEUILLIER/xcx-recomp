@@ -128,8 +128,8 @@ table, the same clash rules and the same log once something hooks them.
 - **Other checks.** A hook on another check asks the table the same way, at its entry: `session_answer_call(c, check)`
   gives `SESSION_UP`, `SESSION_DOWN`, or `SESSION_KEEP` for the game's own answer (always while no add-on's session is
   on), and logs each caller once per owner and answer it gets. The session test's hook is its first user; this is also
-  the call the connect and session hooks of jmars125/xcx-recomp#419 and #422 can make for their checks (`main+0xc8960`,
-  `main+0xc8908`, `main+0x4e3ae4`), so their per-caller answers and the session test's share one table and one log. No
+  the call the screen hooks of the later pieces can make for their checks (`main+0xc8960`, `main+0xc8908`,
+  `main+0x4e3ae4`), so their per-caller answers and the session test's share one table and one log. No
   rows for those checks come with this: they come with the hooks that ask.
 - **Rows.** An owner registers once by name and adds rows, each keyed by the check and by the caller's return address as
   an offset in `main`, with an answer: `SESSION_UP`, `SESSION_DOWN` or `SESSION_KEEP` (the game's own answer, which with
@@ -295,7 +295,7 @@ sits on a hooked function's first instruction or on one of the instruction words
 some of the same functions, so its sites sit inside them: the hook at the entry runs first, and our patch answers only
 when the hook doesn't. Two sites are there for this: the squad screen's idle "online available?" (its call to the
 manager, main+0xc8880) and the online manager's "logged in" (one instruction in, after the frame push, main+0x4e3ae8).
-The connect entry's story check (#419) is not one of them: simulated online patches nothing at it.
+The connect entry's story check is not one of them: simulated online patches nothing at it.
 
 `tests/sim_online_hooks_test.py` keeps it that way. It checks the union of two lists: the hook catalog in
 `recomp/native_ui.py` when that file is in the tree, and a built-in list, the hook entries and checked words as #142 had
