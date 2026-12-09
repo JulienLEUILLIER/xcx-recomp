@@ -136,8 +136,15 @@ static int has_ext(const VkExtensionProperties *have, uint32_t n, const char *na
     return 0;
 }
 
+static int lib_ready(void);
+
+// The library is loaded here, at device creation, as vk_dlss.c dlss_device_exts loads the NGX core: without it no
+// extension is added and ffx_device_features links nothing, so upscaler = fsr4 without the library makes the same
+// device as upscaler = fsr. A GPU with the library but without FSR 4 still gets them: which versions the library
+// offers can only be asked of a device (ffx_init).
 static void ffx_device_exts(const VkExtensionProperties *have, uint32_t nhave, const char **ext, uint32_t *n,
                             uint32_t max) {
+    if (!lib_ready()) return;
     for (size_t i = 0; i < sizeof k_exts / sizeof *k_exts; i++) {
         int listed = 0;
         for (uint32_t k = 0; k < *n; k++) listed |= !strcmp(ext[k], k_exts[i]);
@@ -149,6 +156,7 @@ static void ffx_device_exts(const VkExtensionProperties *have, uint32_t nhave, c
 // one linked never keeps a pNext into the previous device's chain, nor a feature of a GPU it was made for before.
 static void ffx_device_features(const VkExtensionProperties *have, uint32_t nhave, void ***tail) {
     memset(&F, 0, sizeof F);
+    if (!lib_ready()) return;   // (loaded or found missing by ffx_device_exts, just before on the same device)
 #define LINK(s, name, stype) \
     if (has_ext(have, nhave, name)) { F.s.sType = stype; **tail = &F.s; *tail = &F.s.pNext; }
     LINK(coop, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR)
@@ -227,6 +235,14 @@ static int lib_load(void) {
     return 1;
 }
 
+// The library, loaded once for the device hooks and ffx_init and kept across vk_shutdown and vk_init. One that is
+// missing or lacks an entry point is not looked for again.
+static int lib_ready(void) {
+    static int missing;
+    if (!X.lib && !missing) missing = !lib_load();
+    return X.lib != NULL;
+}
+
 // "4.1.2" or "4.1.2 *" (a newer one the AMD driver offers) or "4.1.2 (fsr4up-vk)": major.minor.patch packed for order
 static uint32_t version_key(const char *name) {
     unsigned a = 0, b = 0, c = 0;
@@ -235,7 +251,8 @@ static uint32_t version_key(const char *name) {
 }
 
 static void ffx_init(void) {
-    if (!lib_load()) return;
+    X.available = 0;
+    if (!lib_ready()) return;   // loaded by ffx_device_exts at device creation
     const VkCtx *c = vk_ctx();
     X.dev = (FxVkDevice){c->device, c->phys, vkGetDeviceProcAddr};
     X.debug = rt_knob("FFX_DEBUG", "0");
