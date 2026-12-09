@@ -297,9 +297,10 @@ when the hook doesn't. Two sites are there for this: the squad screen's idle "on
 manager, main+0xc8880) and the online manager's "logged in" (one instruction in, after the frame push, main+0x4e3ae8).
 The connect entry's story check (#419) is not one of them: simulated online patches nothing at it.
 
-`tests/sim_online_hooks_test.py` keeps it that way. It reads the hook catalog from `recomp/native_ui.py` (#419) when
-that file is in the tree; otherwise it uses a built-in list, the hook entries and checked words as #142 had them. It
-fails when a `sim_online` site is a hooked entry or a checked word.
+`tests/sim_online_hooks_test.py` keeps it that way. It checks the union of two lists: the hook catalog in
+`recomp/native_ui.py` when that file is in the tree, and a built-in list, the hook entries and checked words as #142 had
+them. The built-in list stays until every hook of the later pieces is in `native_ui.py`, so the sites of hooks that are
+not in the tree yet stay guarded. It fails when a `sim_online` site is a hooked entry or a checked word of either list.
 
 It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow five rows of the
 game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec` and `0x12f1`, and the notice table

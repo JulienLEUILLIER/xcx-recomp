@@ -4,8 +4,10 @@ jmars125/xcx-recomp#419-#422 (Lua mod hooks for the game's Online screens, split
 main-module functions with checked hooks, and their generator stops when a code patch sits on a hooked function's first
 instruction or on one of the call sites they check. Simulated online patches some of the same functions
 (recomp/patches-upd.txt, set sim_online), so its sites go one instruction in: the hook runs first and our patch answers
-when it doesn't (docs/sim-online/hooks.md). This check keeps it that way. Once recomp/native_ui.py exists in this tree
-it reads the hooks from there; until then it uses the entries and call-site words as #142 had them on 2026-11-22.
+when it doesn't (docs/sim-online/hooks.md). This check keeps it that way. It checks the union of two lists: the entries
+and call-site words as #142 had them on 2026-11-22 (ENTRIES and WORDS below), and the hooks in recomp/native_ui.py when
+that file is in the tree. The first list stays until all the hooks of the later pieces are in native_ui.py, so the sites
+of hooks that are not in this tree yet stay guarded.
 
 Second check: the text rows. #420 borrows a few rows of the game's text in memory (spare rows of the main message
 table, the offline toast's row of the notice table: runtime/message_text.h there), and simulated online rewrites a few
@@ -23,7 +25,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# #142's hook entries and the instruction words it checks (main-relative offsets), until #419's catalog is in the tree.
+# #142's hook entries and the instruction words it checks (main-relative offsets): the guard for hooks whose pieces are not in
+# recomp/native_ui.py yet. Kept next to native_ui.py's own list; the check takes the union.
 ENTRIES = (0xc89f0, 0x4e3ae4, 0x54ace0, 0xc8860, 0x717460, 0x716370, 0x9262a0, 0xc8960, 0x715e84, 0x8f0218, 0xc8908)
 WORDS = (0xc89f0, 0x4e3ae4, 0x54ace0, 0xc8860, 0x717460, 0x40b93c, 0x55faf4, 0x716370, 0x8383e4, 0x78b8e0, 0x78bab0,
          0x716328, 0x716334, 0x716318, 0x7174a0, 0x9262a0, 0x716cb4, 0xc8960, 0x715e84, 0x8f0218, 0x715c80, 0x715ca0,
@@ -70,13 +73,17 @@ def text_lines():
 
 
 def hooks():
+    """The hook entries and checked words: the list above, plus recomp/native_ui.py's own when it is in the tree."""
     path = ROOT / 'recomp' / 'native_ui.py'
     if not path.exists():
         return ENTRIES, WORDS, 'the list as of #142 on 2026-11-22'
     spec = importlib.util.spec_from_file_location('native_ui', path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return tuple(e for _, _, e, _ in mod.HOOKS), tuple(mod.WORDS), str(path.relative_to(ROOT))
+    entries = set(ENTRIES) | {e for _, _, e, _ in mod.HOOKS}
+    words = set(WORDS) | set(mod.WORDS)
+    return tuple(sorted(entries)), tuple(sorted(words)), 'the list as of #142 on 2026-11-22 and ' + \
+        str(path.relative_to(ROOT))
 
 
 def sites(set_name):
