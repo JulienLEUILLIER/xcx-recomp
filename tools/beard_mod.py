@@ -837,6 +837,7 @@ FULL_BEARD = 'fc181030'
 FULL_BEARD_TEXTURE = 'fc131002'
 # the heads of the male faces 0 to 6
 HEADS = ('fc111002', 'fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003')
+ANCHOR_HEAD = 'fc111002'   # the runtime looks for the manifest beside this head's file (runtime/avatar_beard.c, MANIFEST_HEAD), so every mod has this head
 BONE = {'U': 'JU_head', 'D': 'FC_jaw'}
 
 
@@ -1190,6 +1191,8 @@ def main(argv=None):
     unknown = [h for h in heads if h not in HEADS]
     if unknown or not heads:
         ap.error('--heads takes some of: %s (got %s)' % (', '.join(HEADS), args.heads or 'nothing'))
+    if ANCHOR_HEAD not in heads:
+        ap.error('--heads must include %s: the game finds the manifest beside chr/fc/%s.wimdo, so a mod without that head is not seen (got %s)' % (ANCHOR_HEAD, ANCHOR_HEAD, ','.join(heads)))
     check_environment(cfg.smooth > 0)
     arc = Archive(args.romfs)
 

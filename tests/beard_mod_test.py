@@ -386,6 +386,15 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn('--heads takes some of', err)
 
+    def test_heads_without_the_one_that_locates_the_manifest_are_refused_before_any_file_is_read(self):
+        self.assertIn(bm.ANCHOR_HEAD, bm.HEADS)
+        for heads in ('fc121001', 'fc121001,fc131003', ','.join(bm.HEADS[1:])):
+            with self.subTest(heads=heads):
+                code, err = self.run_main('--romfs', 'nowhere', '--out', 'x', '--heads', heads)
+                self.assertEqual(code, 2)
+                self.assertIn('--heads must include fc111002', err)
+                self.assertIn('beside chr/fc/fc111002.wimdo', err)
+
     def test_no_style_at_all_is_refused(self):
         code, err = self.run_main('--romfs', 'a', '--out', 'b', '--upper', '-1', '--lower', '0')
         self.assertEqual(code, 2)
