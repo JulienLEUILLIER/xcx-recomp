@@ -84,12 +84,14 @@ what is in `mods/`:
   it runs.
 - What the game reads from a mod's own folder rather than from its `romfs/` goes to `mods/<id>/` with it, from beside
   the archive's `romfs/` folder (or from the top folder, for an archive without one): the mod's `mod.json`, which
-  names its regions, flags, rewards and rows ([mod-state.md](mod-state.md)), and its `cheats/` for the Cheats tab (a
-  cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`). The names match in
+  names its regions, flags, rewards and rows ([mod-state.md](mod-state.md)), its `cheats/` for the Cheats tab (a
+  cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`) and its `minimap/`
+  tiles for the field minimap ([regions.md](regions.md), "The minimap's picture"). The names match in
   any case and are installed as the game spells them. An archive with two `romfs/` folders has no one folder of the
-  mod, so nothing is taken from beside them. Releases up to 0.1.23, Setup and game alike, unpack only `romfs/`, so a
-  mod installed with them loses these files; the library's lists do not tell such zips apart. The list is `MOD_ROOT`
-  in `installer/mod_layout.py` and in `runtime/mod_library.c`; a new file the game reads there is one entry in each.
+  mod, so nothing is taken from beside them. The game's F1 Mods tab does the same for the zips it installs. Releases
+  up to 0.1.23, Setup and game alike, unpack only `romfs/`, so a mod installed with them loses these files; the
+  library's lists do not tell such zips apart. The list is `MOD_ROOT` in `installer/mod_layout.py` and in
+  `runtime/mod_zip.h`; a new file the game reads there is one entry in each.
 - Some sites let people download only from the mod's own page (Nexus Mods). The library lists such a mod with
   `"download": "manual"`, the file's page, its name, size and SHA-256. **Install** then explains that, opens the page
   in the browser on request and asks for the downloaded file; the manager checks it against the library like a
@@ -146,14 +148,14 @@ what is in `mods/`:
   either manager lists the mods: a folder named after the mod (`Unburger Patch` becomes `unburger-patch`), the Switch
   SD card layout (`atmosphere/contents/0100453019AA8000/romfs`, `contents/<title id>/romfs`, `<title id>/romfs`), a
   bare `romfs/` (those three become `romfs-mod`, `romfs-mod-2` ...) and `romfs/mod/`. It starts off. What sat beside
-  the `romfs` folder from `MOD_ROOT` (`mod.json`, `cheats/`, in any case) moves to `mods/<id>/` first, never over a
-  name already there; when that fails, the `romfs` folder stays where it was (a folder named after the mod also keeps
-  its name), the line says so, and the next listing tries again. A mod already in `mods/<id>/romfs/` is left as it is,
-  so there the names must be spelled as the game opens them on Linux; a mod an older Setup or game moved keeps its
+  the `romfs` folder from `MOD_ROOT` (`mod.json`, `cheats/`, `minimap/`, in any case) moves to `mods/<id>/` first, never
+  over a name already there; when that fails, the `romfs` folder stays where it was (a folder named after the mod also
+  keeps its name), the line says so, and the next listing tries again. A mod already in `mods/<id>/romfs/` is left as it
+  is, so there the names must be spelled as the game opens them on Linux; a mod an older Setup or game moved keeps its
   `mod.json` where that left it (`mods/<id>/<folder>/mod.json`): move it up by hand. A folder neither manager can use
-  (no `romfs` folder, two of them, another game's title ID, a Lua mod with a folder name that is not an id, a zip)
-  gets a line saying why, in the F1 Mods tab and in Setup's Mods window. `installer/mods.py` and
-  `runtime/mod_library.c` both carry these rules (`normalise`); `tests/mods_manager_test.py` checks they agree.
+  (no `romfs` folder, two of them, another game's title ID, a Lua mod with a folder name that is not an id, a zip) gets
+  a line saying why, in the F1 Mods tab and in Setup's Mods window. `installer/mods.py` and `runtime/mod_library.c` both
+  carry these rules (`normalise`); `tests/mods_manager_test.py` checks they agree.
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
   to the top, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) that several
   of them have are merged instead (`runtime/bdat_merge.c`), table by table and row by row against the game's own
@@ -178,8 +180,9 @@ and rows in the survey panels: [regions.md](regions.md). A file of the game's ar
 can ship as a patch of the game's copy instead of the whole file: [file-patches.md](file-patches.md).
 
 The game's F1 menu has the same manager on its **Mods** tab (`runtime/mod_library.c`: WinHTTP downloads on Windows,
-curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout, except that it unpacks only an
-archive's `romfs/` and leaves out what `MOD_ROOT` keeps beside it. Both write
+curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout, `MOD_ROOT` included, except
+that it reads every name as UTF-8 and refuses one that is not (Setup reads a name without the zip's UTF-8 flag as
+CP437), refuses a path of 1024 bytes or more than 128 parts, and compares case in ASCII only. Both write
 `mods/<id>/library.ini` (name, author, version, kind; a part also group and group_name), so each sees the other's
 installs and updates. Its list holds 64 mods; past that, the tab says how many are not listed.
 

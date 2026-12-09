@@ -4,6 +4,8 @@
 //   mods/<id>/romfs/...      a game-file mod (runtime/romfs_mods.c), on when listed in romfs-enabled.txt
 //   mods/<id>/mod.ini ...    a Lua mod (runtime/mod_package.c), listed in catalog.txt, on when in enabled.txt
 //   mods/<id>/library.ini    name, author, version and kind of a mod either manager installed
+//   mods/<id>/mod.json       cheats/, minimap/: what the game reads from a mod's own folder (MOD_ROOT, mod_zip.h), from
+//                            beside the romfs folder of a zip, or of a mod unpacked by hand
 //   mods/<anything else>     a mod unpacked there by hand, moved to mods/<id>/romfs when the library is read (normalise)
 //
 // Jobs run one at a time on a thread of their own: the index download, an install (download, size and SHA-256
@@ -544,11 +546,6 @@ static int has_cheats(const char *top) {
     }
     return 0;
 }
-
-// What the game reads from a mod's own folder, mods/<id>/, beside romfs/: a file, or a folder (ending in '/').
-// installer/mod_layout.py MOD_ROOT is the same list; Setup takes these from beside an archive's romfs folder too.
-static const char *const MOD_ROOT[] = {"mod.json",    // its names for data tables (mod_state.c, mod_manifest_read)
-                                       "cheats/"};    // its Atmosphere cheat files (cheats.c, load_mod)
 
 // The name in a folder of one MOD_ROOT entry: the exact spelling if it is there, else the first (sorted) in any case.
 typedef struct { const char *want; size_t len; int exact; char name[260]; } RootFind;

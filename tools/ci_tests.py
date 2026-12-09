@@ -87,7 +87,8 @@ LEFT_OUT = [
     ('tests/cfg_rows_test.py, changelog_test.py, dev_build_test.py, emit_cache_test.py, release_tools_test.py, '
      'run_game_test.py, test_hooks_gate_test.py', BOTH, 'run by Content guard'),
     ('tests/hook_sites_test.py, mod_state_test.py, cheats_state_test.py, cheats_registers_test.py, '
-     'region_layout_test.py, region_sets_test.py, region_order_test.py, minimap_tiles_test.py', BOTH,
+     'region_layout_test.py, region_sets_test.py, region_order_test.py, minimap_tiles_test.py, '
+     'mod_zip_test.py', BOTH,
      'run by Mod manager tests'),
     ('tests/shader_census_test.py', BOTH, 'run by Shader census tests (it needs lz4)'),
     ('tests/map_overlay_test.py', BOTH, 'run by Map pieces tests'),
