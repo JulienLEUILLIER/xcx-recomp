@@ -18,6 +18,12 @@ One row in the F1 menu, **Game > Online > Online mode**, read at start:
 | Co-op | the options the co-op add-on registered served by it, the rest the game's |
 | Hybrid | the options the add-on registered served by it, Connect to Server and Join Your Division simulated, the rest the game's |
 
+In Co-op and Hybrid the connect entry of the Online menu can be chosen before the story allows it. The entry hook in
+`recomp/native_ui.py` answers the story question of the entry's enabled check with yes, from that one call site and
+only in a run started in Co-op or Hybrid. In Off and Simulated, and in Co-op or Hybrid without an add-on
+(`online_mode()` is Simulated then), the game keeps its story gate. Nothing is written to the save. In Hybrid that
+also opens the `connect` option, which stays simulated online's.
+
 To pick a mode for testing:
 
 - `xcx.ini`, section `[game]`: `online_mode = off | simulated | coop | hybrid` (unset or another value: Off,
@@ -122,8 +128,8 @@ table, the same clash rules and the same log once something hooks them.
 - **Other checks.** A hook on another check asks the table the same way, at its entry: `session_answer_call(c, check)`
   gives `SESSION_UP`, `SESSION_DOWN`, or `SESSION_KEEP` for the game's own answer (always while no add-on's session is
   on), and logs each caller once per owner and answer it gets. The session test's hook is its first user; this is also
-  the call the connect and session hooks of jmars125/xcx-recomp#419 and #422 can make for their checks (`main+0xc8960`,
-  `main+0xc8908`, `main+0x4e3ae4`), so their per-caller answers and the session test's share one table and one log. No
+  the call the screen hooks of the later pieces can make for their checks (`main+0xc8960`, `main+0xc8908`,
+  `main+0x4e3ae4`), so their per-caller answers and the session test's share one table and one log. No
   rows for those checks come with this: they come with the hooks that ask.
 - **Rows.** An owner registers once by name and adds rows, each keyed by the check and by the caller's return address as
   an offset in `main`, with an answer: `SESSION_UP`, `SESSION_DOWN` or `SESSION_KEEP` (the game's own answer, which with
@@ -289,10 +295,12 @@ sits on a hooked function's first instruction or on one of the instruction words
 some of the same functions, so its sites sit inside them: the hook at the entry runs first, and our patch answers only
 when the hook doesn't. Two sites are there for this: the squad screen's idle "online available?" (its call to the
 manager, main+0xc8880) and the online manager's "logged in" (one instruction in, after the frame push, main+0x4e3ae8).
+The connect entry's story check is not one of them: simulated online patches nothing at it.
 
-`tests/sim_online_hooks_test.py` keeps it that way. It reads the hook catalog from `recomp/native_ui.py` (#419) when
-that file is in the tree; otherwise it uses a built-in list, the hook entries and checked words as #142 had them. It
-fails when a `sim_online` site is a hooked entry or a checked word.
+`tests/sim_online_hooks_test.py` keeps it that way. It checks the union of two lists: the hook catalog in
+`recomp/native_ui.py` when that file is in the tree, and a built-in list, the hook entries and checked words as #142 had
+them. The built-in list stays until every hook of the later pieces is in `native_ui.py`, so the sites of hooks that are
+not in the tree yet stay guarded. It fails when a `sim_online` site is a hooked entry or a checked word of either list.
 
 It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow five rows of the
 game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec` and `0x12f1`, and the notice table

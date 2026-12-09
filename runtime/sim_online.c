@@ -62,8 +62,8 @@ static void log_call(int slot, const char *what, Cpu *c) {
 
 // main+0x4e3ae4 (online manager, logged in): network up, client library connected, game session ready. The site is
 // the function's second instruction (main+0x4e3ae8), after its frame push (stp x29, x30, [sp, #-0x20]!), so the
-// first instruction stays the game's: a checked entry hook there (jmars125/xcx-recomp#419 hooks this function) runs
-// first and this answers when it doesn't. The push only stored x29 and x30, so popping it is sp + 0x20.
+// first instruction stays the game's: a checked entry hook there (one of the screen hooks) runs first and this
+// answers when it doesn't. The push only stored x29 and x30, so popping it is sp + 0x20.
 static void sim_logged_in(Cpu *c) {
     c->sp += 0x20;
     int ours = sim_owns(OPT_CONNECT);

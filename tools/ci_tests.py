@@ -54,6 +54,7 @@ TESTS = [
     (['tests/providers/check.py'], LINUX, [r'native release gate'], 'native mod providers and their loader'),
     (['tests/actions/check.py'], LINUX, [r'native release gate'], 'the mod service ABI and Lua dispatch'),
     (['tests/menu/check.py'], BOTH, [], 'Lua menu registration'),
+    (['tests/native_ui/check.py'], BOTH, [], 'the native Online screen hook: its answer in each Online mode'),
     (['tests/menu/check_docs.py'], BOTH, [], "the mod author guides' links and example"),
     (['tests/menu/test_validation.py', '-v'], BOTH, [], 'menu validation rejections'),
     (['tests/menu/load_menu_check.py'], LINUX, [], "the Load menu hooks on synthetic memory (it maps memory at the "
