@@ -1120,20 +1120,31 @@ def finish_note(out):
             'The mod needs a build lifted with --avatar-hair-hook; without it the game ignores the heads (the runtime guard drops them).' % out)
 
 
+def write_manifest(folder, text):
+    """Replaces the manifest of the mod folder with `text` in one step: a temporary file in the same folder takes its place, so a reader sees the old
+    text or the new one and never half of it."""
+    fd, temp = tempfile.mkstemp(dir=folder, prefix=MANIFEST_NAME + '.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        os.replace(temp, os.path.join(folder, MANIFEST_NAME))
+    except BaseException:
+        if os.path.exists(temp):
+            os.remove(temp)
+        raise
+
+
 def write_mod(folder, heads, donors, upper, lower, cfg):
     """Writes the head files and then the manifest into the mod folder.
 
-    The runtime takes the manifest as the sign of a finished mod, so no run may leave one next to heads it did not describe: the old manifest
-    is removed before the first head is written, and the new one is written last, to a temporary file in the same folder that replaces it in one
-    step. A run that fails or is interrupted leaves heads and no manifest.
+    The runtime knows a facial hair mod by its manifest and reads the styles from it, so the folder has one at every moment and it never describes
+    heads that are not there. The first thing written is a manifest of a mod without styles (upper 0, lower 0), which replaces any old one before the
+    first head changes; the manifest of the finished mod replaces that one last. A run that fails or is interrupted leaves heads and the manifest
+    without styles: the game shows its own grids.
     """
-    manifest = os.path.join(folder, MANIFEST_NAME)
     out = os.path.join(folder, 'romfs', 'chr', 'fc')
     os.makedirs(out, exist_ok=True)
-    try:
-        os.remove(manifest)
-    except FileNotFoundError:
-        pass
+    write_manifest(folder, manifest_text((), (), []))
     for name in heads:
         wimdo, wismt, what = build_head(donors[name], donors, upper, lower, cfg)
         with open(os.path.join(out, name + '.wimdo'), 'wb') as f:
@@ -1142,15 +1153,7 @@ def write_mod(folder, heads, donors, upper, lower, cfg):
             f.write(wismt)
         print('%s: %s, %d + %d bytes' % (name, what, len(wimdo), len(wismt)))
     mesh_lines = [line for name in heads for line in fit_manifest(name, os.path.join(out, name + '.wimdo'), os.path.join(out, name + '.wismt'))]
-    fd, temp = tempfile.mkstemp(dir=folder, prefix=MANIFEST_NAME + '.', suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(manifest_text(upper, lower, mesh_lines))
-        os.replace(temp, manifest)
-    except BaseException:
-        if os.path.exists(temp):
-            os.remove(temp)
-        raise
+    write_manifest(folder, manifest_text(upper, lower, mesh_lines))
 
 
 def main(argv=None):

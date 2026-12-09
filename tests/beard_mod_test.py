@@ -263,8 +263,8 @@ class ArchiveReader(unittest.TestCase):
 
 
 class WriteMod(unittest.TestCase):
-    """The manifest is the sign of a finished mod, so it is written last and no failed run leaves one next to heads it does not describe.
-    build_head and fit_manifest read game models; the tests stand in for them."""
+    """The runtime knows a facial hair mod by its manifest, so the folder has one at every moment and it never describes heads that are not there:
+    a manifest without styles goes first, the finished one replaces it last. build_head and fit_manifest read game models; the tests stand in for them."""
 
     HEADS = bm.HEADS[:3]
 
@@ -276,12 +276,14 @@ class WriteMod(unittest.TestCase):
         self.generation = b'first'
         self.fail_head = None
         self.fail_manifest_of = None
+        self.seen = []   # the manifest's text each time a head is built
         for target, fake in (('build_head', self.build_head), ('fit_manifest', self.fit_manifest)):
             patcher = mock.patch.object(bm, target, fake)
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def build_head(self, head, donors, upper, lower, cfg):
+        self.seen.append(self.manifest.read_text() if self.manifest.exists() else None)
         if head == self.fail_head:
             raise RuntimeError('cannot build ' + head)
         return self.generation + b' wimdo of ' + head.encode(), self.generation + b' wismt of ' + head.encode(), 'stand-in'
@@ -299,43 +301,64 @@ class WriteMod(unittest.TestCase):
     def head_files(self):
         return sorted(p.name for p in (self.folder / 'romfs' / 'chr' / 'fc').iterdir())
 
+    def assert_no_styles(self):
+        """The manifest is there, says upper 0 and lower 0 and lists no mesh; the folder holds nothing else but the heads."""
+        self.assertEqual(bm.parse_manifest(self.manifest.read_text()), dict(version=1, upper=0, lower=0, meshes=[]))
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
+
     def test_a_finished_run_has_every_head_and_a_manifest_that_lists_them(self):
         self.write()
         self.assertEqual(self.head_files(), sorted('%s.%s' % (h, e) for h in self.HEADS for e in ('wimdo', 'wismt')))
         m = bm.parse_manifest(self.manifest.read_text())
+        self.assertEqual((m['upper'], m['lower']), (1, 0))
         self.assertEqual([x['head'] for x in m['meshes']], list(self.HEADS))
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
 
-    def test_a_failure_after_the_heads_leaves_no_manifest(self):
+    def test_a_manifest_without_styles_is_there_before_the_first_head_is_built(self):
+        self.write()
+        placeholder = bm.manifest_text((), (), [])
+        self.assertEqual(self.seen, [placeholder] * len(self.HEADS))
+        self.assertEqual(placeholder, 'xcx-facial-hair-styles 1\nupper 0\nlower 0\n')
+
+    def test_a_failure_after_the_heads_leaves_the_manifest_without_styles(self):
         self.fail_manifest_of = self.HEADS[-1]
         with self.assertRaisesRegex(RuntimeError, 'cannot read'):
             self.write()
         self.assertEqual(len(self.head_files()), 2 * len(self.HEADS))
-        self.assertFalse(self.manifest.exists())
+        self.assert_no_styles()
 
-    def test_a_failure_while_writing_the_manifest_leaves_neither_it_nor_a_temporary_file(self):
-        with mock.patch.object(bm, 'manifest_text', side_effect=RuntimeError('disk full')):
+    def test_a_failure_while_writing_the_final_manifest_leaves_the_placeholder_and_no_temporary_file(self):
+        real = bm.manifest_text
+        with mock.patch.object(bm, 'manifest_text', side_effect=[real((), (), []), RuntimeError('disk full')]):
             with self.assertRaisesRegex(RuntimeError, 'disk full'):
                 self.write()
-        self.assertFalse(self.manifest.exists())
-        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['romfs'])
+        self.assert_no_styles()
+
+    def test_a_failure_while_replacing_the_manifest_leaves_the_old_one(self):
+        self.write()
+        finished = self.manifest.read_text()
+        with mock.patch.object(bm.os, 'replace', side_effect=OSError('locked')):
+            with self.assertRaisesRegex(OSError, 'locked'):
+                bm.write_manifest(str(self.folder), 'something else\n')
+        self.assertEqual(self.manifest.read_text(), finished)
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
 
     def test_a_failing_rerun_does_not_leave_the_old_manifest_next_to_new_heads(self):
         self.write()
-        self.assertTrue(self.manifest.exists())
+        self.assertEqual(bm.parse_manifest(self.manifest.read_text())['upper'], 1)
         self.generation, self.fail_head = b'second', self.HEADS[1]
         with self.assertRaisesRegex(RuntimeError, 'cannot build'):
             self.write()
-        self.assertFalse(self.manifest.exists())
+        self.assert_no_styles()
         first = (self.folder / 'romfs' / 'chr' / 'fc' / (self.HEADS[0] + '.wimdo')).read_bytes()
         self.assertTrue(first.startswith(b'second'))
 
-    def test_a_rerun_that_fails_on_its_first_head_removes_the_old_manifest_too(self):
+    def test_a_rerun_that_fails_on_its_first_head_does_not_keep_the_old_manifest_either(self):
         self.write()
         self.fail_head = self.HEADS[0]
         with self.assertRaises(RuntimeError):
             self.write()
-        self.assertFalse(self.manifest.exists())
+        self.assert_no_styles()
 
     def test_a_good_rerun_replaces_the_manifest(self):
         self.write()
