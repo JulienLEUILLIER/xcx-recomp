@@ -410,7 +410,7 @@ static int menu_register(lua_State *L){
 
 // host.native_ui.report("ok" | "failed" [, text [, wait]]): the registered owner's answer to the native option it was asked to run (host
 // or join), shown by the game's own windows. The action's event carries `wait`, the number of the wait it answers; pass it back so a
-// late answer of an earlier attempt cannot settle a later one. Only a wait that is open takes an answer, and takes one. A failure may carry the text of the message window (1 to 75 printable ASCII
+// late answer of an earlier attempt cannot settle a later one. Without it the report returns false. Only a wait that is open takes an answer, and takes one. A failure may carry the text of the message window (1 to 75 printable ASCII
 // characters, a newline is allowed); without one the game's own failure text is shown. Returns true when accepted. Another
 // mod, or no registration, gets false.
 static int native_ui_report(lua_State *L){

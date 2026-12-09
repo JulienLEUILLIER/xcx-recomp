@@ -49,9 +49,8 @@ int mod_native_ui_has_action(unsigned option){
 }
 static atomic_uint answer;static char reported[MOD_NATIVE_TEXT_MAX+1];
 // One answer per wait. mod_native_ui_begin opens a wait with a new number; the lock is held for everything below. A report settles the
-// wait only while it is open and unanswered, and only when it names that wait's number (0 names the open one: the native add-on's
-// report carries no number, see host.h).
-static int takes_answer(unsigned wait){return wait_open&&(!wait||wait==wait_number)&&atomic_load(&answer)==MOD_NATIVE_PENDING;}
+// wait only while it is open and unanswered, and only when it names that wait's number. A report with wait 0 is refused.
+static int takes_answer(unsigned wait){return wait&&wait_open&&wait==wait_number&&atomic_load(&answer)==MOD_NATIVE_PENDING;}
 int mod_native_ui_text_valid(const char *text){return message_text_valid(text);}
 unsigned mod_native_ui_begin(void){
     lock();reported[0]=0;if(++wait_number==0)wait_number=1;wait_open=1;atomic_store(&answer,MOD_NATIVE_PENDING);unsigned n=wait_number;unlock();return n;
@@ -65,7 +64,6 @@ int mod_native_ui_report_message(const char *owner,unsigned wait,unsigned status
     unlock();
     return ok;
 }
-int mod_native_ui_report(const char *owner,unsigned status){return mod_native_ui_report_message(owner,0,status,NULL);}
 static char toast[MESSAGE_TOAST_MAX+1];
 int mod_native_ui_toast_valid(const char *text){return message_text_toast_valid(text);}
 int mod_native_ui_toast(const char *owner,const char *text){
@@ -127,5 +125,7 @@ int mod_native_ui_addon_report(unsigned wait,unsigned status,const char *text){
     unlock();
     return ok;
 }
-// host.h: a native add-on answers with its own OK and FAILED values, so it needs no mod_native_ui.h.
-int online_addon_report(int ok,const char *text){return mod_native_ui_addon_report(0,ok?MOD_NATIVE_OK:MOD_NATIVE_FAILED,text);}
+// host.h: a native add-on answers with its own OK and FAILED values, so it needs no mod_native_ui.h. online_addon_wait is the number of the
+// open wait; it is read inside create or join, which run right after the wait opens, on the same thread.
+unsigned online_addon_wait(void){lock();unsigned n=wait_open?wait_number:0;unlock();return n;}
+int online_addon_report(unsigned wait,int ok,const char *text){return mod_native_ui_addon_report(wait,ok?MOD_NATIVE_OK:MOD_NATIVE_FAILED,text);}

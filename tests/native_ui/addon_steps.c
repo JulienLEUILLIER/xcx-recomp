@@ -1,6 +1,6 @@
 // Test double for the Online routing (runtime/online_route.c) and the extra steps of the Lua driver that exercise the add-on
 // behind host.online.register_addon. online_addon_register records the struct it is given; no game, no Lua of its own.
-// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | oreport=<0|1>[:failure text] | atoast=<text> | wait=begin | wait=end | wait=result
+// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | oreport=<0|1>[:failure text] | areport0=<status> | oreport0=<0|1> | oreportold=<0|1> | atoast=<text> | wait=begin | wait=end | wait=result
 // ADDON_TEST_TAKEN=1 pretends another add-on registered first.
 #include "host.h"
 #include "mod_native_ui.h"
@@ -52,14 +52,24 @@ int addon_step(const char *arg) {
     if (!strncmp(arg, "areport=", 8)) {
         unsigned status = (unsigned)atoi(arg + 8);
         const char *colon = strchr(arg + 8, ':');
-        int r = mod_native_ui_addon_report(0, status, colon ? colon + 1 : NULL);
+        int r = mod_native_ui_addon_report(online_addon_wait(), status, colon ? colon + 1 : NULL);
         printf("areport %d result=%u\n", r, mod_native_ui_result());
         return 1;
     }
     if (!strncmp(arg, "oreport=", 8)) { // host.h's online_addon_report, as a native add-on calls it
         const char *colon = strchr(arg + 8, ':');
-        int r = online_addon_report(atoi(arg + 8), colon ? colon + 1 : NULL);
+        int r = online_addon_report(online_addon_wait(), atoi(arg + 8), colon ? colon + 1 : NULL);
         printf("oreport %d result=%u\n", r, mod_native_ui_result());
+        return 1;
+    }
+    if (!strncmp(arg, "oreport0=", 9) || !strncmp(arg, "areport0=", 9)) { // the number 0, which is always refused
+        int r = arg[0] == 'o' ? online_addon_report(0, atoi(arg + 9), NULL) : mod_native_ui_addon_report(0, (unsigned)atoi(arg + 9), NULL);
+        printf("%s %d result=%u\n", arg[0] == 'o' ? "oreport0" : "areport0", r, mod_native_ui_result());
+        return 1;
+    }
+    if (!strncmp(arg, "oreportold=", 11)) { // the number of the wait opened before the open one
+        int r = online_addon_report(online_addon_wait() - 1, atoi(arg + 11), NULL);
+        printf("oreportold %d result=%u\n", r, mod_native_ui_result());
         return 1;
     }
     if (!strncmp(arg, "wait=", 5)) { // the card hooks' answer wait: begin opens a new one with a number, end closes it

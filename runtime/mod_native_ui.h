@@ -27,12 +27,11 @@ int mod_native_ui_has_action(unsigned option);
 // a new wait replaces the one before), the mod answers with _report (only the registered owner may), and the UI thread reads the answer
 // with _result and closes the wait with _end (it returns the final answer, or MOD_NATIVE_PENDING when none came). A report is accepted
 // only while its wait is open and has no answer yet, so each wait takes one answer. `wait` in the report calls is the number _begin
-// returned, which the card's action carries (the Lua event's `wait`); 0 means "the open wait". A failure may carry the text of the
+// returned, which the card's action carries (the Lua event's `wait`); a report with wait 0 is refused. A failure may carry the text of the
 // message window to show (see runtime/message_text.h): 1 to MOD_NATIVE_TEXT_MAX characters, printable ASCII or a newline.
 enum { MOD_NATIVE_PENDING, MOD_NATIVE_OK, MOD_NATIVE_FAILED, MOD_NATIVE_TEXT_MAX = 75, MOD_NATIVE_TOAST_MAX = 46 };
 unsigned mod_native_ui_begin(void);
 unsigned mod_native_ui_end(void);
-int mod_native_ui_report(const char *owner, unsigned status); // for the open wait; 1 when accepted
 int mod_native_ui_report_message(const char *owner, unsigned wait, unsigned status, const char *text); // text only with FAILED, may be NULL
 int mod_native_ui_text_valid(const char *text);
 unsigned mod_native_ui_result(void);

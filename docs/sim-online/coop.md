@@ -265,9 +265,10 @@ What it does:
    stays the add-on's own). In #420 that buffer is dropped and `join` gets an empty string: the passcode is shown and
    typed with #421. `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
    0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
-   `online_addon_report(ok, text)` (`runtime/host.h`; `text` is the optional words of a failure window) and shows its own
-   toast with `online_addon_toast(text)`. The report is what ends the wait, and each wait takes one answer: a report with
-   no wait open, or a second one for the same wait, is refused. `online_ext_session(1)` is separate: it tells the game the
+   `online_addon_report(wait, ok, text)` (`runtime/host.h`; `wait` is the number `online_addon_wait()` returns inside
+   `create` or `join`, and `text` is the optional words of a failure window) and shows its own toast with
+   `online_addon_toast(text)`. The report is what ends the wait, and each wait takes one answer: a report with wait 0,
+   with a wait that is closed, or a second one for the same wait, is refused. `online_ext_session(1)` is separate: it tells the game the
    squad is up, and an add-on that only calls it gets the failure window after 20 seconds. A pending answer that does not
    come ends after 20 seconds as a failure, and the card hooks then call `leave` once, so the add-on drops the attempt
    and does not host a squad the game called failed. Only the card hooks call the handlers, so the routing doesn't

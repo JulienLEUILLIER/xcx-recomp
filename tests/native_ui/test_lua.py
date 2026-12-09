@@ -19,7 +19,7 @@ class Registration(unittest.TestCase):
                 (p / 'main.lua').write_text(
                     "return {init=function() host.settings.register{version=1,id='page',title='Page',fields={{id='flag',label='Flag',type='bool',default=false}},"
                     "actions={{id='host',label='Host'},{id='join',label='Join'}}};" + extra + " end,"
-                    "events={['host.started']=function() " + event + " end,['ui.action']=function(e) local ok;if e.wait then ok=host.native_ui.report('ok',nil,e.wait) end;host.ui.status('ran '..e.action..(e.text and (' with '..e.text) or '')..(e.wait and (' wait='..e.wait..' accepted='..tostring(ok)) or '')) end},shutdown=function() end}")
+                    "events={['host.started']=function() " + event + " end,['ui.action']=function(e) local ok;local bare=host.native_ui.report('ok');if e.wait then ok=host.native_ui.report('ok',nil,e.wait) end;host.ui.status('ran '..e.action..(e.text and (' with '..e.text) or '')..(e.wait and (' wait='..e.wait..' accepted='..tostring(ok)..' bare='..tostring(bare)) or '')) end},shutdown=function() end}")
             env = os.environ.copy()
             if unsupported: env['NATIVE_TEST_UNSUPPORTED'] = '1'
             if taken: env['ADDON_TEST_TAKEN'] = '1'
@@ -92,6 +92,12 @@ class Registration(unittest.TestCase):
         self.assertIn('text=ran host', out); self.assertNotIn('wait=', out)
         out = self.run_mod('assert(' + ADDON.replace('create="host"', 'friends="host",create="host"') + ')', steps=('close', 'wait=begin', 'addon=friends', 'pump=60', 'wait=result'))   # friends has no wait
         self.assertIn('text=ran host', out); self.assertNotIn('wait=1', out); self.assertIn('wait result 0', out)
+    def test_report_without_the_wait_is_refused(self):
+        # The action runs host.native_ui.report('ok') with no number first, then with e.wait: the bare one is false while the wait is open
+        # and settles nothing, the numbered one is accepted.
+        both = 'assert(' + ADDON + ')'
+        out = self.run_mod(both, steps=('close', 'wait=begin', 'addon=create', 'pump=60', 'wait=result'))
+        self.assertIn('wait=1 accepted=true bare=false', out); self.assertIn('wait result 1', out)
     def test_report_rejects_a_bad_wait(self):
         for call in ('report("ok", nil, 0)', 'report("ok", nil, -1)', 'report("ok", nil, "1")', 'report("ok", nil, 1.5)', 'report("ok", nil, 4294967296)'):
             out = self.run_mod('assert(' + REGISTER + ')', event='host.native_ui.' + call)
@@ -185,6 +191,13 @@ class Registration(unittest.TestCase):
             out = self.run_mod(both, steps=('wait=begin', bad)); self.assertIn('oreport 0 result=0', out, bad)
         out = self.run_mod('', steps=('wait=begin', 'oreport=1')); self.assertIn('oreport 0 result=0', out)   # no add-on registered
         out = self.run_mod(both, steps=('oreport=1',)); self.assertIn('oreport 0 result=0', out)   # no wait open
+    def test_native_report_needs_the_wait_number(self):
+        # online_addon_report(wait, ok, text): the number is online_addon_wait(). 0 and the number of an earlier wait are refused.
+        both = 'assert(' + ADDON + ')'
+        out = self.run_mod(both, steps=('wait=begin', 'oreport0=1')); self.assertIn('oreport0 0 result=0', out)
+        out = self.run_mod(both, steps=('wait=begin', 'areport0=1')); self.assertIn('areport0 0 result=0', out)
+        out = self.run_mod(both, steps=('wait=begin', 'wait=begin', 'oreportold=1')); self.assertIn('oreportold 0 result=0', out)
+        out = self.run_mod(both, steps=('wait=begin', 'wait=begin', 'oreportold=0', 'oreport=1')); self.assertIn('oreportold 0 result=0', out); self.assertIn('oreport 1 result=1', out)
     def test_addon_toast_from_runtime_code(self):
         out = self.run_mod('assert(' + ADDON + ')', steps=('atoast=From native code',)); self.assertIn('atoast 1', out)
         out = self.run_mod('assert(' + ADDON + ')', steps=('atoast=',)); self.assertIn('atoast 0', out)
