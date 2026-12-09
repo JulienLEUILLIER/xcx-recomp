@@ -876,8 +876,8 @@ static int claimed_also(const char *key) {
 }
 
 // A file no mod has that another part serves (claimed_also): one is ended as the archive's list (a second zero) and
-// claimed. Claimed each time its panel or minimap loads: logged a few times on a count of its own, so a long session
-// keeps the mods' own claim lines.
+// claimed. Claimed each time its panel, minimap or list loads: logged a few times on a count of its own, so a long
+// session keeps the mods' own claim lines.
 static int claimed_by_part(char *one) {
     if (!claimed_also(one)) return 0;
     static uint32_t also_logs;
