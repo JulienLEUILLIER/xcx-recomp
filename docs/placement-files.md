@@ -89,7 +89,8 @@ Spawn groups, for the enemy spawn file (`arrangement_enemypopdata/<any>.json`):
   waits for a story script to spawn it, and 0 for one that may spawn on its own. Copy a group with word 30 at 0, or
   set it with `"words": {"30": 0}`. A point's +0 doesn't gate spawning.
 - `enemies`: one to three `[row, rate]` pairs (the others cleared). A row is the enemy table's row number, or
-  `"@row:<name>"` for a row the mod adds and names in its `mod.json` ([mod-ids.md](mod-ids.md)).
+  `"@row:<name>"` for a row the mod adds and names in its `mod.json` ([mod-ids.md](mod-ids.md); the rows an enemy of
+  a mod's own needs are in [mod-enemies.md](mod-enemies.md)).
 - `count` (word 6), `level` (`[lowest, highest]`, words 12 and 13), `words` (any other word by its number:
   `{"15": 6}`, a whole number from 0 written as it is).
 - `points` (at least one): where it spawns, each a copy of the `like` group's first point (or of the record `"like"`

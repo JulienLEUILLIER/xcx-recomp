@@ -20,6 +20,7 @@ import battle_music  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
+import native_ui  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
 import session_test  # noqa: E402
@@ -192,6 +193,15 @@ class HookSites(unittest.TestCase):
             if 'def validate_patches(table)' in p.read_text(encoding='utf-8'):
                 self.assertIn(p.stem, known, 'recomp/hook_checks.py MODULES')
                 self.assertIn(f'{p.stem}.validate_patches(table)', gen, 'recomp/gen.py main')
+
+    def test_native_ui(self):
+        self.check(native_ui)
+        self.mismatch(native_ui)
+        # each hooked entry and each guarded call is a checked word, and a patch on any of them is refused
+        for _, _, entry, caller in native_ui.HOOKS:
+            self.assertIn(entry, native_ui.WORDS)
+            self.assertIn(caller - 4, native_ui.WORDS)
+        self.refuses(native_ui, native_ui.WORDS)
 
     def test_render_lists(self):
         self.check(render_lists)

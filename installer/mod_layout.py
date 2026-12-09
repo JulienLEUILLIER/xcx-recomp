@@ -21,9 +21,9 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
      folders that hold nothing else. Not sure: the player sees the result and confirms it.
 
 Beside its game files a mod may carry files the game reads from the mod's own folder, mods/<id>/ (MOD_ROOT): its
-mod.json (runtime/mod_state.c, mod_manifest_read: the names its data tables use) and its cheats/ (runtime/cheats.c,
-load_mod). They sit next to the romfs folder, or in the top folder when there is none, and go to the mod's folder as
-they are (Plan.root_files).
+mod.json (runtime/mod_state.c, mod_manifest_read: the names its data tables use), its cheats/ (runtime/cheats.c,
+load_mod) and its minimap/ tiles (runtime/minimap_tiles.c). They sit next to the romfs folder, or in the top folder when
+there is none, and go to the mod's folder as they are (Plan.root_files).
 
 Files that are not game files are left out and named: exefs/ (Switch code, which XCX Recomp does not run), read-me
 files, pictures, archives inside the archive. Files under the chosen top that the game does not have are installed
@@ -43,9 +43,10 @@ FILE_PATCH_EXT = '.xpatch'          # a file patch of a game file (runtime/file_
 SHOWN = 12   # names a note lists before "and N more"
 # What the game reads from a mod's own folder, mods/<id>/, beside romfs/: a file, or a folder (ending in '/') with
 # everything below it. Matched in any case and installed in this one, the spelling the game opens on every system.
-# A new file the game reads there is one more entry here and in MOD_ROOT of runtime/mod_library.c.
+# A new file the game reads there is one more entry here and in MOD_ROOT of runtime/mod_zip.h.
 MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtime/mod_state.c, mod_manifest_read)
-            'cheats/')     # Atmosphere cheat files for the Cheats tab (runtime/cheats.c, load_mod)
+            'cheats/',     # Atmosphere cheat files for the Cheats tab (runtime/cheats.c, load_mod)
+            'minimap/')    # its tiles for the field minimap (runtime/minimap_tiles.c)
 
 
 class LayoutError(Exception):

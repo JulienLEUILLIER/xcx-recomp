@@ -20,7 +20,8 @@ code paths with its own data.
 - **24 to 255 ("far regions")**, apart from 80, 90 and 100, which the game's own field object rows use: ids past the
   game's list. Each gets a segment slot of its own past the game's 24, so every far region has its own hexagons, survey
   rate and survey rewards. The game's code treats a region past 24 as "not a field"; for a far region it counts as one,
-  so its wrecks and enemies spawn. Collection points need a region set (below).
+  so its wrecks spawn. Collection points need a region set (below). A continent's enemies don't spawn while the party
+  is on a far region's cells ([mod-enemies.md](mod-enemies.md), "Where it spawns").
 
 ## What the game must find
 
@@ -52,7 +53,9 @@ reads rows by id in the data the game loaded, whatever put them there ([installe
 - **Field objects** (optional): `FLD_RegionSet<id>` and the files it names, see "Region sets" below. Without it the
   region loads no collection points, treasure boxes, sounds or locations of its own.
 - **Enemy Index** (optional): a `BTL_EnBookZone` row with the region's id as `ZoneID` gives the region a checkbox of its
-  own in the filter's "Region Found" section; its enemies are those whose enemy row has that `ZoneID`.
+  own in the filter's "Region Found" section; its enemies are those whose enemy row has that `ZoneID`. An enemy of the
+  region's own is a row the mod adds to the enemy table, with its name and Enemy Index entry
+  ([mod-enemies.md](mod-enemies.md)).
 
 The panels need nothing of the region's own: their rows are made from the game's own menu layouts when the game opens
 them (see "How it works").
@@ -139,9 +142,10 @@ Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighb
 - **Enemy Index**: a region with a `BTL_EnBookZone` row gets a checkbox in the filter's "Region Found" section,
   labeled with its `FLD_FieldNameList` name (the name its enemies show as "Region Found" in their info), before
   "Other", in the lists' order; "Other" no longer lists that region's enemies. The section scrolls, so there is no cap.
-- **Region Discovered** banner, wrecks, enemies, data probes and the survey reward pop-up work in the region as in the
-  game's own. Wrecks and enemies a mod adds to a continent's own files are there while that continent's objects are
-  loaded (see Limits).
+- **Region Discovered** banner, wrecks, data probes and the survey reward pop-up work in the region as in the game's
+  own. Wrecks a mod adds to a continent's own files are there while that continent's objects are loaded (see Limits).
+  A continent's enemies spawn only while the party is on that continent's cells; those already spawned stay when it
+  walks into the region ([mod-enemies.md](mod-enemies.md), "Where it spawns").
 
 ## The minimap's picture
 
@@ -263,6 +267,8 @@ game.
   hexagons there.
 - A set holds the four kinds of objects above. Enemies are not among them: they need tables of their own and memory the
   game sizes from its own rows.
+- No enemy spawns while the party is on a far region's cells, the game's own included, with a set or without one
+  ([mod-enemies.md](mod-enemies.md)).
 - The game keeps two sets loaded: the region's and the last one before it. What a mod adds to a continent's own files
   inside its region is gone once that continent's set has been replaced; put it in the region's set.
 - A mod region without a set (and without a row of the game's: 23 has an empty one) loads nothing and keeps the last
@@ -290,7 +296,8 @@ game.
   500 km east of it. Nothing covers z below -9984 (north of the game's map), where a row would be negative. The map
   screen (Y) is a different picture and isn't changed.
 - The Mods tab lists a mod with a `romfs` folder or a `mod.ini`, so a mod of minimap tiles alone needs one of them
-  (an empty `romfs` folder will do). The Setup's Add zip keeps only a mod's RomFS files, so a mod's `minimap` folder
-  is copied into the mods folder by hand.
+  (an empty `romfs` folder will do). Setup's Add archive and the F1 Mods tab keep a mod's `minimap` folder from beside
+  its `romfs` folder ([installer.md](installer.md)), but they refuse an archive with no game file in it, so a mod of
+  tiles alone is copied into the mods folder by hand. Releases up to 0.1.23 keep only the RomFS files.
 - A region whose hexagons the game can't find (no `SEG_TerminalZone<id>`) is not a mod region, even if other tables
   name it.

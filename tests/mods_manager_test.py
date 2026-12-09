@@ -31,6 +31,7 @@ HAND_PLACED = ('Unburger Patch/romfs/bdat/a.bdat',
                # what the game reads from the mod's own folder, beside the romfs folder: moved to mods/<id>/ with it
                'Uncensor/atmosphere/contents/0100453019AA8000/mod.json',
                'Loader Mod/Loader Mod/Mod.JSON', 'Loader Mod/Loader Mod/Cheats/EC4ED46BBC4A9EBB.txt',   # any case
+               'Loader Mod/Loader Mod/Minimap/1_2.dds',
                'atmosphere/contents/0100453019AA8000/mod.json', 'good/mod.json',
                # a name already at the top stays; the one beside the romfs folder is left where it was
                'Keep Top/mod.json', 'Keep Top/Keep Top/romfs/k.bin', 'Keep Top/Keep Top/mod.json')
@@ -138,12 +139,12 @@ class ModsTest(unittest.TestCase):
                          ['c.bin', 'd.bin', 'e.bin'])
         mods_dir = self.dest / 'mods'
         for rel in ('uncensor/mod.json', 'loader-mod/mod.json', 'loader-mod/cheats/EC4ED46BBC4A9EBB.txt',
-                    'romfs-mod-2/mod.json', 'good/mod.json'):
+                    'loader-mod/minimap/1_2.dds', 'romfs-mod-2/mod.json', 'good/mod.json'):
             self.assertTrue((mods_dir / rel).is_file(), rel)
         self.assertFalse((mods_dir / 'loader-mod' / 'Loader Mod' / 'mod.json').exists())
         self.assertEqual((mods_dir / 'keep-top' / 'mod.json').read_bytes(), b'top')
         self.assertTrue((mods_dir / 'keep-top' / 'Keep Top' / 'mod.json').is_file())
-        self.assertLessEqual({'cheats', 'mod.json'}, {q.name for q in (mods_dir / 'loader-mod').iterdir()})   # spelling
+        self.assertLessEqual({'cheats', 'minimap', 'mod.json'}, {q.name for q in (mods_dir / 'loader-mod').iterdir()})
         self.assertEqual(have['unburger-patch']['name'], 'Unburger Patch')
         self.assertFalse(have['unburger-patch']['enabled'])
         self.assertEqual(sorted(p['folder'] for i, p in notes if i == 'mods.moved'),
@@ -157,8 +158,8 @@ class ModsTest(unittest.TestCase):
         self.assertEqual((self.dest / 'mods' / 'romfs-enabled.txt').read_text(), 'unburger-patch\n')
 
     def test_root_lists_agree(self):
-        # what the game reads from a mod's own folder: one list in Setup, the same one in the game's normalise
-        text = (ROOT / 'runtime' / 'mod_library.c').read_text(encoding='utf-8')
+        # what the game reads from a mod's own folder: one list in Setup, the same one in the game's normalise and zip
+        text = (ROOT / 'runtime' / 'mod_zip.h').read_text(encoding='utf-8')
         body = re.search(r'MOD_ROOT\[\] = \{(.*?)\};', text, re.S).group(1)
         self.assertEqual(tuple(re.findall(r'"([^"]*)"', body)), mods.mod_layout.MOD_ROOT)
 

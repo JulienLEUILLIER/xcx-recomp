@@ -54,6 +54,7 @@ TESTS = [
     (['tests/providers/check.py'], LINUX, [r'native release gate'], 'native mod providers and their loader'),
     (['tests/actions/check.py'], LINUX, [r'native release gate'], 'the mod service ABI and Lua dispatch'),
     (['tests/menu/check.py'], BOTH, [], 'Lua menu registration'),
+    (['tests/native_ui/check.py'], BOTH, [], 'the native Online screen hook: its answer in each Online mode'),
     (['tests/menu/check_docs.py'], BOTH, [], "the mod author guides' links and example"),
     (['tests/menu/test_validation.py', '-v'], BOTH, [], 'menu validation rejections'),
     (['tests/menu/load_menu_check.py'], LINUX, [], "the Load menu hooks on synthetic memory (it maps memory at the "
@@ -87,7 +88,8 @@ LEFT_OUT = [
     ('tests/cfg_rows_test.py, changelog_test.py, dev_build_test.py, emit_cache_test.py, release_tools_test.py, '
      'run_game_test.py, test_hooks_gate_test.py', BOTH, 'run by Content guard'),
     ('tests/hook_sites_test.py, mod_state_test.py, cheats_state_test.py, cheats_registers_test.py, '
-     'region_layout_test.py, region_sets_test.py, region_order_test.py, minimap_tiles_test.py', BOTH,
+     'region_layout_test.py, region_sets_test.py, region_order_test.py, minimap_tiles_test.py, '
+     'mod_zip_test.py', BOTH,
      'run by Mod manager tests'),
     ('tests/shader_census_test.py', BOTH, 'run by Shader census tests (it needs lz4)'),
     ('tests/map_overlay_test.py', BOTH, 'run by Map pieces tests'),
