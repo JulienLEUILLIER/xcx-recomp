@@ -34,12 +34,14 @@ import math
 import os
 import struct
 import sys
-import tempfile
 import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from installer.game_paths import xxh64  # noqa: E402  (the sts.arh path hash, already read by the installer's layout check)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from beard_manifest import (ANCHOR_HEAD, HEADS, MANIFEST_NAME, MAX_LOWER, MAX_STRIDE, MAX_UPPER, ManifestError, manifest_text,  # noqa: E402
+                            parse_manifest, write_manifest)
 
 
 # ---- game archive (sts.arh/sts.ard inside romfs.bin) ----------------------------------------------------------------------------------------------
@@ -835,9 +837,6 @@ DONORS_LOWER = ('fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc1
 # there.
 FULL_BEARD = 'fc181030'
 FULL_BEARD_TEXTURE = 'fc131002'
-# the heads of the male faces 0 to 6
-HEADS = ('fc111002', 'fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003')
-ANCHOR_HEAD = 'fc111002'   # the runtime looks for the manifest beside this head's file (runtime/avatar_beard.c, MANIFEST_HEAD), so every mod has this head
 BONE = {'U': 'JU_head', 'D': 'FC_jaw'}
 
 
@@ -946,7 +945,8 @@ def fit_manifest(name, wimdo_path, wismt_path):
             continue
         vb, ib = H.vbs[me[2]], H.ibs[me[3]]
         idx = sorted(set(struct.unpack_from('<%dH' % ib['count'], H.vd, ib['off'])))
-        assert vb['attrs'][0] == (0, 12) and vb['stride'] <= 48 and idx[-1] < vb['count']
+        if vb['attrs'][0] != (0, 12) or not 1 <= vb['stride'] <= MAX_STRIDE or idx[-1] >= vb['count']:
+            raise ValueError('%s %s: the vertices must start with a position, be 1 to %d bytes long and cover every index' % (name, ext, MAX_STRIDE))
         raw = lambda k: H.vd[vb['off'] + k * vb['stride']:vb['off'] + (k + 1) * vb['stride']].hex()
         runs, a = [], idx[0]
         for p, q in zip(idx, idx[1:] + [None]):
@@ -959,12 +959,7 @@ def fit_manifest(name, wimdo_path, wismt_path):
 
 # ---- the style counts, the environment and the manifest --------------------------------------------------------------------------------------------
 
-MAX_UPPER, MAX_LOWER = len(DONORS_UPPER), len(DONORS_LOWER)   # the most mustache and beard styles: the creator's grids, the saved picks and the fit values hold no more
 MAX_SUBDIVIDE = 3               # --subdivide cuts every triangle into 4**n: 3 already gives 64 per triangle
-MAX_STRIDE = 48                 # the longest vertex a style mesh may have, in bytes
-MANIFEST_NAME = 'facial-hair-styles.txt'
-MANIFEST_MAGIC = 'xcx-facial-hair-styles'
-MANIFEST_VERSION = 1            # a file without the version line is read as version 1
 
 
 def clamp_count(value, top, what):
@@ -999,74 +994,6 @@ def check_environment(needs_scipy):
 def style_lists(upper, lower):
     """The donor heads of the first `upper` mustache and `lower` beard styles, the counts limited to 0..MAX_UPPER and 0..MAX_LOWER."""
     return DONORS_UPPER[:clamp_count(upper, MAX_UPPER, '--upper')], DONORS_LOWER[:clamp_count(lower, MAX_LOWER, '--lower')]
-
-
-def manifest_text(upper, lower, mesh_lines):
-    """The text of facial-hair-styles.txt: the version line, the two counts, the "mesh" lines of fit_manifest, then one comment per style naming its donor head."""
-    upper, lower = tuple(upper)[:MAX_UPPER], tuple(lower)[:MAX_LOWER]
-    out = ['%s %d' % (MANIFEST_MAGIC, MANIFEST_VERSION), 'upper %d' % len(upper), 'lower %d' % len(lower)]
-    out += mesh_lines
-    for kind, names in (('upper', upper), ('lower', lower)):
-        out += ['# %s %d: %s' % (kind, n, d) for n, d in enumerate(names, 1)]
-    return '\n'.join(out) + '\n'
-
-
-class ManifestError(ValueError):
-    pass
-
-
-def parse_run(text):
-    """'7' or '3-17' as (first, last); ValueError for anything else."""
-    ends = text.split('-')
-    if len(ends) > 2:
-        raise ValueError(text)
-    return int(ends[0]), int(ends[-1])
-
-
-def parse_manifest(text):
-    """Reads facial-hair-styles.txt. Returns {'version', 'upper', 'lower', 'meshes'}: the counts limited to 0..MAX_UPPER and 0..MAX_LOWER, and one dict per
-    "mesh" line (head, upper, n, offset, stride, first, last, vertices: the used vertex numbers as (first, last) runs). Blank lines, comments and lines
-    of another kind are skipped; a malformed count or mesh line, or a version line newer than this tool knows, raises ManifestError."""
-    out = dict(version=1, upper=0, lower=0, meshes=[])
-    for no, line in enumerate(text.splitlines(), 1):
-        f = line.split()
-        if not f or f[0].startswith('#'):
-            continue
-
-        def bad(why):
-            return ManifestError('line %d: %s' % (no, why))
-        if f[0] == MANIFEST_MAGIC:
-            if len(f) != 2 or not f[1].isdigit():
-                raise bad('the version line is "%s <number>"' % MANIFEST_MAGIC)
-            if int(f[1]) > MANIFEST_VERSION:
-                raise bad('format version %s is newer than this tool knows (%d)' % (f[1], MANIFEST_VERSION))
-            out['version'] = int(f[1])
-        elif f[0] in ('upper', 'lower'):
-            if len(f) != 2 or not f[1].lstrip('-').isdigit():
-                raise bad('"%s" takes one whole number' % f[0])
-            out[f[0]] = max(0, min(MAX_UPPER if f[0] == 'upper' else MAX_LOWER, int(f[1])))
-        elif f[0] == 'mesh':
-            if len(f) != 10:
-                raise bad('a mesh line has 9 fields after "mesh", this one has %d' % (len(f) - 1))
-            head, tag = f[1], f[2]
-            if head not in HEADS:
-                raise bad('%s is not one of the heads this tool writes' % head)
-            if tag[:1] not in ('U', 'D') or not tag[1:].isdigit() or not 1 <= int(tag[1:]) <= (MAX_UPPER if tag[0] == 'U' else MAX_LOWER):
-                raise bad('%s is not a style (U1 to U%d, D1 to D%d)' % (tag, MAX_UPPER, MAX_LOWER))
-            try:
-                offset, stride, first, last = (int(v) for v in f[3:7])
-                raw_first, raw_last = bytes.fromhex(f[7]), bytes.fromhex(f[8])
-                runs = [parse_run(r) for r in f[9].split(',')]
-            except ValueError:
-                raise bad('a number or hex string of the mesh line does not parse')
-            if not 1 <= stride <= MAX_STRIDE or offset < 0 or not 0 <= first <= last:
-                raise bad('offset %d, stride %d, vertices %d to %d are not a vertex range' % (offset, stride, first, last))
-            if len(raw_first) != stride or len(raw_last) != stride:
-                raise bad('the first and last vertex must be %d bytes each' % stride)
-            if runs[0][0] != first or runs[-1][1] != last or any(a > b for a, b in runs) or any(c[0] <= b[1] for b, c in zip(runs, runs[1:])):
-                raise bad('the used vertices must be ascending runs from %d to %d' % (first, last))
-            out['meshes'].append(dict(head=head, upper=tag[0] == 'U', n=int(tag[1:]), offset=offset, stride=stride, first=first, last=last, vertices=runs))
-    return out
 
 
 def check_mod(folder):
@@ -1119,20 +1046,6 @@ def finish_note(out):
     return ('wrote %s. It is not switched on: add its folder name to mods/romfs-enabled.txt on a game build that controls the numbered facial hair components '
             '(higeU1.., higeD1..); without one every style shows at once (docs/facial-hair-mod.md). '
             'The mod needs a build lifted with --avatar-hair-hook; without it the game ignores the heads (the runtime guard drops them).' % out)
-
-
-def write_manifest(folder, text):
-    """Replaces the manifest of the mod folder with `text` in one step: a temporary file in the same folder takes its place, so a reader sees the old
-    text or the new one and never half of it."""
-    fd, temp = tempfile.mkstemp(dir=folder, prefix=MANIFEST_NAME + '.', suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(text)
-        os.replace(temp, os.path.join(folder, MANIFEST_NAME))
-    except BaseException:
-        if os.path.exists(temp):
-            os.remove(temp)
-        raise
 
 
 def other_heads(folder, heads):

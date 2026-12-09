@@ -17,15 +17,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import beard_mod as bm  # noqa: E402
+from beard_manifest_test import mesh_line  # noqa: E402
 
 try:
     from compression import zstd
 except ImportError:   # before Python 3.14
     zstd = None
-
-
-def mesh_line(head='fc121001', tag='U2', offset=4096, stride=16, first=3, last=40, runs='3-17,20,22-40'):
-    return 'mesh %s %s %d %d %d %d %s %s %s' % (head, tag, offset, stride, first, last, '11' * stride, '22' * stride, runs)
 
 
 class Counts(unittest.TestCase):
@@ -52,70 +49,6 @@ class Counts(unittest.TestCase):
     def test_every_head_and_donor_is_a_creator_or_npc_head(self):
         for name in bm.HEADS + bm.DONORS_UPPER + bm.DONORS_LOWER:
             self.assertRegex(name, r'^fc1[1-8]\d{4}$')
-
-
-class Manifest(unittest.TestCase):
-    def test_written_text_reads_back(self):
-        last_beard = 'D%d' % bm.MAX_LOWER
-        lines = [mesh_line(), mesh_line(head='fc131003', tag=last_beard, first=0, last=0, runs='0')]
-        m = bm.parse_manifest(bm.manifest_text(bm.DONORS_UPPER, bm.DONORS_LOWER[:3], lines))
-        self.assertEqual((m['version'], m['upper'], m['lower']), (bm.MANIFEST_VERSION, len(bm.DONORS_UPPER), 3))
-        self.assertEqual([(x['head'], x['upper'], x['n']) for x in m['meshes']], [('fc121001', True, 2), ('fc131003', False, bm.MAX_LOWER)])
-        self.assertEqual(m['meshes'][0]['vertices'], [(3, 17), (20, 20), (22, 40)])
-        self.assertEqual((m['meshes'][0]['offset'], m['meshes'][0]['stride']), (4096, 16))
-
-    def test_the_version_line_comes_first_then_the_counts_and_the_mesh_lines(self):
-        text = bm.manifest_text(bm.DONORS_UPPER[:1], bm.DONORS_LOWER[:2], [mesh_line()])
-        lines = text.splitlines()
-        self.assertEqual(lines[0], 'xcx-facial-hair-styles 1')
-        self.assertEqual(lines[1:3], ['upper 1', 'lower 2'])
-        self.assertTrue(lines[3].startswith('mesh fc121001 U2 4096 16 3 40 '))
-        self.assertEqual(lines[4:], ['# upper 1: fc121003', '# lower 1: fc121001', '# lower 2: fc121002'])
-        self.assertTrue(text.endswith('\n'))
-
-    def test_a_longer_list_is_cut_to_the_limits(self):
-        m = bm.parse_manifest(bm.manifest_text(['a'] * (bm.MAX_UPPER + 5), ['b'] * (bm.MAX_LOWER + 12), []))
-        self.assertEqual((m['upper'], m['lower']), (bm.MAX_UPPER, bm.MAX_LOWER))
-
-    def test_a_file_without_the_version_line_reads_as_version_1(self):
-        m = bm.parse_manifest('upper %d\nlower %d\n' % (bm.MAX_UPPER, bm.MAX_LOWER) + mesh_line() + '\n# lower 1: fc121001\n')
-        self.assertEqual((m['version'], m['upper'], m['lower'], len(m['meshes'])), (1, bm.MAX_UPPER, bm.MAX_LOWER, 1))
-
-    def test_counts_are_limited_when_read(self):
-        for text, want in (('upper -3\nlower 99\n', (0, bm.MAX_LOWER)), ('upper 99\nlower -1\n', (bm.MAX_UPPER, 0)), ('upper 0\nlower 0\n', (0, 0))):
-            m = bm.parse_manifest(text)
-            self.assertEqual((m['upper'], m['lower']), want, text)
-
-    def test_blank_comment_and_unknown_lines_are_skipped(self):
-        m = bm.parse_manifest('\n# a note\nupper 2\nsomething else 5\n\nlower 3\n')
-        self.assertEqual((m['upper'], m['lower'], m['meshes']), (2, 3, []))
-
-    def test_a_newer_version_is_refused(self):
-        with self.assertRaisesRegex(bm.ManifestError, 'line 1: format version 2'):
-            bm.parse_manifest('xcx-facial-hair-styles 2\nupper 1\n')
-
-    def test_malformed_lines_are_refused_with_their_line_number(self):
-        bad = {
-            'upper many': 'line 2',
-            'xcx-facial-hair-styles': 'version line',
-            'mesh fc121001 U2 4096 16': 'mesh line has 9 fields',
-            mesh_line(head='fc999999'): 'not one of the heads',
-            mesh_line(tag='U%d' % (bm.MAX_UPPER + 1)): 'not a style',
-            mesh_line(tag='D%d' % (bm.MAX_LOWER + 1)): 'not a style',
-            mesh_line(tag='X1'): 'not a style',
-            mesh_line().replace(' 16 ', ' 0 ', 1): 'not a vertex range',
-            mesh_line(stride=bm.MAX_STRIDE + 1): 'not a vertex range',
-            mesh_line(first=40, last=3, runs='3-40'): 'not a vertex range',
-            mesh_line().replace(' 11', ' zz', 1): 'does not parse',
-            mesh_line().replace('1111 ', '11 ', 1): 'must be 16 bytes',
-            mesh_line(runs='3-17,20,22-39'): 'ascending runs',
-            mesh_line(runs='4-40'): 'ascending runs',
-            mesh_line(runs='3-17,10-40'): 'ascending runs',
-            mesh_line(runs='3-1-40'): 'does not parse',
-        }
-        for text, why in bad.items():
-            with self.subTest(text=text), self.assertRaisesRegex(bm.ManifestError, why):
-                bm.parse_manifest('upper 1\n' + text + '\n')
 
 
 class CheckMod(unittest.TestCase):
@@ -163,13 +96,17 @@ class CheckMod(unittest.TestCase):
 
     def test_no_manifest_and_a_broken_manifest_fail(self):
         self.assertEqual(self.check()[0], 1)
-        self.write('upper 1\nmesh nonsense\n')
+        self.write('xcx-facial-hair-styles 1\nupper 1\nmesh nonsense\n')
         code, _, err = self.check()
         self.assertEqual(code, 1)
-        self.assertIn('line 2', err)
+        self.assertIn('line 3', err)
+        self.write('upper 1\nlower 1\n')   # no version line
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('the first line must be the version line', err)
 
     def test_a_manifest_without_meshes_fails(self):
-        self.write('upper 1\nlower 1\n')
+        self.write('xcx-facial-hair-styles 1\nupper 1\nlower 1\n')
         self.assertEqual(self.check()[0], 1)
 
 
@@ -333,15 +270,6 @@ class WriteMod(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'disk full'):
                 self.write()
         self.assert_no_styles()
-
-    def test_a_failure_while_replacing_the_manifest_leaves_the_old_one(self):
-        self.write()
-        finished = self.manifest.read_text()
-        with mock.patch.object(bm.os, 'replace', side_effect=OSError('locked')):
-            with self.assertRaisesRegex(OSError, 'locked'):
-                bm.write_manifest(str(self.folder), 'something else\n')
-        self.assertEqual(self.manifest.read_text(), finished)
-        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
 
     def test_a_failing_rerun_does_not_leave_the_old_manifest_next_to_new_heads(self):
         self.write()

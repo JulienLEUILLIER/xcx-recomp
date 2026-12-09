@@ -79,7 +79,7 @@ On the donor's own head a style is exactly the game's own draw. On every other h
 
 ## The manifest
 
-`facial-hair-styles.txt` sits next to `romfs/` in the mod folder. A game build reads it for the style counts and for where each style's vertices are in the head's vertex stream. It's plain text, one record per line:
+`facial-hair-styles.txt` sits next to `romfs/` in the mod folder. A game build reads it for the style counts and for where each style's vertices are in the head's vertex stream. It's plain text, one record per line. The version line comes first (blank lines and comments may stand before it); a file that doesn't start with it is not read:
 
 ```
 xcx-facial-hair-styles 1
@@ -91,12 +91,14 @@ mesh fc121001 U2 4096 16 3 40 <hex> <hex> 3-17,20,22-40
 
 | Line | Meaning |
 |---|---|
-| `xcx-facial-hair-styles <version>` | The format version, currently 1. A file without this line is read as version 1. A reader should refuse a version it doesn't know. |
+| `xcx-facial-hair-styles <version>` | The format version, currently 1. It must be the first line, and a reader refuses a version it doesn't know, including a file without it. |
 | `upper <n>`, `lower <n>` | The number of mustache styles (0 to 4) and beard styles (0 to 8). A reader limits them to those ranges. |
 | `mesh <head> <U or D><n> <offset> <stride> <first> <last> <first vertex> <last vertex> <used vertices>` | One numbered style mesh of one head: the offset of its vertex buffer in the vertex stream, the vertex size in bytes (at most 48), the first and last used vertex number, the bytes of those two vertices in hex, and every used vertex number as ascending runs (`3-17,20`). A game build finds a head's vertex stream in memory by the two vertices' bytes. |
 | `# ...` | A comment: one line per style naming its donor head. |
 
-Lines of any other kind are skipped, so a reader that knows only the counts keeps working when lines are added. `parse_manifest` in `tools/beard_mod.py` reads the format with these limits, and `--check` uses it.
+Lines of any other kind are skipped, so a reader that knows only the counts keeps working when lines are added. `parse_manifest` in `tools/beard_manifest.py` reads the format with these limits, and `--check` uses it. Numbers are plain decimal digits of at most nine; a count may have a minus sign, which a reader limits to 0.
+
+The tool changes the manifest in one step (it writes a temporary file in the folder and renames it over the old one), and a folder under construction always has one. Before the first head is written the manifest says `upper 0` and `lower 0` and lists no mesh, which the game reads as a mod without styles; the finished manifest replaces it after the last head. A run that stops half way leaves the heads it had written and that manifest without styles, never the manifest of an earlier run next to heads it doesn't describe.
 
 ## What changes in the head files
 
