@@ -302,7 +302,7 @@ static const char *ffx_mode(uint32_t w, uint32_t ow) {
 // VK_KHR_maintenance8). The light target is copied too when it is not level 0 and layer 0 of its image.
 typedef struct {
     void *ctx;   // made at the first evaluation, and again when the far plane turns infinite or finite (context_far)
-    int infinite;
+    int infinite, remade;   // remade: how often context_far made this context again
     uint64_t sent[3];   // the timeline values of the submissions that held the context's last three dispatches
     uint32_t w, h, ow, oh;
     VkImage depth, color, exposure;
@@ -429,17 +429,18 @@ static FxResource res(VkImage img, uint32_t format, uint32_t w, uint32_t h, uint
 // far plane known: the context is made finite), and the projection may change later, so a frame with the camera whose
 // far plane disagrees with the context's makes the context again. The library destroys a context at once, without a
 // wait for the GPU, so the device is idled first; the new context starts without history. A projection that flips at
-// every frame would idle the device at every frame: after 8 recreations the context is kept as it is.
+// every frame would idle the device at every frame: after 8 recreations the context is kept as it is. The count is per
+// context, so the scene's recreations do not use up the menu's model view's.
 static int context_far(Feat *f, int infinite) {
-    static int made;
     if (!f->ctx || infinite == f->infinite) return 1;
-    if (made >= 8) {
-        if (made++ == 8)
+    if (f->remade >= 8) {
+        if (f->remade == 8)   // logged once; the count stops at 9
             rt_log("fsr4: the projection's far plane changed again (now %s): the context is kept from here on",
                    infinite ? "infinite" : "finite");
+        f->remade = 9;
         return 1;
     }
-    made++;
+    f->remade++;
     rt_log("fsr4: the projection's far plane is %s now: context made again", infinite ? "infinite" : "finite");
     const VkCtx *c = vk_ctx();
     vk_queue_lock();
