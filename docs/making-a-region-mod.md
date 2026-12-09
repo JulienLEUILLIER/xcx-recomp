@@ -422,10 +422,11 @@ mods/
 ```
 
 Copy the folder into `mods/` whole and add its line to `romfs-enabled.txt` (or turn it on in the Mods tab). Setup's
-**Add archive** unpacks only an archive's `romfs/` folder ([installer.md](installer.md), "Mods"): `mod.json` and
-`minimap/` don't come with it. Without `mod.json` every table that names a `@region:`, `@flag:`, `@reward:` or `@row:`
-is left out, and so is the paint file's region, so after Add archive copy both into `mods/<id>/` by hand. Data tables,
-map pieces and the region map are read at start-up: a change applies at the next start.
+**Add archive** takes an archive's `romfs/` folder and, from beside it, `mod.json` ([installer.md](installer.md),
+"Mods"); `minimap/` comes along in builds with #416, and before that is copied into `mods/<id>/` by hand. Releases up
+to 0.1.23 unpack only `romfs/`: without `mod.json` every table that names a `@region:`, `@flag:`, `@reward:` or
+`@row:` is left out, and so is the paint file's region, so with them copy both by hand. Data tables, map pieces and the
+region map are read at start-up: a change applies at the next start.
 
 What to look at after a start:
 
