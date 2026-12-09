@@ -5,3 +5,5 @@
 int online_addon_register(const OnlineAddon *a) { (void)a; return 1; }
 const OnlineAddon *online_addon(void) { return NULL; }
 void online_ext_session(int on) { (void)on; }
+// mod_native_ui.c logs a dropped leave; a program with its own rt_log keeps that one.
+__attribute__((weak)) void rt_log(const char *fmt, ...) { (void)fmt; }

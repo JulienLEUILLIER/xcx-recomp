@@ -34,6 +34,8 @@ const OnlineAddon *addon_test_override;
 
 // The session flag simulated online keeps; the adapter fixture has its own, which records the calls.
 __attribute__((weak)) void online_ext_session(int on) { (void)on; }
+// mod_native_ui.c logs a dropped leave; the adapter fixture has its own rt_log.
+__attribute__((weak)) void rt_log(const char *fmt, ...) { (void)fmt; }
 
 const OnlineAddon *online_addon(void) { return addon_test_override ? addon_test_override : have ? &seen : taken(); }
 

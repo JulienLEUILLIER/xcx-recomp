@@ -89,7 +89,7 @@ void mod_native_ui_invalidate(void){lock();toast_waiting=0;if(epoch!=UINT64_MAX)
 static int addon_create(char *passcode,int cap){(void)cap;if(passcode)passcode[0]=0;return mod_native_ui_confirm(MOD_NATIVE_CREATE_PRIVATE)?2:0;}
 static int addon_join(const char *code){(void)code;return mod_native_ui_confirm(MOD_NATIVE_PLAY_PRIVATE)?2:0;}
 static int addon_friends(void){return mod_native_ui_confirm(MOD_NATIVE_PLAY_WITH_FRIENDS)?2:0;}
-static void addon_leave(void){mod_native_ui_confirm(MOD_NATIVE_LEAVE);}
+static void addon_leave(void){if(!mod_native_ui_confirm(MOD_NATIVE_LEAVE))rt_log("native ui: the add-on's leave was dropped (no leave button, the queue is full, the mods restarted or the mod is gone)");}
 static char addon_name[sizeof((ModNativeUi *)0)->owner]; // the package id; outlives the run (registered.owner is cleared by a reset)
 static OnlineAddon addon;
 // The add-on's part of the registration is taken back: its feature and its actions; the owner goes when nothing else is registered.
