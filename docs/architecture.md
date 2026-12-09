@@ -90,6 +90,12 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   that meet a running job; `XCX_RENDER_LIST_DELAY_MS=<ms>` (at most 1500) makes the first five list closes on another
   thread than the render thread, once it has flipped, wait that long first. With either key the log names lists that
   close in another slot than they opened in; together they bring the crash out in some boots.
+  The same module guards the map objects' frame step (`main+0x28ac40`, run every frame through a frame listener). It
+  reads the map object manager that the render thread makes in the graphics setup queued for it at start, without the
+  null check that the game's direct readers of that manager's pointer make. When the render thread is slow to start (a
+  FIFO swapchain on a display that takes a present only every 250 ms, such as a virtual display with no monitor behind
+  it), the step can run before the manager exists and would read near address 0. An entry hook skips the step while the
+  manager is null and logs how many frames it skipped. The cost is one load per frame.
 
 ### 4. Graphics
 
