@@ -293,9 +293,9 @@ A short note in the pull request or the discussion is enough.
 The native screen hooks (#419, extended by #420-#422) add checked entry hooks: their generator stops when a code patch
 sits on a hooked function's first instruction or on one of the instruction words it checks. Simulated online patches
 some of the same functions, so its sites sit inside them: the hook at the entry runs first, and our patch answers only
-when the hook doesn't. The connect entry's story check (#419) is not one of them: simulated online patches nothing at
-it. Two sites are there for this: the squad screen's idle "online available?" (its call to the
+when the hook doesn't. Two sites are there for this: the squad screen's idle "online available?" (its call to the
 manager, main+0xc8880) and the online manager's "logged in" (one instruction in, after the frame push, main+0x4e3ae8).
+The connect entry's story check (#419) is not one of them: simulated online patches nothing at it.
 
 `tests/sim_online_hooks_test.py` keeps it that way. It reads the hook catalog from `recomp/native_ui.py` (#419) when
 that file is in the tree; otherwise it uses a built-in list, the hook entries and checked words as #142 had them. It
