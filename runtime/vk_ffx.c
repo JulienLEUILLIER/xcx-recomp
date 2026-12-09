@@ -543,6 +543,9 @@ static int ffx_evaluate(VkCommandBuffer cb, void *p, const VkUpscaleEval *in) {
     d.viewSpaceToMetersFactor = 1.0f;
     d.flags = FX_DISPATCH_NON_LINEAR_COLOR_SRGB;
     bound_in_flight(f);
+    // The copies, barriers and clears above (and ffx_create's) went through the recorder's ring (vk_rec.h) when it owns
+    // cb: all of them must be in cb before the library records into it from this thread.
+    rec_drain();
     uint32_t r = X.dispatch(&f->ctx, &d.header);
     if (r != FX_OK) return vk_upscale_fail("FSR 4 dispatch", (int)r), 0;
     return 1;
