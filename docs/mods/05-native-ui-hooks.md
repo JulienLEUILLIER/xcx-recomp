@@ -117,7 +117,7 @@ Three spare rows and the toast row are the only game rows the adapter ever chang
 
 ## What this does not do
 
-- It does not make public matchmaking, short codes, friends lists or the first and second cards' own results work; those two cards show the game's "not available offline" toast unless you map them to an action of your own. The cards themselves are not greyed: animation names tried on them had no visible effect.
+- It does not make public matchmaking, short codes, friends lists or the first and second cards' own results work; the first card has no handler and always shows the game's offline toast, and the second card shows it unless the add-on serves it with a `friends` button. The cards themselves are not greyed: animation names tried on them had no visible effect.
 - It adds no networking. What your action does is up to the mod and its provider.
 - It does not show or take a passcode. `create`'s passcode buffer is dropped and `join` gets an empty string; the details screen and the keyboard of a later piece show and take it.
 - It does not call `leave` when the player leaves the squad. Only a timed-out create or join does.
