@@ -111,6 +111,12 @@ instead: `tools/cheats.py` turns each one into a patch set that the Cheats tab s
   code is built in at the cheat's site, with its own branches (if/else, loops, more than one way back), `adrp`, and a
   call or a jump back out as its last instruction. A cave that ends by calling a function of the build it was written
   for, in place of the call it replaced, calls this build's function instead (Max Arts and Skills).
+- A cave that loads a constant and adds it to a stored float it loaded from the same place (Moon Jump adds 3.0 to the
+  leader's height) is taken to step once per frame, as written for the console's 30 fps. The setup scales that constant
+  by 30 / the frame rate, so Moon Jump lifts as fast per second at 60 or 120 fps as on the console. The setup goes by
+  the shape of the code alone, so a cave of that shape on code that runs once per event, not per frame, is scaled too.
+  It costs seven instructions each time the cave runs. Hover is not affected: its steps up and down come from the cheat
+  interpreter, which runs 12 times a second at any frame rate.
 - Button cheats (`8` opcode around the code writes) act only while their buttons are held. A cheat that waits for
   L + R + ZL + ZR together (Custom Augments) gets them: while it is switched on, holding the four does not open the
   Quit Game prompt, which would keep them from the game and the cheats.
