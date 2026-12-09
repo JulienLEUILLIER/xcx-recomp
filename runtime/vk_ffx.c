@@ -8,9 +8,8 @@
 // - Linux: amd_fidelityfx_upscaler_vk.so, fsr4up-vk's native build of AMD's FSR 4 shaders and networks
 //   (https://github.com/auz466/fsr4up-vk), which exports the same five functions.
 // Both export AMD's FidelityFX C API (ffxCreateContext, ffxDestroyContext, ffxConfigure, ffxQuery, ffxDispatch). No SDK
-// header is compiled in: the few descriptors used are declared below from the SDK 2.4.0 headers' layouts, Copyright (C)
-// 2026 Advanced Micro Devices, Inc., MIT (THIRD_PARTY_NOTICES.md). tests/fsr4_lib_check.c checks the same declarations
-// against AMD's headers.
+// header is compiled in: ffx_decls.h declares the few descriptors and constants used, which tests/fsr4_lib_check.c
+// checks against AMD's headers.
 //
 // FSR 4 runs only on AMD GPUs its networks support (FP8 on RDNA 4, INT8 on RDNA 3 and 2). The library lists it among
 // its upscaler versions only for such a device: init asks with the device, and without an FSR 4 version the backend
@@ -24,75 +23,12 @@
 #include <wchar.h>
 
 #include "cfg.h"
+#include "ffx_decls.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "vk.h"
 #include "vk_exec.h"
 #include "vk_upscale.h"
-
-// ---- the FidelityFX API subset used (FidelityFX SDK 2.4.0: api/include/ffx_api.h, ffx_api_types.h,
-// api/include/vk/ffx_api_vk.h, upscalers/include/ffx_upscale.h). Every descriptor starts with a header whose type names
-// it; pNext chains the optional ones.
-typedef struct FxHeader { uint64_t type; struct FxHeader *next; } FxHeader;
-typedef void (*FxMessage)(uint32_t type, const wchar_t *message);   // type 0 error, 1 warning; UTF-16 on Windows
-typedef struct { uint32_t width, height; } FxDim;
-typedef struct { float x, y; } FxFloat2;
-typedef struct { uint32_t type, format, width, height, depth, mipCount, flags, usage; } FxResourceDesc;
-typedef struct { void *resource; FxResourceDesc desc; uint32_t state; } FxResource;   // resource: the VkImage
-typedef struct { VkDevice device; VkPhysicalDevice phys; PFN_vkGetDeviceProcAddr gdpa; } FxVkDevice;   // VkDeviceContext
-typedef struct { FxHeader header; FxVkDevice device; } FxCreateBackendVk;
-typedef struct { FxHeader header; uint32_t flags; FxDim maxRenderSize, maxUpscaleSize; FxMessage message; } FxCreateUpscale;
-typedef struct { FxHeader header; uint32_t version; } FxCreateUpscaleVersion;
-typedef struct { FxHeader header; uint64_t versionId; } FxOverrideVersion;
-typedef struct {
-    FxHeader header;
-    void *commandList;   // the VkCommandBuffer
-    FxResource color, depth, motionVectors, exposure, reactive, transparencyAndComposition, output;
-    FxFloat2 jitterOffset, motionVectorScale;
-    FxDim renderSize, upscaleSize;
-    bool enableSharpening;
-    float sharpness, frameTimeDelta, preExposure;
-    bool reset;
-    float cameraNear, cameraFar, cameraFovAngleVertical, viewSpaceToMetersFactor;
-    uint32_t flags;
-} FxDispatchUpscale;   // 432 bytes
-typedef struct {
-    FxHeader header;
-    uint64_t createDescType;
-    void *device;   // FxVkDevice *: FSR 4 is listed only when the query names the device
-    uint64_t *outputCount, *versionIds;
-    const char **versionNames;
-} FxQueryVersions;
-typedef struct { FxHeader header; uint64_t versionId; const char *versionName; } FxQueryProviderVersion;
-typedef struct { FxHeader header; uint64_t effectId; FxMessage message; uint32_t debugLevel; } FxConfigureDebug;
-_Static_assert(sizeof(FxResource) == 48 && sizeof(FxCreateUpscale) == 48 && sizeof(FxDispatchUpscale) == 432 &&
-                   sizeof(FxQueryVersions) == 56 && sizeof(FxCreateBackendVk) == 40,
-               "FidelityFX descriptor layouts (SDK 2.4.0)");
-
-enum {
-    FX_OK = 0,
-    FX_QUERY_GET_VERSIONS = 4, FX_OVERRIDE_VERSION = 5, FX_QUERY_GET_PROVIDER_VERSION = 6, FX_CONFIGURE_GLOBALDEBUG = 7,
-    // SDK 2.x's Vulkan backend descriptor; the SDK 1.x type 3 is accepted only by the FSR 3.1.4 provider
-    FX_CREATE_BACKEND_VK = 0x01000003,
-    FX_EFFECT_UPSCALE = 0x10000, FX_CREATE_UPSCALE = 0x10000, FX_DISPATCH_UPSCALE = 0x10001,
-    FX_CREATE_UPSCALE_VERSION = 0x1000b,
-    FX_UPSCALER_VERSION = (4 << 22) | (1 << 12) | 2,   // FFX_UPSCALER_VERSION of SDK 2.4.0: the API we were built for
-    // create flags
-    FX_ENABLE_DEPTH_INFINITE = 1 << 4, FX_ENABLE_DEBUG_CHECKING = 1 << 7, FX_ENABLE_NON_LINEAR_COLORSPACE = 1 << 8,
-    FX_DISPATCH_NON_LINEAR_COLOR_SRGB = 1 << 1,   // dispatch flag
-    // surface formats (FfxApiSurfaceFormat)
-    FX_FORMAT_RGBA16F = 4, FX_FORMAT_RGBA8_UNORM = 10, FX_FORMAT_R11G11B10F = 16, FX_FORMAT_RGB10A2_UNORM = 17,
-    FX_FORMAT_RG16F = 18, FX_FORMAT_R8_UNORM = 25, FX_FORMAT_R32F = 28,
-    FX_TEXTURE2D = 2, FX_USAGE_READ_ONLY = 0, FX_USAGE_UAV = 2,
-    FX_STATE_UNORDERED_ACCESS = 2,   // the library's name for VK_IMAGE_LAYOUT_GENERAL
-    FX_DEBUG_ERRORS_WARNINGS = 2, FX_DEBUG_VERBOSE = 0xfffffff,
-};
-
-typedef uint32_t (*PfnCreate)(void **ctx, FxHeader *desc, const void *alloc);
-typedef uint32_t (*PfnDestroy)(void **ctx, const void *alloc);
-typedef uint32_t (*PfnConfigure)(void **ctx, const FxHeader *desc);
-typedef uint32_t (*PfnQuery)(void **ctx, FxHeader *desc);
-typedef uint32_t (*PfnDispatch)(void **ctx, const FxHeader *desc);
 
 // ---- device features. The library reads what the GPU supports (vkGetPhysicalDeviceFeatures2), not what the device
 // enabled, and picks its network by that: every feature a network may use is enabled where the GPU has it. The core

@@ -10,11 +10,10 @@
 //   build/fsr4_lib_check /path/to/amd_fidelityfx_upscaler_vk.so [out.ppm]
 //
 // fsr4up-vk picks its network by itself; FSR4UP_INT8=1 in the environment forces an INT8 one, FSR4UP_VERBOSE=1 prints
-// which. The FFX structures are declared here, as runtime code would declare them, with no SDK header: from the
-// layouts in FidelityFX SDK 2.4.0's api/include/ffx_api.h, ffx_api_types.h, api/include/vk/ffx_api_vk.h and
-// upscalers/include/ffx_upscale.h, Copyright (C) 2026 Advanced Micro Devices, Inc., MIT (THIRD_PARTY_NOTICES.md).
-// Building with -DFSR4_CHECK_SDK_HEADERS -I<SDK>/Kits/FidelityFX/api/include -I<SDK>/Kits/FidelityFX/upscalers/include compares
-// these declarations with AMD's headers (sizes and field offsets).
+// which. The FFX structures and constants are the game's own, runtime/ffx_decls.h (no SDK header). Building with
+//   -DFSR4_CHECK_SDK_HEADERS -I<SDK>/Kits/FidelityFX/api/include -I<SDK>/Kits/FidelityFX/upscalers/include
+// compares every structure (size and field offsets) and every constant of that header with AMD's, at compile time:
+// the check to run after an SDK update.
 #include <dlfcn.h>
 #include <math.h>
 #include <stdbool.h>
@@ -25,55 +24,7 @@
 #include <wchar.h>
 #include <vulkan/vulkan.h>
 
-// ---- the FidelityFX API subset used (MIT-licensed interface of AMD's FidelityFX SDK 2.4.0, declared anew)
-typedef struct FxHeader { uint64_t type; struct FxHeader *next; } FxHeader;
-typedef void (*FxMessage)(uint32_t type, const wchar_t *message);
-typedef struct { uint32_t width, height; } FxDim;
-typedef struct { float x, y; } FxFloat2;
-typedef struct {
-    uint32_t type, format, width, height, depth, mipCount, flags, usage;
-} FxResourceDesc;
-typedef struct { void *resource; FxResourceDesc desc; uint32_t state; } FxResource;
-typedef struct { VkDevice device; VkPhysicalDevice physicalDevice; PFN_vkGetDeviceProcAddr getDeviceProcAddr; } FxVkDevice;
-typedef struct { FxHeader header; FxVkDevice device; } FxCreateBackendVk;
-typedef struct { FxHeader header; uint32_t flags; FxDim maxRenderSize, maxUpscaleSize; FxMessage message; } FxCreateUpscale;
-typedef struct {
-    FxHeader header;
-    void *commandList;
-    FxResource color, depth, motionVectors, exposure, reactive, transparencyAndComposition, output;
-    FxFloat2 jitterOffset, motionVectorScale;
-    FxDim renderSize, upscaleSize;
-    bool enableSharpening;
-    float sharpness, frameTimeDelta, preExposure;
-    bool reset;
-    float cameraNear, cameraFar, cameraFovAngleVertical, viewSpaceToMetersFactor;
-    uint32_t flags;
-} FxDispatchUpscale;
-typedef struct { FxHeader header; uint64_t createDescType; void *device; uint64_t *outputCount; uint64_t *versionIds; const char **versionNames; } FxQueryVersions;
-typedef struct { FxHeader header; uint64_t versionId; const char *versionName; } FxQueryProviderVersion;
-typedef struct { FxHeader header; uint32_t displayWidth, displayHeight, qualityMode; uint32_t *outRenderWidth, *outRenderHeight; } FxQueryRenderSize;
-typedef struct { FxHeader header; uint32_t renderWidth, displayWidth; int32_t *outPhaseCount; } FxQueryPhaseCount;
-typedef struct { FxHeader header; int32_t index, phaseCount; float *outX, *outY; } FxQueryJitter;
-typedef struct { FxHeader header; uint64_t effectId; FxMessage message; uint32_t debugLevel; } FxConfigureDebug;
-
-enum {
-    FX_OK = 0,
-    FX_QUERY_GET_VERSIONS = 4, FX_QUERY_GET_PROVIDER_VERSION = 6, FX_CONFIGURE_GLOBALDEBUG = 7,
-    FX_CREATE_BACKEND_VK = 0x01000003,
-    FX_CREATE_UPSCALE = 0x10000, FX_DISPATCH_UPSCALE = 0x10001, FX_QUERY_RENDER_SIZE = 0x10003,
-    FX_QUERY_PHASE_COUNT = 0x10004, FX_QUERY_JITTER = 0x10005,
-    FX_QUALITY = 1,
-    FX_FORMAT_RGBA16F = 4, FX_FORMAT_RG16F = 18, FX_FORMAT_R32F = 28,
-    FX_TEXTURE2D = 2, FX_USAGE_UAV = 2, FX_USAGE_DEPTHTARGET = 4,
-    FX_STATE_UNORDERED_ACCESS = 2, FX_STATE_COMPUTE_READ = 4,
-    FX_DEBUG_VERBOSE = 0xfffffff,
-};
-
-typedef uint32_t (*PfnCreate)(void **ctx, FxHeader *desc, const void *alloc);
-typedef uint32_t (*PfnDestroy)(void **ctx, const void *alloc);
-typedef uint32_t (*PfnConfigure)(void **ctx, const FxHeader *desc);
-typedef uint32_t (*PfnQuery)(void **ctx, FxHeader *desc);
-typedef uint32_t (*PfnDispatch)(void **ctx, const FxHeader *desc);
+#include "../runtime/ffx_decls.h"
 
 #ifdef FSR4_CHECK_SDK_HEADERS
 #include <stddef.h>
@@ -81,25 +32,80 @@ typedef uint32_t (*PfnDispatch)(void **ctx, const FxHeader *desc);
 #include <ffx_api.h>
 #include <ffx_api_types.h>
 #include <ffx_upscale.h>
-#define SAME(ours, theirs) _Static_assert(sizeof(ours) == sizeof(struct theirs), #ours)
-#define AT(ours, f, theirs, g) _Static_assert(offsetof(ours, f) == offsetof(struct theirs, g), #ours "." #f)
-SAME(FxResource, FfxApiResource); SAME(FxResourceDesc, FfxApiResourceDescription);
-SAME(FxCreateUpscale, ffxCreateContextDescUpscale); AT(FxCreateUpscale, message, ffxCreateContextDescUpscale, fpMessage);
-SAME(FxDispatchUpscale, ffxDispatchDescUpscale);
-AT(FxDispatchUpscale, output, ffxDispatchDescUpscale, output);
-AT(FxDispatchUpscale, enableSharpening, ffxDispatchDescUpscale, enableSharpening);
-AT(FxDispatchUpscale, reset, ffxDispatchDescUpscale, reset);
-AT(FxDispatchUpscale, flags, ffxDispatchDescUpscale, flags);
-SAME(FxQueryVersions, ffxQueryDescGetVersions); SAME(FxQueryProviderVersion, ffxQueryGetProviderVersion);
-SAME(FxQueryRenderSize, ffxQueryDescUpscaleGetRenderResolutionFromQualityMode);
-SAME(FxQueryPhaseCount, ffxQueryDescUpscaleGetJitterPhaseCount); SAME(FxQueryJitter, ffxQueryDescUpscaleGetJitterOffset);
-SAME(FxConfigureDebug, ffxConfigureDescGlobalDebug);
-_Static_assert(FX_CREATE_UPSCALE == FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE && FX_DISPATCH_UPSCALE == FFX_API_DISPATCH_DESC_TYPE_UPSCALE
-    && FX_QUERY_RENDER_SIZE == FFX_API_QUERY_DESC_TYPE_UPSCALE_GETRENDERRESOLUTIONFROMQUALITYMODE
-    && FX_QUERY_PHASE_COUNT == FFX_API_QUERY_DESC_TYPE_UPSCALE_GETJITTERPHASECOUNT
-    && FX_QUERY_JITTER == FFX_API_QUERY_DESC_TYPE_UPSCALE_GETJITTEROFFSET
-    && FX_FORMAT_RGBA16F == FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT && FX_FORMAT_RG16F == FFX_API_SURFACE_FORMAT_R16G16_FLOAT
-    && FX_FORMAT_R32F == FFX_API_SURFACE_FORMAT_R32_FLOAT && FX_TEXTURE2D == FFX_API_RESOURCE_TYPE_TEXTURE2D, "FFX ids");
+#include <vk/ffx_api_vk.h>
+#define SAME(ours, theirs) _Static_assert(sizeof(ours) == sizeof(theirs), #ours " size")
+#define AT(ours, f, theirs, g) _Static_assert(offsetof(ours, f) == offsetof(theirs, g), #ours "." #f)
+#define EQ(ours, theirs) _Static_assert((uint64_t)(ours) == (uint64_t)(theirs), #ours " == " #theirs)
+// structures: every one, every field the game or this check sets or reads
+SAME(FxHeader, struct ffxApiHeader); AT(FxHeader, next, struct ffxApiHeader, pNext);
+SAME(FxResourceDesc, struct FfxApiResourceDescription);
+AT(FxResourceDesc, format, struct FfxApiResourceDescription, format);
+AT(FxResourceDesc, usage, struct FfxApiResourceDescription, usage);
+SAME(FxResource, struct FfxApiResource); AT(FxResource, desc, struct FfxApiResource, description);
+AT(FxResource, state, struct FfxApiResource, state);
+SAME(FxVkDevice, VkDeviceContext); AT(FxVkDevice, phys, VkDeviceContext, vkPhysicalDevice);
+AT(FxVkDevice, gdpa, VkDeviceContext, vkDeviceProcAddr);
+SAME(FxCreateBackendVk, struct ffxCreateBackendVKDesc); AT(FxCreateBackendVk, device, struct ffxCreateBackendVKDesc, deviceContext);
+SAME(FxCreateUpscale, struct ffxCreateContextDescUpscale);
+AT(FxCreateUpscale, flags, struct ffxCreateContextDescUpscale, flags);
+AT(FxCreateUpscale, maxRenderSize, struct ffxCreateContextDescUpscale, maxRenderSize);
+AT(FxCreateUpscale, maxUpscaleSize, struct ffxCreateContextDescUpscale, maxUpscaleSize);
+AT(FxCreateUpscale, message, struct ffxCreateContextDescUpscale, fpMessage);
+SAME(FxCreateUpscaleVersion, struct ffxCreateContextDescUpscaleVersion);
+AT(FxCreateUpscaleVersion, version, struct ffxCreateContextDescUpscaleVersion, version);
+SAME(FxOverrideVersion, struct ffxOverrideVersion); AT(FxOverrideVersion, versionId, struct ffxOverrideVersion, versionId);
+SAME(FxDispatchUpscale, struct ffxDispatchDescUpscale);
+#define DISPATCH(f) AT(FxDispatchUpscale, f, struct ffxDispatchDescUpscale, f)
+DISPATCH(commandList); DISPATCH(color); DISPATCH(depth); DISPATCH(motionVectors); DISPATCH(exposure); DISPATCH(reactive);
+DISPATCH(transparencyAndComposition); DISPATCH(output); DISPATCH(jitterOffset); DISPATCH(motionVectorScale);
+DISPATCH(renderSize); DISPATCH(upscaleSize); DISPATCH(enableSharpening); DISPATCH(sharpness); DISPATCH(frameTimeDelta);
+DISPATCH(preExposure); DISPATCH(reset); DISPATCH(cameraNear); DISPATCH(cameraFar); DISPATCH(cameraFovAngleVertical);
+DISPATCH(viewSpaceToMetersFactor); DISPATCH(flags);
+SAME(FxQueryVersions, struct ffxQueryDescGetVersions);
+AT(FxQueryVersions, createDescType, struct ffxQueryDescGetVersions, createDescType);
+AT(FxQueryVersions, device, struct ffxQueryDescGetVersions, device);
+AT(FxQueryVersions, outputCount, struct ffxQueryDescGetVersions, outputCount);
+AT(FxQueryVersions, versionIds, struct ffxQueryDescGetVersions, versionIds);
+AT(FxQueryVersions, versionNames, struct ffxQueryDescGetVersions, versionNames);
+SAME(FxQueryProviderVersion, struct ffxQueryGetProviderVersion);
+AT(FxQueryProviderVersion, versionName, struct ffxQueryGetProviderVersion, versionName);
+SAME(FxQueryRenderSize, struct ffxQueryDescUpscaleGetRenderResolutionFromQualityMode);
+AT(FxQueryRenderSize, outRenderHeight, struct ffxQueryDescUpscaleGetRenderResolutionFromQualityMode, pOutRenderHeight);
+SAME(FxQueryPhaseCount, struct ffxQueryDescUpscaleGetJitterPhaseCount);
+AT(FxQueryPhaseCount, outPhaseCount, struct ffxQueryDescUpscaleGetJitterPhaseCount, pOutPhaseCount);
+SAME(FxQueryJitter, struct ffxQueryDescUpscaleGetJitterOffset);
+AT(FxQueryJitter, outY, struct ffxQueryDescUpscaleGetJitterOffset, pOutY);
+SAME(FxConfigureDebug, struct ffxConfigureDescGlobalDebug);
+AT(FxConfigureDebug, message, struct ffxConfigureDescGlobalDebug, fpMessage);
+AT(FxConfigureDebug, debugLevel, struct ffxConfigureDescGlobalDebug, debugLevel);
+// constants: every one runtime/ffx_decls.h declares
+EQ(FX_OK, FFX_API_RETURN_OK);
+EQ(FX_QUERY_GET_VERSIONS, FFX_API_QUERY_DESC_TYPE_GET_VERSIONS); EQ(FX_OVERRIDE_VERSION, FFX_API_DESC_TYPE_OVERRIDE_VERSION);
+EQ(FX_QUERY_GET_PROVIDER_VERSION, FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION);
+EQ(FX_CONFIGURE_GLOBALDEBUG, FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG);
+EQ(FX_CREATE_BACKEND_VK, FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK);
+EQ(FX_EFFECT_UPSCALE, FFX_API_EFFECT_ID_UPSCALE); EQ(FX_CREATE_UPSCALE, FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE);
+EQ(FX_DISPATCH_UPSCALE, FFX_API_DISPATCH_DESC_TYPE_UPSCALE);
+EQ(FX_QUERY_RENDER_SIZE, FFX_API_QUERY_DESC_TYPE_UPSCALE_GETRENDERRESOLUTIONFROMQUALITYMODE);
+EQ(FX_QUERY_PHASE_COUNT, FFX_API_QUERY_DESC_TYPE_UPSCALE_GETJITTERPHASECOUNT);
+EQ(FX_QUERY_JITTER, FFX_API_QUERY_DESC_TYPE_UPSCALE_GETJITTEROFFSET);
+EQ(FX_CREATE_UPSCALE_VERSION, FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION);
+EQ(FX_UPSCALER_VERSION, FFX_UPSCALER_VERSION); EQ(FX_QUALITY_MODE_QUALITY, FFX_UPSCALE_QUALITY_MODE_QUALITY);
+EQ(FX_ENABLE_DEPTH_INFINITE, FFX_UPSCALE_ENABLE_DEPTH_INFINITE);
+EQ(FX_ENABLE_DEBUG_CHECKING, FFX_UPSCALE_ENABLE_DEBUG_CHECKING);
+EQ(FX_ENABLE_NON_LINEAR_COLORSPACE, FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE);
+EQ(FX_DISPATCH_NON_LINEAR_COLOR_SRGB, FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB);
+EQ(FX_FORMAT_RGBA16F, FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT); EQ(FX_FORMAT_RGBA8_UNORM, FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM);
+EQ(FX_FORMAT_R11G11B10F, FFX_API_SURFACE_FORMAT_R11G11B10_FLOAT);
+EQ(FX_FORMAT_RGB10A2_UNORM, FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM);
+EQ(FX_FORMAT_RG16F, FFX_API_SURFACE_FORMAT_R16G16_FLOAT); EQ(FX_FORMAT_R8_UNORM, FFX_API_SURFACE_FORMAT_R8_UNORM);
+EQ(FX_FORMAT_R32F, FFX_API_SURFACE_FORMAT_R32_FLOAT);
+EQ(FX_TEXTURE2D, FFX_API_RESOURCE_TYPE_TEXTURE2D); EQ(FX_USAGE_READ_ONLY, FFX_API_RESOURCE_USAGE_READ_ONLY);
+EQ(FX_USAGE_UAV, FFX_API_RESOURCE_USAGE_UAV); EQ(FX_USAGE_DEPTHTARGET, FFX_API_RESOURCE_USAGE_DEPTHTARGET);
+EQ(FX_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+EQ(FX_STATE_COMPUTE_READ, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+EQ(FX_DEBUG_ERRORS_WARNINGS, FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_WARNINGS);
+EQ(FX_DEBUG_VERBOSE, FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE);
 #endif
 
 #define CHECK_VK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) { fprintf(stderr, "%s: VkResult %d\n", #x, r_); exit(2); } } while (0)
@@ -271,7 +277,7 @@ int main(int argc, char **argv) {
 
     const uint32_t DW = 1280, DH = 720;
     uint32_t RW = 0, RH = 0;
-    FxQueryRenderSize qr = {{FX_QUERY_RENDER_SIZE}, DW, DH, FX_QUALITY, &RW, &RH};
+    FxQueryRenderSize qr = {{FX_QUERY_RENDER_SIZE}, DW, DH, FX_QUALITY_MODE_QUALITY, &RW, &RH};
     CHECK_FX(fxQuery(NULL, &qr.header));
     int32_t phases = 0;
     FxQueryPhaseCount qp = {{FX_QUERY_PHASE_COUNT}, RW, DW, &phases};
