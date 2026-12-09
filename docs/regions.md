@@ -176,6 +176,38 @@ more gets a blank tile (the game tile's file with every block zero, which draws 
 file that isn't there (a flagged cell with no file stops it with a crash). A DDS edited while the game runs is read
 again when the mods change or at the next start.
 
+## Collectopedia pictures
+
+A region's Collectopedia banner and its collectibles' icons are pictures of the mod's own, in the format of the cells
+of the game's own Collectopedia picture sheets: BC7 DDS files (DX10 header, `BC7_UNORM`) with every mip down to one
+pixel, 624 x 136 for a region banner and 80 x 80 for a collectible icon. `tools/collectopedia_pictures.py` makes both
+from ordinary pictures (it needs numpy and Pillow, as in `tools/requirements.txt`, and reads no game file). The game
+doesn't read these files yet: the Collectopedia pages of mod regions, which show them, are still being split into pull
+requests, and they say where a mod puts the files.
+
+    python tools/collectopedia_pictures.py icon   IN.png OUT.dds
+    python tools/collectopedia_pictures.py banner IN.png OUT.dds [--y Y | --crop X,Y,W,H] [--no-grade] [--png LOOK.png]
+
+- `icon` scales any picture, smaller or larger, to fit 80 x 80, keeping its shape: one that isn't square is centered on
+  transparency. Draw the object on a transparent background, as the game's own icons are; soft edges keep their alpha.
+- `banner` cuts a strip of the banner's shape from a screenshot (an in-game one is fine): the full width (the middle of
+  a picture wider than the banner's shape), centered at height `--y` (0 top, 1 bottom; 0.5 when left out), or exactly
+  the rectangle `--crop` gives in the input's pixels, scaled to 624 x 136 (a rectangle of another shape is stretched,
+  with a note saying the height that keeps it). It then grades it into the ranges of the game's own five region banners:
+  mean brightness 83 to 164 (of 255), contrast (its standard deviation) 28 to 56, mean saturation 0.23 to 0.52, each
+  moved only as far as the range's nearer end, and darker by 5% toward the bottom, where the name and percent sit. A
+  pixel made brighter has its color multiplied at most 4 times and the rest added as gray, so a dark screenshot's noise
+  doesn't become colored specks. The three columns at each side are transparent and the next one half, as on the game's
+  banners. `--no-grade` only cuts and scales.
+- `--png` also writes the picture before it is encoded, to look at.
+- Any picture Pillow reads will do: a camera photo is turned upright by its EXIF orientation first (`--crop` counts in
+  the upright picture), and a 16-bit gray picture is brought to 8 bits. One it can't read, or an output folder that
+  isn't there, stops it with a message (also for `--png`).
+
+The encoder is the tool's own (BC7 mode 6: one subset, endpoints from each 4 x 4 block's principal axis, refined once).
+It is made for pictures this size: a banner takes about a second, most of it starting Python and numpy. Mips are
+box-filtered in premultiplied alpha; at an odd size the last pixel joins the last pair, so the edges reach every mip.
+
 ## Setting
 
 `region_tables` in `xcx.ini`, or `XCX_REGION_TABLES`: `1` (default) on, `0` off. Off, a mod's `SEG_TerminalZone<id>`

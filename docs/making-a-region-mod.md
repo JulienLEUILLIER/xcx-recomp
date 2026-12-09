@@ -459,7 +459,8 @@ What a region mod can't do yet without the game's own content:
 - **The map screen's picture.** The map (Y) draws the game's own picture under a new region; minimap tiles (step 8)
   cover only the field minimap.
 - **Its own Collectopedia page and items.** A region's collection points give items of the game's lists (step 6); items,
-  names and rewards of the mod's own are a feature still being split into pull requests.
+  names and rewards of the mod's own are a feature still being split into pull requests. The tool for their
+  pictures is here already ([regions.md](regions.md), "Collectopedia pictures"); the game shows them once those land.
 - **Enemies of its own.** A region set holds no enemies, and an enemy keeps the region its enemy row names: an enemy
   that shows under the region's Enemy Index checkbox needs an enemy row of the mod's own, whose columns this guide
   doesn't cover.
