@@ -30,3 +30,5 @@ int collect_sheets_file(const char *path, char *out, size_t cap);
 // For romfs_mods_claim_also: 1 for a lookup key (lowercase, no mount) the game should open through rom:/ because a
 // grown sheet is served for it.
 int collect_sheets_claims(const char *key);
+// 1 when the grown sheet holds a mod picture for this ITM_CollectList row (in cell row - 1).
+int collect_sheets_has_icon(uint32_t row);

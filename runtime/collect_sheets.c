@@ -4,7 +4,9 @@
 // ui/image/icon_collectionitem_img.wilay holds the collectibles' 80x80 pictures, one cell each. The Collectopedia's
 // grid shows cell row - 1 for a row of ITM_CollectList, so a mod collectible's picture goes in cell row - 1. The item
 // info window (the Collectopedia's detail pane, the item box) shows cell index - 1 of the picture table row
-// (common.bdat, hash A8F92B3C) the item row's UI2 names.
+// (common.bdat, hash A8F92B3C) the item row's UI2 names; for a mod collectible with a picture here its reads answer
+// row itself (region_collect_pane_ui2 / region_collect_pane_index, hooked by recomp/regions.py), so a mod never
+// touches that table.
 //
 // A mod ships each picture as a BC7 DDS file of one cell with its mips, outside its RomFS (the game never reads it):
 //   <mod>/collectopedia/items/<collectible name>.dds  (80x80, the row's name in its mod.json)
@@ -216,10 +218,12 @@ fail:
 }
 
 #ifndef COLLECT_SHEETS_CORE_ONLY
+#include "cpu.h"
 #include "host.h"
 #include "mod_ids.h"
 #include "mod_state.h"
 #include "platform/platform.h"
+#include "regions.h"
 #include "rom_archive.h"
 #include "romfs_mods.h"
 #include "fs.h"
@@ -269,6 +273,14 @@ static uint8_t *game_copy(const char *key, size_t *n) {
     }
     romfs_close(h);
     return d;
+}
+
+// The collectible rows whose picture the grown sheet holds (bit per row; set once, when the sheet is made).
+#define ICON_ROWS 0x8000
+static uint8_t icon_rows[ICON_ROWS / 8];
+
+int collect_sheets_has_icon(uint32_t row) {
+    return row < ICON_ROWS && __atomic_load_n(&icon_rows[row >> 3], __ATOMIC_RELAXED) >> (row & 7) & 1;
 }
 
 // The sheet is made once a run, when the game first opens it, from the mods enabled then: the game reads its tables
@@ -402,6 +414,10 @@ static void make(const char *key) {
     }
     memcpy(made.path, file, sizeof file);
     made.state = 1;
+    for (int i = 0; i < np; i++)   // the rows the item info window's picture now finds in the sheet
+        if (pics[i].cell + 1 < ICON_ROWS)
+            __atomic_fetch_or(&icon_rows[(pics[i].cell + 1) >> 3], (uint8_t)(1u << ((pics[i].cell + 1) & 7)),
+                              __ATOMIC_RELAXED);
     rt_log("collectopedia: %s: %d mod picture(s), %d left out, %d short of mips, %u cells (%.2f ms)", key, np, left,
            short_mips, cells < s.count ? s.count : cells, (double)(plat_now_ns() - t0) / 1e6);
 done:
@@ -430,4 +446,39 @@ int collect_sheets_file(const char *path, char *out, size_t cap) {
     return ok;
 }
 int collect_sheets_claims(const char *key) { return !strcmp(key, ITEM_KEY) && collect_sheets_file(key, NULL, 0); }
+
+// ---- The item info window's picture (the Collectopedia's detail pane, the item box). Four places read the item row's
+// UI2 (a row of the picture table) and then that row's index, and show cell index - 1. A mod collectible whose picture
+// the grown sheet holds has it in cell row - 1, where the Collectopedia's grid looks: its UI2 read answers a marker
+// (PANE_MARK | row), and the index read that follows answers row without asking the table. Any other item, and every
+// item while no mod picture is in the sheet, gets what the table says.
+#define MAIN_BASE 0x7000000000ull
+#define TABLE_OF (MAIN_BASE + 0x3dd6e0)      // w0 = a table's name hash -> x0 = the table
+#define COLLECT_LIST_HASH 0xF18610CAu        // ITM_CollectList
+#define PANE_MARK 0x8000u                    // above every row number the game's picture table has
+
+void region_collect_pane_ui2(Cpu *c, uint64_t table, uint64_t row) {
+    uint32_t r = (uint32_t)row;
+    if (r <= MOD_COLLECT_GAME_ROWS || r >= PANE_MARK || !table || !collect_sheets_has_icon(r)) return;
+    // Is it the collectibles' table? Asked each time (only for a row with a mod picture): the game may load its tables
+    // again (at the title), so an address kept from before could be another table's. The getter's own call is done:
+    // x0 (its answer) and the other registers are put back after this call.
+    uint64_t x[31], sp = c->sp;
+    memcpy(x, c->x, sizeof x);
+    c->sp = (sp - 0x40) & ~15ull;
+    rt_call(c, TABLE_OF, 1, (uint64_t)COLLECT_LIST_HASH);
+    uint64_t t = c->x[0];
+    memcpy(c->x, x, sizeof x);
+    c->sp = sp;
+    if (table == t) c->x[0] = PANE_MARK | r;
+}
+
+// A marker from region_collect_pane_ui2 (the picture table's rows stay far below PANE_MARK); any other value, a large
+// UI2 of an item with no mod picture among them, goes to the table as the game would send it.
+int region_collect_pane_index(Cpu *c) {
+    uint32_t v = (uint32_t)c->x[2] & 0xffff;
+    if (v <= PANE_MARK + MOD_COLLECT_GAME_ROWS || !collect_sheets_has_icon(v - PANE_MARK)) return 0;
+    c->x[0] = v - PANE_MARK;   // index = row: the cell is row - 1
+    return 1;
+}
 #endif
