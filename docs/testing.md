@@ -345,7 +345,7 @@ function that applies a weather change (a few times per area, not per frame):
 
 | Where | How often | The check |
 |---|---|---|
-| `vk_exec_draw.c`, the draw setup | every replayed draw | `TEST_HOOKS_ON()` once before the draw-hide and hide-UI tests, and again before the world probe's camera capture |
+| `vk_exec_draw.c`, the draw setup | every replayed draw | `TEST_HOOKS_ON()` once before the draw-hide and hide-UI tests; the scene camera capture (`scene_camera.c`, which the world probe and Target lines ask for) has its own flag, one load per draw while nothing asks |
 | `nvn_api_cmd.c`, the draw calls | every recorded draw | before the draw-caller tally |
 | `nvn_api_obj.c`, `nvnQueuePresentTexture` | every present | before noting the presented image |
 | `vk_backend.c`, the present | every present | before the frame dump's capture key |
