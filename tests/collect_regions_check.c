@@ -1,6 +1,7 @@
 // runtime/collect_regions.c on its own, for tests/collect_regions_test.py: the Collectopedia's page slots for mod
 // regions, and the page entries and banner names added after the game's five. The game's functions the hooks call
-// (the region name, the two vector pushes, the string free) are the test's, and record what they were given. No game files.
+// (the region name, the two vector pushes, the string free) and the banner sheet's cells are the test's, and record
+// what they were given. No game files.
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,10 @@ static int fails, logs;
 void rt_log(const char *fmt, ...) { (void)fmt; logs++; }
 static int state_on = 1;
 int mod_state_on(void) { return state_on; }
+
+// runtime/collect_sheets.c's banner cell: -1 (no mod.json names a mod region) unless the test gives one.
+static int banner_of[256];
+int collect_sheets_banner_cell(uint32_t region) { return region < 256 && banner_of[region] ? banner_of[region] : -1; }
 
 // What the hooks pushed: an entry's region (the name the name function wrote) and picture index, a banner name's
 // region.
@@ -117,6 +122,15 @@ int main(void) {
     region_collect_entries(&c, 0x7000);
     CHECK(got[1] == 8 && got[3] == 9 && npushed == 2 && logs == 0, "a repeated build: slots %llu, %llu, %d log line(s)",
           (unsigned long long)got[1], (unsigned long long)got[3], logs);
+
+    // with the banner sheet's cells: each page shows its region's cell (a mod's banner, or the plain one)
+    banner_of[30] = 7, banner_of[26] = 5;
+    npushed = 0;
+    c = fresh();
+    region_collect_entries(&c, 0x7000);
+    CHECK(npushed == 2 && pushed[0].picture == 7 && pushed[1].picture == 5, "pictures %llu, %llu: the banner cells",
+          (unsigned long long)pushed[0].picture, (unsigned long long)pushed[1].picture);
+    memset(banner_of, 0, sizeof banner_of);
 
     // with the mod state off: a mod region gets no slot (its marks would be the game's flags), the game drops it
     state_on = 0;

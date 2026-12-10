@@ -986,8 +986,9 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
         // panel layout while mod regions exist is served with a row for each (runtime/region_layout.c), the field
         // minimap's grid and the mods' tiles while a mod has tiles (runtime/minimap_tiles.c), and the creator's list
         // layout, when no mod has it, with room for 8 rows once that copy was made this run (claimed while the 8-row
-        // list was wanted: runtime/creator_layout.c); the collectibles' picture sheet while an enabled mod has pictures
-        // for it is served grown with them (runtime/collect_sheets.c), built on a mod's own copy when there is one
+        // list was wanted: runtime/creator_layout.c); the Collectopedia's banner sheet while mod regions exist, and the
+        // collectibles' picture sheet while an enabled mod has pictures for it, are served grown with them
+        // (runtime/collect_sheets.c), built on a mod's own copy when there is one
         if (mode == FS_OPEN_READ && region_layout_file(path, p, sizeof p)) fs_trace("regions", path);
         else if (mode == FS_OPEN_READ && minimap_tiles_file(path, p, sizeof p)) fs_trace("minimap", path);
         else if (mode == FS_OPEN_READ && collect_sheets_file(path, p, sizeof p)) fs_trace("collect", path);

@@ -309,9 +309,9 @@ game.
 - The Collectopedia has pages for 5 mod regions (slots 8-12): the menu has room for 10 pages, and the five continents
   take the others. A sixth region's collectibles have no page (the log says so once for each such region), nor does a
   mod's row with a `zoneID` under 24 that none of the game's rows uses (a line once per zone). A category shows 8
-  collectibles at most (the merge report names a region with more). With the mod state off
-  (`mod_state = 0`) no mod region gets a page: a mod row's marks would be the game's own flags. A mod region's banner
-  shows the last continent's picture: the banner pictures (`ui/image/icon_zone.wilay`) are a fixed sheet of the game's.
+  collectibles at most (the merge report names a region with more). Its banner is the mod's
+  own or a plain one ([collectopedia-pictures.md](collectopedia-pictures.md)). With the mod state off (`mod_state = 0`)
+  no mod region gets a page: a mod row's marks would be the game's own flags.
 - Minimap tiles: rows stay below 100 and columns below 1000, since a tile's file name is its column and row written
   together and two cells would share one name past that: the grid reaches about 41 km south of Mira's center and about
   500 km east of it. Nothing covers z below -9984 (north of the game's map), where a row would be negative. The map

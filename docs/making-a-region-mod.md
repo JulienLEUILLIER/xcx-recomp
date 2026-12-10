@@ -373,7 +373,7 @@ region set's own folder has no game copy to combine onto, so its files still shi
 `zoneID`), at least one and at most 8 in each of the ten categories, their lucky panel, row and region rewards as
 `collepediareward` rows with the same `zoneID`, each row named in `mod.json`'s `rows` ([mod-state.md](mod-state.md),
 "Collectibles"). A collection point gives one when its `FLD_Litemlist` item names it as `"@row:<name>"`. Pictures
-(one per collectible) are DDS files beside the RomFS folder ([collectopedia-pictures.md](collectopedia-pictures.md)).
+(a banner for the page, one per collectible) are DDS files beside the RomFS folder ([collectopedia-pictures.md](collectopedia-pictures.md)).
 
 ## 7. Enemy Index
 

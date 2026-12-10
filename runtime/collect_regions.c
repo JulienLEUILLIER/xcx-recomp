@@ -12,14 +12,16 @@
 //   page reset (main+0x78f4d8) frees, and the page fill (main+0x792590) walks the first 10 of the list into a stack
 //   array of 10; the five continents take the others;
 // - an entry after the five: its name from the game's own region name (main+0x562460, which knows mod regions), its
-//   picture index 5 + page, past the game's five banner cells: the game draws its last banner, Cauldros' (seen in
-//   game);
+//   picture the banner cell runtime/collect_sheets.c gives the region (its mod's banner, or the plain one). When no
+//   mod.json names a mod region (a mod that writes the zoneID by hand), the sheet isn't grown and the entry takes index
+//   5 + page, past the game's five cells: the game then draws its last banner, Cauldros' (seen in game);
 // - a name in the banner list. The banner list is the game's list control (its count is the entries' count, set at
 //   main+0x7916b4), which scrolls through more items than its layout's five banner nodes: no layout change.
 // At the menu's other reads a zone above 15 with no page (a sixth mod region, any with the mod state off) reads as a
 // zone the build didn't meet, which the game skips (no_page). With no mod region in the table, or with the mod state
 // off, the game's five pages as they are.
 #include "regions.h"
+#include "collect_sheets.h"
 #include "cpu.h"
 #include "host.h"
 #include "mod_state.h"
@@ -33,7 +35,6 @@
 #define MENU_ENTRIES 0xd80u                  // the menu's page entries: begin, end, capacity
 #define BANNER_NAMES 0x1a8u                  // the banner list's names: begin, end, capacity
 #define ENTRY 0x48u
-#define GAME_PAGES 5u                        // the five continents
 #define FIRST_SLOT 8u
 #define SLOTS 5u                             // the menu's 10 pages less the game's five
 #define MENU_ZONES 16u                       // the zones the menu's page list and zone table keep
@@ -142,14 +143,15 @@ void region_collect_entries(Cpu *c, uint64_t menu) {
         ST32(e + 8, 0xffffffffu);
         c->x[8] = e + 0x10;
         rt_call(c, RW_NAME, 1, (uint64_t)slot_region[s]);
-        ST64(e + 0x40, (uint64_t)(GAME_PAGES + k));
+        int cell = collect_sheets_banner_cell(slot_region[s]);   // its banner, or the plain one
+        ST64(e + 0x40, (uint64_t)(cell >= 0 ? (uint32_t)cell : COLLECT_GAME_BANNERS + k));
         rt_call(c, MENU_PUSH, 2, menu + MENU_ENTRIES, e);
         rt_call(c, STR_FREE, 1, e + 0x10);
         k++;
     }
     put_back(c, &r);
     if (k != logged_pages)
-        rt_log("collectopedia: %u page(s) for mod regions after the game's %u", k, GAME_PAGES);
+        rt_log("collectopedia: %u page(s) for mod regions after the game's %u", k, COLLECT_GAME_BANNERS);
     logged_pages = k;
 }
 
