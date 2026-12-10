@@ -172,7 +172,12 @@ in a shell or a system setting that a game started by hand also sees, or that ga
   flags, mission states and accepted missions, written at every load before the field reads them. Its
   `data:<hex offset>:u8|u16|u32=<value>` lines (and `|=`, which sets bits and keeps the others in one atomic step)
   write a field of the game data object itself, such as a character's level: the offset below 0xB0000 and a multiple
-  of the width, the value decimal or `0x` hex and within the width.
+  of the width, the value decimal or `0x` hex and within the width. `data:zero:<hex offset>:<hex length>` zeroes a
+  range of it (inside the same 0xB0000 bytes), such as a list the lines after it write again. `unaccept=<mission id>`
+  takes a mission out of the accepted list (the game finishes a mission left in it again once its state goes back to
+  taken), and `accepted=clear` empties the list so the `accept=` lines after it refill it in their order (all three
+  2.0.0 only, as the `data:` lines). A file holds up to 16384 settings (comments and blank lines not counted), room for
+  a whole save's non-zero values.
 - `XCX_DEV_GRANT=<file>` (`runtime/dev_grant.c`): once per run, when the player has been in the field for 3 s after
   the first save load, these run in order on the game thread (a long list over several frames, 256 of the game's calls
   a frame), each checked by the game's own result or state. Numbers are decimal or `0x` hex; a line with a value out
