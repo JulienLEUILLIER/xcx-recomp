@@ -133,6 +133,8 @@ A mod can add collectibles: new rows of `ITM_CollectList` past the game's 300, w
   entries still go to the save as before, and a mod's collectibles held go to the mod state as values of that mod
   (`held/<name>` = the count, `held-b/<name>` and `held-c/<name>` = the rest of the entry). They come back with the
   save and stay dormant while the mod is off.
+- **Pictures.** A named collectible's picture in the Collectopedia and the item info window comes from the mod's
+  `collectopedia/items/<name>.dds` ([collectopedia-pictures.md](collectopedia-pictures.md)).
 - A row the `mod.json` doesn't name, or whose name is too long for its marks' names (over 87 bytes, 80 for a reward
   row), keeps its marks under `_undeclared`, by number (`collect/302`). In the item box it stays in the save's own
   list, as the game keeps it there without this (one of its 300 entries).
