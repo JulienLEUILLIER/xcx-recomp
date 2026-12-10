@@ -33,7 +33,7 @@ static const Line lines[] = {
     {TIPS, 1947596136u, "Your squad is simulated on this system.\nNo internet connection is needed."},
     // Tutorial: Online Mode and Offline Mode, the membership line
     {TIPS, 2198958457u, "Your squad is simulated on this system,\nso no internet connection is needed."},
-    // Squad screen: Join Your Division's description (the game's own name for the card stays)
+    // Squad screen: Quick Assignment's description (the game's own name for the card stays)
     {SCREENS, 3024467750u, "Join a squad of BLADEs from across Mira.\n"
                            "Recommended for players who want\nto enjoy the game at their own pace."},
     // Messages
@@ -62,7 +62,7 @@ static unsigned card_options(uint32_t table, uint32_t row) {
 static unsigned card_ours(uint32_t table, uint32_t row) {
     if (table != SCREENS) return 0;
     switch (row) {
-    case 3024467750u: return 1u << OPT_QUICK;   // Join Your Division's description
+    case 3024467750u: return 1u << OPT_QUICK;   // Quick Assignment's description
     default: return 0;
     }
 }

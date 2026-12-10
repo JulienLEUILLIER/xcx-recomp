@@ -3,7 +3,7 @@
 // read once through the game's table reader, the names and profile words from its text files) and fixed per BLADE of
 // the pool.
 //
-// - Level (Join Your Division squads): about 8% at 5..12, 72% at 13..60, 20% at 61..99, thinning towards 99.
+// - Level (Quick Assignment squads): about 8% at 5..12, 72% at 13..60, 20% at 61..99, thinning towards 99.
 // - Class: class ranks come with play, so a level gives a number of ranks earned; a BLADE walks Drifter, then the
 //   first class of one of the three lines, then one of its two next classes, then that one's last class
 //   (CHR_ClassInfo's promotions), ten ranks each. A third of those who mastered a last class have since moved to

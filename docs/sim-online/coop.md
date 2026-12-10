@@ -2,7 +2,7 @@
 
 Simulated online and co-op serve two kinds of players. Simulated online is for someone playing alone who wants Mira to
 feel lived in. Co-op is for people who want to play together. One setting, **Online mode**, gives each player the
-experience they want, and the two can share one session (Hybrid): your division's squad simulated while friends and
+experience they want, and the two can share one session (Hybrid): the Quick Assignment squad simulated while friends and
 private squads are real players. This page is for the author of a co-op add-on and anyone else building real-player
 online for the recomp: how the two plug in side by side, which files belong to whom, and how to check that they never
 collide.
@@ -16,7 +16,7 @@ One row in the F1 menu, **Game > Online > Online mode**, read at start:
 | Off (default) | the game's online as shipped (it can't connect offline) |
 | Simulated | the Online options simulated online answers, served by it |
 | Co-op | the options the co-op add-on registered served by it, the rest the game's |
-| Hybrid | the options the add-on registered served by it, Connect to Server, Join Your Division and the squad's records simulated, the rest the game's |
+| Hybrid | the options the add-on registered served by it, Connect to Server, Quick Assignment and the squad's records simulated, the rest the game's |
 
 In Co-op and Hybrid the connect entry of the Online menu can be chosen before the story allows it. The entry hook in
 `recomp/native_ui.py` answers the story question of the entry's enabled check with yes, from that one call site and
@@ -55,7 +55,7 @@ goes to `game` in Co-op, and in Hybrid to `sim` if simulated online serves it, e
 | Option | What it covers | Off | Simulated | Co-op | Hybrid |
 |---|---|---|---|---|---|
 | `connect` | Connect to Server, the "logged in" answer | game | sim | ext | sim |
-| `quick` | card 1, Join Your Division (Quick Assignment) | game | sim | ext | sim |
+| `quick` | card 1, Quick Assignment | game | sim | ext | sim |
 | `friends` | card 2, Play with Friends | game | game | ext | ext |
 | `create` | card 3, Create Private Squad | game | game | ext | ext |
 | `passcode` | card 4, Play in Private Squad | game | game | ext | ext |
@@ -85,7 +85,7 @@ with `online_ext_session(1)` / `online_ext_session(0)`; the log shows `sim onlin
 `... ended`. A simulated squad lasts until you go back to the title or load a save from the menu; an add-on's session
 ends when it says so.
 
-Both can be on at once (Hybrid: Join Your Division, then the add-on's squad), and `online_session()` then reports the
+Both can be on at once (Hybrid: Quick Assignment, then the add-on's squad), and `online_session()` then reports the
 simulated one: `SESSION_SIM`. So an add-on asks `online_ext_on()` for "is my session on" (1 from
 `online_ext_session(1)` to `online_ext_session(0)`), and doesn't test for `SESSION_EXT`.
 
@@ -209,15 +209,14 @@ int party_slot_listen(void (*fn)(int slot, int reserved));   // told of each ent
 
 ## Wording
 
-Our wording applies only to what simulated online serves (`runtime/sim_text.c`). Six lines of the game's text are
-ours: three in the tips table (the Intro to Squads title and page, and the membership line), two squad screen
-messages, and Join Your Division's description. The rule: a line is left as the game has it when any option it speaks for (`card_options`) is served by
-an add-on (`OWN_EXT`). So the
-"join a squad from Connect to Server" message follows `connect`, and "your squad and its members are simulated" is
-written only while none of the four squad cards is an add-on's; the tutorial lines speak for no card and are always
-ours while simulated online is on. Join Your Division's description is written only while that card is ours
-(`card_ours`). A card routed to co-op never says "simulated". The log line at start says how many
-lines were left as the game has them.
+Our wording applies only to what simulated online serves (`runtime/sim_text.c`). Six lines of the game's text are ours:
+three in the tips table (the Intro to Squads title and page, and the membership line), two squad screen messages, and
+Quick Assignment's description. The rule: a line is left as the game has it when any option it speaks for
+(`card_options`) is served by an add-on (`OWN_EXT`). So the "join a squad from Connect to Server" message follows
+`connect`, and "your squad and its members are simulated" is written only while none of the four squad cards is an
+add-on's; the tutorial lines speak for no card and are always ours while simulated online is on. Quick Assignment's
+description is written only while that card is ours (`card_ours`). A card routed to co-op never says "simulated". The
+log line at start says how many lines were left as the game has them.
 
 ## The registration call
 

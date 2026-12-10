@@ -3,9 +3,8 @@
 ## Connecting
 
 Online in the main menu runs the game's own Connect to Server sequence: its online tutorials (with our wording), then
-the squad screen with its four choices. **Join Your Division** (Quick Assignment) puts you in a squad drawn from the
-pool. Play with Friends and the two private squad cards give the game's offline answers until the parts that fill
-them are in.
+the squad screen with its four choices. **Quick Assignment** puts you in a squad drawn from the pool. Play with Friends
+and the two private squad cards give the game's offline answers until the parts that fill them are in.
 
 Joining unlocks what the game keeps for a squad: Change Squad, the Player List and the rest. The squad never disbands
 while you play. You leave it the way the game does, by returning to the title. Online needs the story point the game

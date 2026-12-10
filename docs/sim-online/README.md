@@ -11,7 +11,7 @@ to answer, on this computer. Nothing connects to the internet, and the game's sc
 It works with game version 2.0.0 and is off by default. One setting turns it on: Online mode, Simulated. Its cost and
 limits are in [design.md](design.md#cost-and-limits).
 
-Connect to Server works and Join Your Division puts you in a squad of BLADEs generated on this computer: a pool of
+Connect to Server works and Quick Assignment puts you in a squad of BLADEs generated on this computer: a pool of
 players with names, looks, levels, classes, gear and habits of their own, who come and go with the real clock and grow
 over real weeks, shown in the game's own Player List. One Online mode row decides who serves each Online option, so a
 co-op add-on can take over any of them. More parts follow, each with its own pages.

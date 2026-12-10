@@ -22,7 +22,7 @@ anywhere; sockets, name lookups and TLS still fail on the host as before.
   at the function start runs first. `tests/sim_online_hooks_test.py` checks that our sites and the catalog never
   overlap.
 - **Our wording.** `runtime/sim_text.c` makes, at every start, a copy of the game's text file in which six lines of
-  the online tutorials, squad screen messages and Join Your Division's description are our own sentences (keyed by
+  the online tutorials, squad screen messages and Quick Assignment's description are our own sentences (keyed by
   table and row id). Nothing of the game's text is shipped. Other languages keep the game's text. A line stays the
   game's when an add-on serves an option it speaks for.
 
@@ -37,7 +37,7 @@ an add-on hooking the screens above can take it. Three sites serve no single opt
 `online_session()` is the one answer to "is the player in a squad, and whose" (a simulated squad first). The table and
 the registration call are in [coop.md](coop.md).
 
-Simulated online serves Connect to Server, Join Your Division and the squad's members (the Player List). The rest stay
+Simulated online serves Connect to Server, Quick Assignment and the squad's members (the Player List). The rest stay
 the game's unless an add-on registers them. Later parts add options to the list of those simulated online serves.
 
 ## Cost and limits

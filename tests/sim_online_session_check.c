@@ -51,7 +51,8 @@ int main(void) {
     online_ext_session(0);
     CHECK(online_session() == SESSION_NONE && !online_ext_on());
 
-    // Hybrid: the division squad joined, then the add-on's session. Ours is reported first; the add-on's still shows.
+    // Hybrid: Quick Assignment's squad joined, then the add-on's session. Ours is reported first; the add-on's
+    // still shows.
     join("check");
     CHECK(online_session() == SESSION_SIM && !online_ext_on());
     online_ext_session(1);
