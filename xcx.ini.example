@@ -141,6 +141,11 @@
 # shows the EXP for a second, then the window, then the notices once it is closed. Takes effect at once. Game version
 # 2.0.0 only.
 # battle_results = original
+# Target lines (the Game tab's Target lines): off (default), on_you, enemies or all. In a fight, an arc from each
+# fighter to the one it is attacking, colored by side: all shows the party's and the enemies', enemies only the
+# enemies', on_you only the enemies attacking the character you control. Shown while that character fights; hidden in
+# cutscenes. Takes effect at once. Game version 2.0.0 only.
+# target_lines = off
 # Online mode (the Game tab, group Online): off (default) leaves online play as the game has it. simulated lets
 # Connect to Server join a squad that lives on this computer, with no server; nothing connects to the internet. coop and
 # hybrid hand all or part of online play to a co-op add-on (docs/sim-online/coop.md); without one they run as
