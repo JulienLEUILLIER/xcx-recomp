@@ -146,6 +146,14 @@ Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighb
   own. Wrecks a mod adds to a continent's own files are there while that continent's objects are loaded (see Limits).
   A continent's enemies spawn only while the party is on that continent's cells; those already spawned stay when it
   walks into the region ([mod-enemies.md](mod-enemies.md), "Where it spawns").
+- **Collectopedia** (By Region): a page per mod region whose collectibles `ITM_CollectList` holds (rows with the
+  region's id in `zoneID`), after the five continents, in the order the table first names them. Its banner shows the
+  region's name and percent, the banner list scrolls to it, and its rows, lucky panels and rewards (`collepediareward`
+  rows with its `zoneID`: lucky panel, whole row, whole region) work as the continents'. Give the page at least one
+  collectible in each of the ten categories: the game's page builder shows a stray cell in an empty category (the
+  merge report has a caveat naming the categories a region's page misses, counting each mod's rows on their own). Name
+  the rows in `mod.json` (`rows` of `ITM_CollectList` and `collepediareward`, [mod-state.md](mod-state.md),
+  "Collectibles"): their registered and reward marks are kept by those names. By Category keeps the five continents.
 
 ## The minimap's picture
 
@@ -222,6 +230,13 @@ game.
   "Other", a zone with its own checkbox counts as a continent; and the label setter shows the region's name for the new
   labels. The game keeps the checks by position, as it does for its own boxes; whether it writes them to the save has
   not been traced.
+- The Collectopedia (`runtime/collect_regions.c`) builds its pages from `ITM_CollectList`'s `zoneID` but keeps zones
+  0-15 only, and fills the five continents' page entries (name, banner picture) by hand. Its nine `zoneID` reads go
+  through a hook that gives a mod region a free page slot (8-12, in the order the page list build first meets them;
+  By Category's two reads get a zone that view skips instead, so it keeps the game's pages),
+  and one entry and one banner name per mod region page are added after the game's five, the name from the game's own
+  region name. The banner list is the game's list control, whose count follows the entries, so it scrolls to the new
+  pages with no layout change. With no mod region in the table nothing changes.
 - The field-region test (`region > 24` means "no field") answers 0 for a far region; the discovery flag of a far
   region comes from its `flg`; a probe install also uncovers the hexagons its site names in `SEG_ProbeListZone<id>`.
 - Region sets: the game's table of region rows holds 32, 31 of them its own, and the loader has no bounds check. A mod
@@ -291,6 +306,12 @@ game.
 - Regions 0 and 20 get no Enemy Index checkbox: 0 most likely means "no zone", and the story and add-on bosses share
   20, so their enemies stay under "Other". Only a mod region gets one: a `BTL_EnBookZone` row for a zone without
   hexagons changes nothing.
+- The Collectopedia has pages for 5 mod regions (slots 8-12): the menu has room for 10 pages, and the five continents
+  take the others. A sixth region's collectibles have no page (the log says so once for each such region), nor does a
+  mod's row with a `zoneID` under 24 that none of the game's rows uses (a line once per zone). A category shows 8
+  collectibles at most (the merge report names a region with more). With the mod state off
+  (`mod_state = 0`) no mod region gets a page: a mod row's marks would be the game's own flags. A mod region's banner
+  shows the last continent's picture: the banner pictures (`ui/image/icon_zone.wilay`) are a fixed sheet of the game's.
 - Minimap tiles: rows stay below 100 and columns below 1000, since a tile's file name is its column and row written
   together and two cells would share one name past that: the grid reaches about 41 km south of Mira's center and about
   500 km east of it. Nothing covers z below -9984 (north of the game's map), where a row would be negative. The map

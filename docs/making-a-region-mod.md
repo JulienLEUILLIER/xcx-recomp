@@ -368,6 +368,13 @@ for a placement file the game has, and the recomp combines them with the game's 
 adding collection points to Primordia both keep theirs), including enemy spawn groups in a continent's spawn file. A
 region set's own folder has no game copy to combine onto, so its files still ship whole.
 
+**Collectibles of its own** get a Collectopedia page for the region, after the five continents
+([regions.md](regions.md), "Collectopedia"): rows of `ITM_CollectList` with `"<8C44DF98>": "@region:ashen-shoal"` (its
+`zoneID`), at least one and at most 8 in each of the ten categories, their lucky panel, row and region rewards as
+`collepediareward` rows with the same `zoneID`, each row named in `mod.json`'s `rows` ([mod-state.md](mod-state.md),
+"Collectibles"). A collection point gives one when its `FLD_Litemlist` item names it as `"@row:<name>"`. Pictures
+(one per collectible) are DDS files beside the RomFS folder ([collectopedia-pictures.md](collectopedia-pictures.md)).
+
 ## 7. Enemy Index
 
 A `BTL_EnBookZone` row with the region's id (`BTL_EnBookZone.json`) gives the region a checkbox in the Enemy Index
@@ -458,8 +465,6 @@ What a region mod can't do yet without the game's own content:
   from the author's own map tools. Collision can be written from the mod's triangles (step 5).
 - **The map screen's picture.** The map (Y) draws the game's own picture under a new region; minimap tiles (step 8)
   cover only the field minimap.
-- **Its own Collectopedia page and items.** A region's collection points give items of the game's lists (step 6); items,
-  names and rewards of the mod's own are a feature still being split into pull requests.
 - **Enemies of its own.** A region set holds no enemies, and an enemy keeps the region its enemy row names: an enemy
   that shows under the region's Enemy Index checkbox needs an enemy row of the mod's own, whose columns this guide
   doesn't cover.
