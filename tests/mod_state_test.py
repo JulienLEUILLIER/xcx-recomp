@@ -735,6 +735,15 @@ class ModState(unittest.TestCase):
                          ['place 24 isle #24 - -', 'place 20 low cove before primordia', 'place 26 low isle after cove',
                           'place 25 low #25 - -', 'place 30 low cape after isle/isle'])
 
+    def test_a_mods_folder_by_its_mod_json_id(self):
+        # an id mod.json renames is found under its folder; the folder's own name, an unknown id and a mod that is off
+        # are not
+        self.mod('reef-v2', {'id': 'coral', 'flags': [{'name': 'seen', 'type': 1}]})
+        self.mod('off', {'id': 'off'})
+        self.enable('isle', 'reef-v2', 'reef')
+        out, _ = self.handed('folder isle', 'folder coral', 'folder reef-v2', 'folder off', 'folder nobody')
+        self.assertEqual(self.answers(out, 'folder'), [['1', 'isle'], ['1', 'reef-v2'], ['0', '-'], ['0', '-'], ['0', '-']])
+
     def test_a_bad_place_is_left_out_and_the_mod_kept(self):
         # after/before is a hint for the lists: a value that can't be a name is logged and left out, never the file
         self.mod('odd', {'id': 'odd', 'regions': [{'name': 'a', 'id': 30, 'after': None},
