@@ -41,7 +41,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_DRAW_CALLERS=1\|2` | Tally the game's draw calls by the game code that made them, and log the table every 5 s (`draw callers: ...`). `1`: draws of more than one instance; `2`: every draw, indirect ones too. See [What a draw is](#what-a-draw-is). |
 | `XCX_NAV_TRACE=1` | Log the Mods tab's focus around each pad or arrow press (see [Debug traces](#debug-traces)). |
 | `XCX_ROMFS_TRACE=1`, `XCX_ROMFS_TRACE_STACK=<text>` | Write every distinct path the game looks up to `romfs-trace.txt` (see [Debug traces](#debug-traces)); with the second, the guest call chain for paths containing that text. |
-| `XCX_DEV_GRANT=<file>` | Grants through the game's own functions once the field is up after the first save load: a Skell, Skell flight, items, the event scripts' named settings, a ride in the Skell ([Game state](#game-state)). |
+| `XCX_DEV_GRANT=<file>`, `XCX_DEV_GRANT_LOADS=<n>` | Grants, most through the game's own functions, once the field is up after the first save load (or the n-th): a Skell, Skell flight, items, the event scripts' named settings, a ride in the Skell, fuel, gear, a story scene, a chapter title card ([Game state](#game-state)). |
 | `XCX_SAVE_META=1` | Writes the game data object out with a JSON of its known fields (funds, Miranium, Division, the save's place and time, the zone and leader now): 10 s after the party leader is first in the field after a save loaded from the title (`XCX_SAVE_META_SETTLE=<s>`, 0 to 600), after each save the game writes, every `XCX_SAVE_META_EVERY=<s>` seconds (0 to 3600, default 0: none), and at a plan's `meta` line. Into `XCX_SAVE_META_DIR` (default `<profile>/save-meta`; `run_game.py` deletes its profile copy, so give the run a folder); `XCX_SAVE_META_BYTES=<n>` (4096 to 16777216, default 720896: the whole object) and `XCX_SAVE_META_FIELDS=<name:offset:type ...>` ([Game state](#game-state)). |
 | `XCX_RENDER_LIST_WATCH=1` | The slot flip does not wait for the render job; the flips that meet a running job, and lists that close in another slot than they opened in, are logged ([architecture.md](architecture.md), "Threads and cores"). |
 | `XCX_RENDER_LIST_DELAY_MS=<ms>` | Once the render thread has flipped, the first five closes of a command list on another thread wait this long (at most 1500). With `XCX_RENDER_LIST_WATCH=1` it brings out the start-up crash the flip's wait prevents. |
@@ -172,11 +172,18 @@ in a shell or a system setting that a game started by hand also sees, or that ga
   flags, mission states and accepted missions, written at every load before the field reads them. Its
   `data:<hex offset>:u8|u16|u32=<value>` lines (and `|=`, which sets bits and keeps the others in one atomic step)
   write a field of the game data object itself, such as a character's level: the offset below 0xB0000 and a multiple
-  of the width, the value decimal or `0x` hex and within the width.
-- `XCX_DEV_GRANT=<file>` (`runtime/dev_grant.c`): once per run, when the player has been in the field for 3 s after
-  the first save load, these run in order on the game thread (a long list over several frames, 256 of the game's calls
-  a frame), each checked by the game's own result or state. Numbers are decimal or `0x` hex; a line with a value out
-  of range or a word too many is refused, with its line number:
+  of the width, the value decimal or `0x` hex and within the width. `data:zero:<hex offset>:<hex length>` zeroes a
+  range of it (inside the same 0xB0000 bytes), such as a list the lines after it write again. `unaccept=<mission id>`
+  takes a mission out of the accepted list (the game finishes a mission left in it again once its state goes back to
+  taken), and `accepted=clear` empties the list so the `accept=` lines after it refill it in their order (all three
+  2.0.0 only, as the `data:` lines). A file holds up to 16384 settings (comments and blank lines not counted), room for
+  a whole save's non-zero values.
+- `XCX_DEV_GRANT=<file>` (`runtime/dev_grant.c`): once per run, when the player has been in the field for 3 s after the
+  first save load (the n-th time the field comes up with `XCX_DEV_GRANT_LOADS=<n>`, for a plan that saves and loads that
+  save first; each earlier load is logged, and any time the field goes down counts, a map jump too; a value that is not
+  a count from 1 to 100 is logged and taken as 1), up to 4096 grants run in order on the game thread (a long list over
+  several frames, 256 of the game's calls a frame), each checked by the game's own result or state. Numbers are decimal
+  or `0x` hex; a line with a value out of range or a word too many is refused, with its line number:
 
 | Line | What it does | The check in the log |
 |---|---|---|
@@ -184,11 +191,18 @@ in a shell or a system setting that a game started by hand also sees, or that ga
 | `item <type> <id> [count]` | The game's add-item call (type 0 to 255, id 1 to 65535), count times (1 to 999, default 1), without the pick-up notice. | `added` with how many the game took |
 | `status <NAME> <id> <value>` | The event scripts' named setter (`MONEY`, `ITM_PRECIOUS`, `RELATE`, ...: capitals, digits and `_`, up to 23), with the id and value the scripts pass (`ITM_PRECIOUS 104 1` adds key item 104). | the setter's `done`, or `NOT done` when it asks to be called again; it says `done` for a name it does not have too, so check the state it sets with `XCX_SAVE_META` |
 | `flight` | Skell flight, set as the story sets it (a flag, through the game's flag setter). | the flag read back |
+| `skell <preset> <owner> <fill> 0` | As `skell`, then the copies of the preset's parts that the game's call also puts in the item box taken back out, so a save whose item box the file writes line by line gets no extras. | as `skell`, and how many part copies were taken out |
+| `fuel full`, `fuel <amount>` | `full`: the field scripts' fuel top-up (`fld.dollFuelFull`'s call) for the four party slots. That call only queues an event for the Skell, so `<amount>` (0 or more, below 1e9) is a data write instead: that much fuel in every Skell in the hangar, not checked against the frame's maximum. | `full`, or how many Skells got the amount |
+| `equip <who> <type> <id>` | A data write, not a game function: the newest item of that type and id in the item box (grant it first with `item`) goes into the character's slot for the type (who: 0 Cross, else a party member's `pc_id`, up to 22; ground gear only: types 1 to 5 armor, 6 and 7 weapons; id 1 to 8191), as the equipment menu leaves it. The class's own limits are not checked. | `equipped`, or `not in the item box` |
+| `event <scene>` | A story or mission scene script (up to 23 characters) played the way a chapter's field script plays it, through the field's event requester; what it writes is the game's own doing. The lines after it wait until it ends and the field has been up for 3 s again (a scene may end in a load; when the field is not back within 30 s, the lines after it are left out); a scene still running after 4 minutes is ended by the grant, and one that changes nothing in the flag store for 60 s never started (its own conditions do not hold) and is given up. A scene runs as if its story point had come: played far from that point it can leave a state the story never reaches, and a few scenes played one after another from an earlier point crashed the game; play each from the point just before it. | `ended`, `NOT ended within the limit` or `given up`, with the time |
+| `chaptertitle <text id> [frames]` | The chapter title card, as the story shows it (text ids 1000 + 10 × chapter + 1: 1001 the prologue up to 1121 chapter 12), held for that many 1/60 s (default 150, up to 36000: wall time, not counted frames); the lines after it wait. | `shown`, then `closed` |
 | `ride <jump id> [mode]` | The map jump that lands the player seated in their Skell (1000: the Hangar; mode 1 to 255, default 1, as the script native passes). The lines after it wait for the field to be back (up to 30 s); when the game starts no load within 10 s, the ride is asked once more. | `landed in zone N`, or `NOT landed` and the rest left out |
 
 A grant runs once per run: loading a save again does not repeat it, so a save made after the grants and loaded again
 shows what the save kept. The list starts once no `warp` or `jump` is under way, and a plan's `warp`, `jump` or
-`spot` waits until it is done (rides landed included), so no move meets a grant; with `XCX_DEV_WARP` set, whose warp
+`spot` waits until it is done (rides landed included), up to its own 60 s, so no move meets a grant (a list with a
+long `event` or `chaptertitle` outlasts that: the plan line then logs the dev grant as still running and does not
+move); with `XCX_DEV_WARP` set, whose warp
 after the load would meet a ride, rides are left out (logged). The grants and the `data:` lines need the 2.0.0 game;
 another build logs that and does nothing. The field counts as up when the party leader is there and the zone reads
 non-zero, as for `XCX_DEV_WARP`: a save made in the open sea, where the zone reads 0, gets no grants.
