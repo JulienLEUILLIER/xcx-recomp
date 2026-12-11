@@ -199,6 +199,211 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(e.exception.id, 'state.newer_format')
 
 
+class FfxTest(unittest.TestCase):
+    """The FidelityFX step (installer/steps.py Ffx) with fake downloads: pins of small fake files, urlopen serving
+    them, and on Linux a fake installer.fsr4up whose build writes a library. No network, no compiler."""
+
+    def setUp(self):
+        from unittest import mock
+        from installer import steps
+        self.steps, self.mock = steps, mock
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.dest, self.temp = base / 'dest', base / 'temp'
+        self.temp.mkdir()
+        self.served = {}   # url -> bytes; a missing url fails like a dead link
+        self.fetched = []
+        self.built = []
+        self.pin('loader.dll', b'loader')
+        self.pin('upscaler.dll', b'upscaler')
+        self.license = self.pinned('license.md', b'MIT')
+        self.src = self.pinned('fsr4up.tar.gz', self.archive(('LICENSE', 'THIRD_PARTY_NOTICES.md')))
+        fake = SimpleNamespace(FSR4UP_COMMIT='c0ffee', FSR4UP_URL=self.src[0], FSR4UP_SIZE=self.src[1],
+                               FSR4UP_SHA256=self.src[2], FSR4UP_SO='libfsr4.so',
+                               LICENSE_FILES=('LICENSE', 'THIRD_PARTY_NOTICES.md'), build=self.build)
+        self.loader, self.upscaler = steps.FFX_LOADER, steps.FFX_UPSCALER
+        pins = {self.loader: self.pinned('loader.dll', b'loader'),
+                self.upscaler: self.pinned('upscaler.dll', b'upscaler')}
+        for p in (mock.patch.object(steps, 'FFX_PINS', pins),
+                  mock.patch.object(steps, 'FFX_LICENSE', ('AMD-license.md', *self.license)),
+                  mock.patch.object(steps.urllib.request, 'urlopen', self.urlopen),
+                  mock.patch.dict(sys.modules, {'installer.fsr4up': fake})):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    @staticmethod
+    def archive(names):
+        """A gzipped tar shaped like fsr4up-vk's source archive at the fake commit, holding names."""
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode='w:gz') as t:
+            for n in names:
+                info = tarfile.TarInfo(f'fsr4up-vk-c0ffee/{n}')
+                info.size = len(n)
+                t.addfile(info, io.BytesIO(n.encode()))
+        return buf.getvalue()
+
+    def pin(self, name, data):
+        self.served[f'https://example.invalid/{name}'] = data
+
+    def pinned(self, name, data):
+        import hashlib
+        url = f'https://example.invalid/{name}'
+        self.served[url] = data
+        return url, len(data), hashlib.sha256(data).hexdigest()
+
+    def urlopen(self, url, timeout=None):
+        self.fetched.append(url.rsplit('/', 1)[1])
+        if url not in self.served:
+            raise OSError('HTTP Error 404')
+        return io.BytesIO(self.served[url])
+
+    def build(self, dll, src, work, out_dir, *, cxx, sysroot, vk_include, python, log):
+        self.built.append((dll.read_bytes(), src.read_bytes()))
+        if getattr(self, 'build_fails', False):
+            raise OSError('clang++ failed')
+        (work / 'src').mkdir(parents=True)
+        for n in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
+            (work / 'src' / n).write_text(n)
+        out_dir.mkdir(parents=True)
+        (out_dir / 'libfsr4.so').write_bytes(b'so:' + dll.read_bytes())
+        return out_dir / 'libfsr4.so'
+
+    def run_ffx(self, windows=True, devices=('AMD Radeon RX 9070 XT',), **opts):
+        layout = Layout(root=Path('.'), dev=True, release='1.0', python=Path('python'), tools=Path('tools'),
+                        recomp=Path('recomp'), llvm=Path('llvm'), deps=Path('deps'), runtime=Path('rt'),
+                        runtime_lib=Path('lib'), ninja=Path('ninja'), hactool=Path('hactool'), xlate=Path('xlate'))
+        options = SimpleNamespace(**{'fsr4': True, **opts})
+        out = io.StringIO()
+        ctx = runner.Context(layout, self.dest, self.temp, Reporter(out=out), options, state=state.load(self.dest))
+        ctx.host = {'devices': [{'name': n} for n in devices]}
+        self.fetched.clear()
+        with self.mock.patch.object(self.steps, 'ffx_windows', lambda: windows):
+            result = runner.run_steps([self.steps.Ffx()], ctx)
+        events = [json.loads(line) for line in out.getvalue().splitlines()]
+        rec = state.load(self.dest)['steps'].get('ffx', {})
+        warnings = [e['id'] for e in events if e['type'] == 'warning']
+        ran = any(e['type'] == 'step' and e['state'] == 'started' for e in events)
+        return SimpleNamespace(result=result, rec=rec, warnings=warnings, ran=ran)
+
+    def test_windows_downloads_both_dlls_and_the_license_once(self):
+        r = self.run_ffx()
+        self.assertEqual(r.result, 'ok')
+        self.assertEqual((self.dest / self.loader).read_bytes(), b'loader')
+        self.assertEqual((self.dest / self.upscaler).read_bytes(), b'upscaler')
+        self.assertEqual((self.dest / 'licenses' / 'AMD-license.md').read_bytes(), b'MIT')
+        self.assertEqual(sorted(self.fetched), ['license.md', 'loader.dll', 'upscaler.dll'])
+        self.assertEqual(r.rec['installed'], self.steps.FFX_VERSION)
+        self.assertEqual(r.warnings, [])
+        self.assertFalse((self.temp / 'ffx').exists())
+        r = self.run_ffx()   # current: nothing again
+        self.assertFalse(r.ran)
+        self.assertEqual(self.fetched, [])
+        (self.dest / self.upscaler).unlink()   # a library gone: fetched again
+        r = self.run_ffx()
+        self.assertTrue(r.ran)
+        self.assertEqual(sorted(self.fetched), ['license.md', 'upscaler.dll'])
+
+    def test_off_and_no_amd_gpu_fetch_nothing(self):
+        r = self.run_ffx(fsr4=False)
+        self.assertEqual((r.result, self.fetched), ('ok', []))
+        r = self.run_ffx(devices=('NVIDIA GeForce RTX 4090',))
+        self.assertEqual((r.rec.get('skipped'), r.warnings, self.fetched), ('no_amd', [], []))
+        self.assertFalse((self.dest / self.loader).exists())
+        r = self.run_ffx()   # an AMD GPU added since: the skipped run is not current
+        self.assertEqual(r.rec['installed'], self.steps.FFX_VERSION)
+
+    def test_linux_archive_without_licence_builds_nothing(self):
+        data = self.archive(('LICENSE',))
+        self.served[self.src[0]] = data
+        import hashlib
+        fake = sys.modules['installer.fsr4up']
+        with self.mock.patch.multiple(fake, FSR4UP_SIZE=len(data), FSR4UP_SHA256=hashlib.sha256(data).hexdigest()):
+            r = self.run_ffx(windows=False)
+        self.assertEqual((r.warnings, self.built), (['warn.ffx_failed'], []))
+
+    def test_license_first(self):
+        del self.served[self.license[0]]
+        r = self.run_ffx(windows=False)
+        self.assertEqual(r.warnings, ['warn.ffx_failed'])
+        self.assertEqual((self.fetched, self.built), (['license.md'], []))
+
+    def test_any_gpu_forces_it(self):
+        r = self.run_ffx(fsr4=False, fsr4_any_gpu=True, devices=('NVIDIA GeForce RTX 4090',))
+        self.assertEqual(r.rec['installed'], self.steps.FFX_VERSION)
+        self.assertTrue((self.dest / self.loader).is_file())
+
+    def test_radv_names_count_as_amd(self):
+        self.assertTrue(self.steps.amd_gpu({'devices': [{'name': 'AMD Radeon RX 7900 XTX (RADV NAVI31)'}]}))
+        self.assertFalse(self.steps.amd_gpu({'devices': [{'name': 'Intel(R) Arc(tm) A770 Graphics'}]}))
+        self.assertFalse(self.steps.amd_gpu(None))
+
+    def test_wrong_hash_warns_keeps_nothing_and_retries(self):
+        good = self.served['https://example.invalid/upscaler.dll']
+        self.served['https://example.invalid/upscaler.dll'] = b'tampered'
+        r = self.run_ffx()
+        self.assertEqual(r.result, 'ok')   # the game runs without it
+        self.assertEqual(r.warnings, ['warn.ffx_failed'])
+        self.assertTrue(r.rec['failed'])
+        self.assertFalse((self.dest / self.loader).exists())   # nothing half installed
+        self.assertFalse((self.temp / 'ffx').exists())
+        self.served['https://example.invalid/upscaler.dll'] = good
+        r = self.run_ffx()   # a failed run is not current: tried again
+        self.assertTrue(r.ran)
+        self.assertEqual(r.rec['installed'], self.steps.FFX_VERSION)
+
+    def test_dead_link_warns(self):
+        del self.served['https://example.invalid/loader.dll']
+        r = self.run_ffx()
+        self.assertEqual(r.warnings, ['warn.ffx_failed'])
+
+    def test_a_library_the_player_put_there_is_kept(self):
+        self.dest.mkdir()
+        (self.dest / self.loader).write_bytes(b'the player\'s')
+        r = self.run_ffx()
+        self.assertEqual(r.warnings, ['warn.ffx_kept'])
+        self.assertEqual((self.dest / self.loader).read_bytes(), b'the player\'s')
+        self.assertEqual(self.fetched, [])
+
+    def test_new_pins_replace_what_the_last_run_installed(self):
+        self.run_ffx()
+        self.pin('upscaler.dll', b'upscaler 2')
+        new = self.pinned('upscaler.dll', b'upscaler 2')
+        with self.mock.patch.dict(self.steps.FFX_PINS, {self.upscaler: new}):
+            r = self.run_ffx()
+        self.assertEqual(r.warnings, [])
+        self.assertEqual((self.dest / self.upscaler).read_bytes(), b'upscaler 2')
+
+    def test_linux_builds_fsr4up_from_the_dll_and_the_source(self):
+        r = self.run_ffx(windows=False)
+        self.assertEqual(r.result, 'ok')
+        self.assertEqual(self.built, [(b'upscaler', self.served[self.src[0]])])
+        self.assertEqual(sorted(self.fetched), ['fsr4up.tar.gz', 'license.md', 'upscaler.dll'])
+        self.assertEqual((self.dest / 'libfsr4.so').read_bytes(), b'so:upscaler')
+        self.assertFalse((self.dest / self.loader).exists())
+        lic = sorted(p.name for p in (self.dest / 'licenses').iterdir())
+        self.assertEqual(lic, ['AMD-license.md', 'fsr4up-vk-LICENSE', 'fsr4up-vk-THIRD_PARTY_NOTICES.md'])
+        self.assertEqual(list(r.rec['files']), ['libfsr4.so'])
+        self.assertFalse(self.run_ffx(windows=False).ran)
+
+    def test_linux_build_failure_warns_and_retries(self):
+        self.build_fails = True
+        r = self.run_ffx(windows=False)
+        self.assertEqual((r.result, r.warnings), ('ok', ['warn.ffx_failed']))
+        self.assertFalse((self.dest / 'libfsr4.so').exists())
+        self.build_fails = False
+        r = self.run_ffx(windows=False)
+        self.assertTrue((self.dest / 'libfsr4.so').is_file())
+
+    def test_download_leaves_no_part_file(self):
+        part = self.temp / 'x.part'
+        with self.assertRaises(OSError):
+            self.steps.download(Reporter(out=io.StringIO()), 'ffx', 'https://example.invalid/loader.dll', 6,
+                                '0' * 64, part)
+        self.assertFalse(part.exists())
+
+
 class LayoutTest(unittest.TestCase):
     def test_linux_dev_layout_builds(self):
         # Built on every system, so a field Layout drops is caught on Windows too; it only reads VERSION and git.

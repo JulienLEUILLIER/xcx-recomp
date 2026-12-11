@@ -1,4 +1,4 @@
-"""The eight setup steps of docs/installer.md: check, extract, dlc, lift, compile, prepare, dlss, cleanup.
+"""The nine setup steps of docs/installer.md: check, extract, dlc, lift, compile, prepare, dlss, ffx, cleanup.
 
 Extraction runs in this process through tools/extract.py (the package's sibling tools/, which ships with it) and the
 bundled hactool; lift and compile run the bundled Python on recomp/gen.py and tools/build_game.py, whose output goes to
@@ -6,7 +6,8 @@ bundled hactool; lift and compile run the bundled Python on recomp/gen.py and to
 with the bundled clang (hostcheck.c).
 
 Install folder: exefs/, romfs/ (romfs.bin, index.json), aoc/<index>/ (the add-on content's RomFS), profile/, xcx.exe
-and its DLLs, nvngx_dlss.dll (with --dlss), romfs-index.bin, xcx_xlate.exe, xcx.ini, xcx-install.json.
+and its DLLs, nvngx_dlss.dll (with --dlss), the FidelityFX library (with --fsr4) and licenses/, romfs-index.bin,
+xcx_xlate.exe, xcx.ini, xcx-install.json.
 Temp folder (<temp>/<dest name>-<hash>): check/ (ExeFS of both inputs, the host check), gen/ (C), build/ (objects),
 logs/ (kept by the cleanup).
 """
@@ -19,6 +20,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.request
@@ -1305,7 +1307,156 @@ class Dlss(Step):
         return {'installed': DLSS_VERSION}
 
 
-# ---- 7. clean up
+# ---- 7. FidelityFX libraries (upscaler = fsr4)
+
+FFX_VERSION = '2.4.0'   # AMD FidelityFX SDK: FSR 4.1.2 and FSR 3.1
+FFX_SDK = f'https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v{FFX_VERSION}/Kits/FidelityFX'
+# name in the install folder: (url, size, SHA-256). The SDK's docs/license.md lists both signed DLLs among the files
+# under its MIT terms; it goes to licenses/ beside them.
+FFX_LOADER = 'amd_fidelityfx_loader_vk.dll'
+FFX_UPSCALER = 'amd_fidelityfx_upscaler_vk.dll'
+FFX_PINS = {
+    FFX_LOADER: (f'{FFX_SDK}/signedbin/{FFX_LOADER}', 39184,
+                 '38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9'),
+    FFX_UPSCALER: (f'{FFX_SDK}/signedbin/{FFX_UPSCALER}', 36135696,
+                   '4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7'),
+}
+FFX_LICENSE = ('AMD-FidelityFX-SDK-license.md', f'{FFX_SDK}/docs/license.md', 65770,
+               '32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb')
+
+
+def amd_gpu(host):
+    """An AMD GPU among the host check's Vulkan devices, by name ("AMD Radeon RX 9070 XT", RADV's "AMD Radeon RX
+    7900 XTX (RADV NAVI31)"): the GPUs FSR 4 may run on. Which of them it does run on, the game learns from the
+    library's version list."""
+    return any('AMD' in d['name'].upper() or 'RADEON' in d['name'].upper() for d in (host or {}).get('devices', []))
+
+
+def ffx_windows():
+    """Which library the Ffx step installs: AMD's DLLs (Windows) or fsr4up-vk built here (Linux). A function, so the
+    tests take both paths on either system."""
+    return os.name == 'nt'
+
+
+def fsr4up():
+    """installer/fsr4up.py, which builds fsr4up-vk; None in a release that predates it."""
+    try:
+        from . import fsr4up as m
+    except ImportError:
+        return None
+    return m
+
+
+class Ffx(Step):
+    """With --fsr4 and an AMD GPU (or --fsr4-any-gpu): the FidelityFX library the game loads for upscaler = fsr4,
+    beside it, and its licences in licenses/. Windows: AMD's signed loader and upscaler DLLs from the FidelityFX SDK
+    repository, pinned. Linux: AMD publishes no Linux library, so fsr4up-vk (installer/fsr4up.py) is built here from
+    AMD's pinned upscaler DLL and fsr4up-vk's pinned source archive with the bundled toolchain. A library in the
+    install folder that is neither the pinned one nor the one the last run installed is the player's and is kept. A
+    failure warns and is tried again on the next run; the game runs on FXAA without the library."""
+
+    id = 'ffx'
+
+    def files(self):
+        """The library files in the install folder."""
+        if ffx_windows():
+            return list(FFX_PINS)
+        m = fsr4up()
+        return [m.FSR4UP_SO if m else 'amd_fidelityfx_upscaler_vk.so']
+
+    def key(self, ctx):
+        o = ctx.options
+        if not getattr(o, 'fsr4', False) and not getattr(o, 'fsr4_any_gpu', False):
+            return fingerprint('ffx-1', 'off')
+        pins = [FFX_VERSION, *(sha for _, _, sha in FFX_PINS.values()), FFX_LICENSE[3]]
+        if not ffx_windows():
+            m = fsr4up()
+            pins = [FFX_PINS[FFX_UPSCALER][2], FFX_LICENSE[3],
+                    *((m.FSR4UP_COMMIT, m.FSR4UP_SHA256) if m else ('no-builder',))]
+        gate = 'any-gpu' if getattr(o, 'fsr4_any_gpu', False) else 'amd'
+        return fingerprint('ffx-1', 'windows' if ffx_windows() else 'linux', gate, *pins)
+
+    def current(self, ctx, record):
+        # A run skipped for want of an AMD GPU runs again: the GPU is known only once the check ran, after the plan,
+        # and a player may have added one since. Without one that run is a log line.
+        if record.get('failed') or record.get('skipped'):
+            return False
+        return not record.get('installed') or all((ctx.dest / n).is_file() for n in record.get('files', {}))
+
+    def run(self, ctx):
+        o, rep = ctx.options, ctx.reporter
+        forced = getattr(o, 'fsr4_any_gpu', False)
+        if not getattr(o, 'fsr4', False) and not forced:
+            return {}
+        if not forced and not amd_gpu(getattr(ctx, 'host', None)):
+            # The box is ticked by default, so most players without an AMD GPU never chose it: a log line, no warning
+            rep.log('ffx: no AMD GPU among the Vulkan devices, nothing downloaded')
+            return {'skipped': 'no_amd'}
+        # A library already there stays when it is the player's: neither what the last run installed nor the pin
+        last = (ctx.record(self.id) or {}).get('files', {})
+        pinned = {n: pin[2] for n, pin in FFX_PINS.items()}
+        for name in self.files():
+            target = ctx.dest / name
+            if target.is_file() and file_sha256(target) not in (last.get(name), pinned.get(name)):
+                rep.warning('warn.ffx_kept', path=str(target))
+                return {'kept': True}
+        work = ctx.temp / 'ffx'
+        try:
+            # The licence first: a site that fails there has not cost a download of the libraries or a build
+            lic = download(rep, 'ffx', *FFX_LICENSE[1:], work / (FFX_LICENSE[0] + '.part'))
+            built = self.fetch_windows(ctx, work) if ffx_windows() else self.build_linux(ctx, work)
+            (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
+            replace_file(lic, ctx.dest / 'licenses' / FFX_LICENSE[0])
+            for name, path in built.items():   # last, together: a failure above leaves the old library in place
+                replace_file(path, ctx.dest / name)
+        except (OSError, http.client.HTTPException) as e:   # downloads (download), the build, a DLL the game holds
+            rep.warning('warn.ffx_failed', detail=str(e)[:300])
+            return {'failed': True}
+        finally:
+            remove(work)
+        return {'installed': FFX_VERSION, 'files': {n: file_sha256(ctx.dest / n) for n in self.files()}}
+
+    def fetch_windows(self, ctx, work):
+        """Both DLLs into work/; {install name: path}. A DLL already in place with the pinned hash is not fetched."""
+        out = {}
+        for name, (url, size, sha) in FFX_PINS.items():
+            if (ctx.dest / name).is_file() and file_sha256(ctx.dest / name) == sha:
+                continue
+            ctx.reporter.log(f'ffx: {url}')
+            out[name] = download(ctx.reporter, 'ffx', url, size, sha, work / (name + '.part'))
+        return out
+
+    def build_linux(self, ctx, work):
+        """fsr4up-vk built from AMD's upscaler DLL and its source archive (installer/fsr4up.py build) and its notices
+        into licenses/; {install name: path}."""
+        m = fsr4up()
+        if not m:
+            raise OSError('this release has no fsr4up-vk builder (installer/fsr4up.py)')
+        rep, lay = ctx.reporter, ctx.layout
+        url, size, sha = FFX_PINS[FFX_UPSCALER]
+        rep.log(f'ffx: {url}; fsr4up-vk {m.FSR4UP_URL}')
+        dll = download(rep, 'ffx', url, size, sha, work / (FFX_UPSCALER + '.part'))
+        src = download(rep, 'ffx', m.FSR4UP_URL, m.FSR4UP_SIZE, m.FSR4UP_SHA256, work / 'fsr4up-vk.tar.gz.part')
+        # Its licence files must be there before anything is built: the library does not go out without them
+        with tarfile.open(src) as t:
+            names = set(t.getnames())
+        for name in m.LICENSE_FILES:
+            if f'fsr4up-vk-{m.FSR4UP_COMMIT}/{name}' not in names:
+                raise OSError(f'the fsr4up-vk archive has no {name}')
+        rep.progress('ffx', 'build', force=True)
+        # work/build: a folder of its own, since build() empties the folder it gets (the downloads stay in work/)
+        so = m.build(dll, src, work / 'build', work / 'out', cxx=lay.llvm / 'bin' / 'clang++',
+                     sysroot=lay.sysroot or Path('/'),
+                     vk_include=lay.deps / 'include' if lay.deps else Path('/usr/include'), python=lay.python,
+                     log=lambda line: rep.log(f'ffx: {line}'))
+        # fsr4up-vk's licence and its notices for the AMD code and data it carries, from the sources build() unpacked
+        (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
+        for name in m.LICENSE_FILES:
+            replace_file(work / 'build' / 'src' / name, ctx.dest / 'licenses' / f'fsr4up-vk-{name}')
+        return {m.FSR4UP_SO: so}
+
+
+# ---- 8. clean up
 
 class Cleanup(Step):
     id = 'cleanup'
@@ -1323,10 +1474,10 @@ class Cleanup(Step):
         rep.progress('cleanup', 'temp', force=True)
         for stale in dest.glob('update-merge-*'):
             remove(stale)
-        for name in ('gen', 'build', 'check', 'dlc'):
+        for name in ('gen', 'build', 'check', 'dlc', 'ffx'):
             remove(ctx.temp / name)
         return {}
 
 
 def all_steps():
-    return [Check(), Extract(), Dlc(), Lift(), Compile(), Prepare(), Dlss(), Cleanup()]
+    return [Check(), Extract(), Dlc(), Lift(), Compile(), Prepare(), Dlss(), Ffx(), Cleanup()]
