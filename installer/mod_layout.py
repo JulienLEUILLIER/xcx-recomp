@@ -48,7 +48,7 @@ SHOWN = 12   # names a note lists before "and N more"
 MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtime/mod_state.c, mod_manifest_read)
             'cheats/',     # Atmosphere cheat files for the Cheats tab (runtime/cheats.c, load_mod)
             'minimap/',    # its tiles for the field minimap (runtime/minimap_tiles.c)
-            'collectopedia/')   # its collectibles' pictures (runtime/collect_sheets.c)
+            'collectopedia/')   # its collectibles' pictures and region banners (runtime/collect_sheets.c)
 
 
 class LayoutError(Exception):
