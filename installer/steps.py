@@ -141,6 +141,28 @@ def remove(path):
         path.unlink()
 
 
+def download(rep, step, url, size, sha256, part):
+    """url into part (a .part name in the temp folder), with step's 'download' progress, checked against the pinned
+    size and SHA-256. Raises OSError (a bad file too) or http.client.HTTPException: a connection cut mid-file raises
+    IncompleteRead, which is not an OSError. A failure leaves no part file behind."""
+    rep.progress(step, 'download', 0, size, 'bytes', force=True)
+    try:
+        part.parent.mkdir(parents=True, exist_ok=True)
+        h, done = hashlib.sha256(), 0
+        with urllib.request.urlopen(url, timeout=60) as r, open(part, 'wb') as f:
+            while block := r.read(1 << 20):
+                f.write(block)
+                h.update(block)
+                done += len(block)
+                rep.progress(step, 'download', min(done, size), size, 'bytes')
+        if done != size or h.hexdigest() != sha256:
+            raise OSError(f'{done} bytes, SHA-256 {h.hexdigest()[:16]}, not the expected file')
+    except BaseException:
+        remove(part)
+        raise
+    return part
+
+
 def replace_file(src, dst):
     """Copy src over dst through a temporary name, so a cancelled copy never leaves half a file under dst's name."""
     tmp = dst.with_name(dst.name + '.tmp')
@@ -1271,24 +1293,12 @@ class Dlss(Step):
             rep.warning('warn.dlss_kept', path=str(target))
             return {'kept': True}
         part = ctx.temp / (DLSS_DLL + '.part')
-        rep.progress('dlss', 'download', 0, DLSS_SIZE, 'bytes', force=True)
         rep.log(f'dlss: {DLSS_URL} (license {DLSS_LICENSE})')
         try:
-            part.parent.mkdir(parents=True, exist_ok=True)
-            h, done = hashlib.sha256(), 0
-            with urllib.request.urlopen(DLSS_URL, timeout=60) as r, open(part, 'wb') as f:
-                while block := r.read(1 << 20):
-                    f.write(block)
-                    h.update(block)
-                    done += len(block)
-                    rep.progress('dlss', 'download', min(done, DLSS_SIZE), DLSS_SIZE, 'bytes')
-            if done != DLSS_SIZE or h.hexdigest() != DLSS_SHA256:
-                raise OSError(f'{done} bytes, SHA-256 {h.hexdigest()[:16]}, not the expected file')
+            download(rep, 'dlss', DLSS_URL, DLSS_SIZE, DLSS_SHA256, part)
             replace_file(part, target)
             remove(part)
-        # urllib's errors, timeouts and a bad file; a connection cut mid-file raises http.client.IncompleteRead,
-        # which is not an OSError
-        except (OSError, http.client.HTTPException) as e:
+        except (OSError, http.client.HTTPException) as e:   # urllib's errors, timeouts, a bad file (download)
             remove(part)
             rep.warning('warn.dlss_download_failed', url=DLSS_URL, detail=str(e)[:300])
             return {'failed': True}
