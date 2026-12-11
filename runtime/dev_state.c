@@ -229,6 +229,32 @@ static uint64_t store_address(uint64_t main_base) {
     return plat_mem_readable(p, STORE_SIZE) ? p : 0;
 }
 
+// One flag store value (bits 1, 2, 4, 8, 16 or 32 at index), for the test plan's until / press / skipif conditions
+// (ui/menu.cpp plan_term), read as the game holds it now. 1 when read; the 2.0.0 game only, as the store's address is
+// that build's.
+int dev_state_flag(uint32_t bits, uint32_t index, uint32_t *out) {
+    const Region *r = region_of(bits);
+    if (!r || index >= r->count || strcmp(rt_game_name, "2.0.0")) return 0;
+    uint64_t store = store_address(ldr_module(0)->base);
+    if (!store) return 0;
+    uint32_t bit = index * bits, word;
+    if (!plat_mem_read(store + r->off + (bit / 32) * 4u, &word, 4)) return 0;
+    *out = field_get(word, bits, bit % 32);
+    return 1;
+}
+
+int dev_state_flag_ok(uint32_t bits, uint32_t index, uint32_t value) {
+    const Region *r = region_of(bits);
+    return r && index < r->count && (bits == 32 || !(value >> bits));
+}
+
+// The game's event state (main+0x1fefaf4, as frame_rate.c xcx_cutscene reads it): 0 in normal play, 2 or more while a
+// cutscene plays, and 1 while a field talk is open (seen on 2.0.0 in automated runs that talk to NPCs; other screens,
+// such as shops, were not checked). 1 when read; the 2.0.0 game only.
+int dev_state_event(uint32_t *out) {
+    return !strcmp(rt_game_name, "2.0.0") && plat_mem_read(ldr_module(0)->base + 0x1fefaf4, out, 4);
+}
+
 // The store's word can be written: read-write, or frozen (read-write to the game; memory.c thaws it on the write).
 static int writable(uint64_t addr) {
     uint64_t end;

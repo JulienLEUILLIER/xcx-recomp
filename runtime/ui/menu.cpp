@@ -32,6 +32,7 @@ extern "C" {
 
 extern "C" {
 #include "cfg.h"
+#include "dev_state.h"   // the test plan's until / press / skipif conditions
 #include "cheats.h"
 #include "ov.h"
 #include "mods.h"
@@ -434,6 +435,18 @@ extern "C" void menu_vk_release(void) {
 //   probe <label>                  log the pad's raw and shaped sticks ("menu: test probe <label>: ...")
 //   shot <label>                   this frame to XCX_MENU_TEST_DIR as menu-shot-<step>-<name>-<label>.png
 //   hideui on|off                  skip the game's UI draws and the step box, for clean pictures
+//   until <cond> [<frames>]        wait until the condition holds, at most <frames> (default 600); logs
+//                                  "menu: test until <cond>: met after N frames" or "... timed out after N frames"
+//   press <BUTTON> <every> <cond> [<frames>]  press the button every <every> frames (8 at least) until the
+//                                  condition holds (checked every frame), at most <frames> (default 600); no press
+//                                  while it holds but waits out its /n frames; logs as until with the press count
+//   skipif <cond> <label>          when the condition holds now, go on after "label <label>" (forward only)
+//   label <name>                   a place skipif can go to; does nothing itself
+//                                  Conditions: flag:<bits>:<index><op><value> (op = == != >= <= > <; '=' is ==),
+//                                  event<op><value> (the game's event state: 0 normal play, 1 field talk, 2+ cutscene),
+//                                  or several joined by '|' (any holds); a trailing /<n> means it must hold n frames
+//                                  in a row (event==0/90: no talk for 1.5 s at 60 fps). A line that is not one of
+//                                  these shapes is refused at the start, as any line not understood
 //   tab <name>|off                 open the menu on that tab (kTabIds), or close it
 //   focus <XCX_KEY>                the cursor on that row; a row the open tab lacks is looked for on the next tabs
 //   button <NAME>[+<NAME2>] [n]    Switch button(s) held n frames on the fake pad (default 6)
@@ -2638,7 +2651,7 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
 // ---- the test plan (XCX_MENU_TEST_CAL; test hooks, test_hooks.h; the lines are in the test hooks' comment above)
 // op: s step, k set, p pad, w wobble (ax[0] axis, ax[1] amplitude), c cal (ax[0] 1: nowait), C calwait, l clear,
 // u unplug, g plug, W world, S scriptdone, x close, z wait, r probe, h shot, T tab, F focus, B button, P padpress,
-// q click, Z hideui, e a line another file handles (run).
+// q click, Z hideui, 1 until, 2 press, 3 skipif, 4 label, e a line another file handles (run).
 enum { PLAN_MAX = 1024 };
 // How long a plan line waits before it logs that it is stuck and goes on: a calibration, a settings write, a pad
 // plugged back in; and the title and the save's load (a cold shader cache makes that slow).
@@ -2749,6 +2762,9 @@ static struct {
     uint64_t pp_start;
     int ck_phase;                   // click: 0 idle, 1 move there, 2 button down, 3 button up, 4 done (the input step
     float ck_x, ck_y;               // of menu_overlay_frame advances 1..3, one a frame); where
+    uint64_t cl_start, cl_held, cl_next;   // until / press: the frame it began, the first frame the condition held in
+    int cl_presses, cl_end, cl_nopad;      // the current run, the next press; presses so far; 1 met, 2 timed out
+    uint64_t cl_took;                      // (kept while a press's button is let go), and after how many frames
 } g_plan;
 
 // the tabs' names in the plan's "tab <name>" line and its log lines
@@ -2760,6 +2776,113 @@ static double plan_secs(const char *s) {
     char *end;
     double v = strtod(s, &end);
     return end != s && !*end && v >= 0 && v <= 86400 ? v : -1;
+}
+
+// until / press / skipif conditions. One term: flag:<bits>:<index><op><value> (a flag store value, dev_state.c
+// dev_state_flag) or event<op><value> (the game's event state, dev_state_event); terms joined by '|' hold when any
+// does; a trailing /<n> asks for n frames in a row. With check set, only whether the text is one (the plan's parse);
+// otherwise whether it holds now, a value that cannot be read counting as not holding.
+static int plan_term(const char *t, int check) {
+    uint32_t have = 0, bits = 0, index = 0;
+    const char *p;
+    if (!strncmp(t, "flag:", 5)) {
+        char *e;
+        if (!isdigit((unsigned char)t[5])) return 0;
+        bits = (uint32_t)strtoul(t + 5, &e, 10);
+        if (*e != ':' || !(bits == 1 || bits == 2 || bits == 4 || bits == 8 || bits == 16 || bits == 32)) return 0;
+        const char *d = e + 1;
+        if (!isdigit((unsigned char)*d)) return 0;
+        unsigned long long ix = strtoull(d, &e, 10);
+        if (ix > 0xFFFFFFFFull) return 0;
+        index = (uint32_t)ix;
+        p = e;
+        if (!check && !dev_state_flag(bits, index, &have)) return 0;
+    } else if (!strncmp(t, "event", 5)) {
+        p = t + 5;
+        if (!check && !dev_state_event(&have)) return 0;
+    } else return 0;
+    static const char *const ops[] = {"==", "!=", ">=", "<=", "=", ">", "<"};   // two-character ones first
+    int k = 0, n = 0;
+    for (; k < 7; k++)
+        if (!strncmp(p, ops[k], n = (int)strlen(ops[k]))) break;
+    if (k == 7 || !isdigit((unsigned char)p[n])) return 0;   // a whole number: no sign, no space
+    char *e;
+    unsigned long long vv = strtoull(p + n, &e, 10);
+    if (*e || vv > 0xFFFFFFFFull) return 0;
+    uint32_t v = (uint32_t)vv;
+    if (check) return !bits || dev_state_flag_ok(bits, index, v);   // the index and the value fit the width
+    const char *op = ops[k];
+    if (!strcmp(op, "=") || !strcmp(op, "==")) return have == v;
+    if (!strcmp(op, "!=")) return have != v;
+    if (!strcmp(op, ">=")) return have >= v;
+    if (!strcmp(op, "<=")) return have <= v;
+    if (!strcmp(op, ">")) return have > v;
+    if (!strcmp(op, "<")) return have < v;
+    return 0;
+}
+
+static int plan_count_ok(const char *w);
+
+// Any term holds now (check: every term is well formed, and the /<n> too).
+static int plan_cond_now(const char *cond, int check = 0) {
+    char buf[160];
+    if (snprintf(buf, sizeof buf, "%s", cond) >= (int)sizeof buf) return 0;
+    char *slash = strrchr(buf, '/');
+    if (slash) {
+        if (check && !plan_count_ok(slash + 1)) return 0;
+        *slash = 0;
+    }
+    if (check && !*buf) return 0;
+    for (char *t = buf; t;) {   // terms joined by '|'
+        char *bar = strchr(t, '|');
+        if (bar) *bar = 0;
+        int ok = plan_term(t, check);
+        if (check && !ok) return 0;
+        if (!check && ok) return 1;
+        t = bar ? bar + 1 : NULL;
+    }
+    return check;
+}
+
+// The condition has held for its /n frames (1 without one); tracks the run in g_plan.cl_held.
+static int plan_cond(const char *cond, uint64_t frame) {
+    const char *slash = strrchr(cond, '/');
+    uint64_t need = slash ? (uint64_t)strtoul(slash + 1, NULL, 10) : 1;
+    if (!plan_cond_now(cond)) { g_plan.cl_held = 0; return 0; }
+    if (!g_plan.cl_held) g_plan.cl_held = frame;
+    return frame - g_plan.cl_held + 1 >= (need ? need : 1);
+}
+
+static int plan_button_bit(const char *name);
+
+// A frame count in a plan line: digits only, 1 to 10000000 (about 46 hours at 60 fps)
+static int plan_count_ok(const char *w) {
+    if (!*w || strlen(w) > 12) return 0;
+    for (const char *c = w; *c; c++)
+        if (!isdigit((unsigned char)*c)) return 0;
+    long v = atol(w);
+    return v >= 1 && v <= 10000000;
+}
+
+// until / press / skipif / label lines whose words make sense, so a typo is refused at the start (logged with its line)
+// instead of a wait that only times out. The same shapes plan_frame reads: until <cond> [<frames>], press <BUTTON>
+// <every> <cond> [<frames>], skipif <cond> <label> (a condition held now, so no /<n>), label <name>.
+static int plan_closed_ok(char op, const char *rest) {
+    char buf[200], *w[6];
+    int n = 0;
+    if (snprintf(buf, sizeof buf, "%s", rest) >= (int)sizeof buf) return 0;
+    for (char *t = buf; *t;) {   // the words, split by spaces and tabs
+        if (*t == ' ' || *t == '\t') { *t++ = 0; continue; }
+        if (n == 6) return 0;
+        w[n++] = t;
+        t += strcspn(t, " \t");
+    }
+    if (op == '1') return (n == 1 || (n == 2 && plan_count_ok(w[1]))) && plan_cond_now(w[0], 1);
+    if (op == '2')
+        return (n == 3 || (n == 4 && plan_count_ok(w[3]))) && plan_button_bit(w[0]) >= 0 && plan_count_ok(w[1]) &&
+               plan_cond_now(w[2], 1);
+    if (op == '3') return n == 2 && !strchr(w[0], '/') && strlen(w[1]) < 64 && plan_cond_now(w[0], 1);
+    return n == 1 && strlen(w[0]) < 64;   // label <name>
 }
 
 static void plan_parse(void) {
@@ -2848,6 +2971,10 @@ static void plan_parse(void) {
         else if (!strcmp(op, "tab") && *rest) c.op = 'T';
         else if (!strcmp(op, "focus") && *rest) c.op = 'F';
         else if (!strcmp(op, "button") && *rest) c.op = 'B', g_plan.pad_input = 1;
+        else if (!strcmp(op, "until") && plan_closed_ok('1', rest)) c.op = '1';
+        else if (!strcmp(op, "press") && plan_closed_ok('2', rest)) c.op = '2', g_plan.pad_input = 1;
+        else if (!strcmp(op, "skipif") && plan_closed_ok('3', rest)) c.op = '3';
+        else if (!strcmp(op, "label") && plan_closed_ok('4', rest)) c.op = '4';
         else if (!strcmp(op, "padpress") && *rest) c.op = 'P', g_plan.pad_input = 1, g_plan.padpress = 1;
         else if (!strcmp(op, "click") && sscanf(rest, "%*s %15s", dir) == 1 && (!strcmp(dir, "left") || !strcmp(dir, "right")))
             c.op = 'q', g_plan.pad_input = 1;
@@ -3039,6 +3166,25 @@ static int plan_padpress(uint64_t frame, const char *text) {
 
 // Once per presented frame, behind TEST_HOOKS_ON(): runs the plan's lines until one has to wait (a new step's box,
 // the pad settling, a calibration and its write to xcx.ini, the world, a wait, a picture).
+// A step line: the step before it done (unless done is 0: already logged), the box and the log on the new one, and the
+// menu open on it (unless nomenu); the plan goes on 15 frames later, so the box shows the new step before anything
+// changes (it stays up all step)
+static void plan_step_begin(const char *text, uint64_t frame, int done = 1) {
+    if (done) plan_step_done();
+    g_plan.step++;
+    g_plan.cals = 0;
+    int nl = (int)strcspn(text, " ");
+    snprintf(g_plan.name, sizeof g_plan.name, "%.*s", nl, text);
+    for (char *p = g_plan.name; *p; p++) if (strchr("/\\:*?\"<>|", *p)) *p = '_';   // the pictures' file names
+    snprintf(g_plan.what, sizeof g_plan.what, "%s", text[nl] ? text + nl + 1 : "");
+    rt_log("menu: test step %d/%d %s: %s", plan_num(), g_plan.total, g_plan.name, g_plan.what);
+    if (!g_plan.nomenu) {
+        g_tab_request = TAB_CONTROLS;   // the step box and the stick rows from its start
+        if (!g_open.load()) set_open(1);
+    }
+    g_plan.resume = frame + 15;
+}
+
 static void plan_frame(uint64_t frame) {
     if (!plan_running()) return;
     if (g_plan.btn_up && frame >= g_plan.btn_up) {   // button / padpress: let go of the fake pad button
@@ -3071,19 +3217,7 @@ static void plan_frame(uint64_t frame) {
         const PlanCmd &c = g_plan.cmd[g_plan.pc++];
         switch (c.op) {
         case 's': {
-            plan_step_done();
-            g_plan.step++;
-            g_plan.cals = 0;
-            int nl = (int)strcspn(c.text, " ");
-            snprintf(g_plan.name, sizeof g_plan.name, "%.*s", nl, c.text);
-            for (char *p = g_plan.name; *p; p++) if (strchr("/\\:*?\"<>|", *p)) *p = '_';   // the pictures' file names
-            snprintf(g_plan.what, sizeof g_plan.what, "%s", c.text[nl] ? c.text + nl + 1 : "");
-            rt_log("menu: test step %d/%d %s: %s", plan_num(), g_plan.total, g_plan.name, g_plan.what);
-            if (!g_plan.nomenu) {
-                g_tab_request = TAB_CONTROLS;   // the step box and the stick rows from its start
-                if (!g_open.load()) set_open(1);
-            }
-            g_plan.resume = frame + 15;   // the box shows the new step before anything changes (it stays up all step)
+            plan_step_begin(c.text, frame);
             return;
         }
         case 'k': {
@@ -3202,6 +3336,76 @@ static void plan_frame(uint64_t frame) {
             else g_plan.resume = frame + (uint64_t)r;
             return;
         }
+        case '1':     // until <cond> <frames>
+        case '2': {   // press <BUTTON> <every> <cond> <frames>
+            char cond[160] = "", nm[32] = "";
+            int every = 45, limit = 600;
+            if (c.op == '1') sscanf(c.text, "%159s %d", cond, &limit);
+            else sscanf(c.text, "%31s %d %159s %d", nm, &every, cond, &limit);
+            if (!g_plan.cl_start)
+                g_plan.cl_start = frame, g_plan.cl_held = 0, g_plan.cl_next = frame, g_plan.cl_presses = 0,
+                g_plan.cl_end = 0, g_plan.cl_nopad = 0;
+            uint64_t took = g_plan.cl_end ? g_plan.cl_took : frame - g_plan.cl_start;
+            int met = g_plan.cl_end ? g_plan.cl_end == 1 : plan_cond(cond, frame);
+            if (g_plan.cl_end || met || took >= (uint64_t)limit) {
+                if (!g_plan.cl_end) g_plan.cl_end = met ? 1 : 2, g_plan.cl_took = took;
+                if (g_plan.btn_up) {   // a press still held: let go of it first (the release at the top of this)
+                    g_plan.pc--;
+                    g_plan.resume = frame + 1;
+                    return;
+                }
+                if (c.op == '1')
+                    rt_log("menu: test until %s: %s after %llu frames", cond, met ? "met" : "timed out", (unsigned long long)took);
+                else
+                    rt_log("menu: test press %s every %d until %s: %s after %llu frames, %d presses", nm, every, cond,
+                           met ? "met" : "timed out", (unsigned long long)took, g_plan.cl_presses);
+                g_plan.cl_start = 0;
+                g_plan.resume = frame + 1;
+                return;
+            }
+            // no press while the condition holds and only waits out its /n frames: a press then would reopen the
+            // talk that just closed (press A 45 event==0/30)
+            if (c.op == '2' && frame >= g_plan.cl_next && !g_plan.btn_up && !plan_cond_now(cond)) {
+                int bit = plan_button_bit(nm);
+                if (bit >= 0 && plan_hold(bit, frame + 6)) g_plan.cl_presses++;
+                else if (!g_plan.cl_nopad++) rt_log("menu: test press %s: no fake pad button gives it", nm);
+                g_plan.cl_next = frame + (uint64_t)(every > 8 ? every : 8);
+            }
+            g_plan.pc--;   // this line again next frame
+            g_plan.resume = frame + 1;
+            return;
+        }
+        case '3': {   // skipif <cond> <label>: forward to the line after "label <label>"
+            char cond[160] = "", lab[64] = "";
+            sscanf(c.text, "%159s %63s", cond, lab);
+            if (plan_cond_now(cond)) {
+                int to = -1;
+                for (int i = g_plan.pc; i < g_plan.n && to < 0; i++)
+                    if (g_plan.cmd[i].op == '4' && !strcmp(g_plan.cmd[i].text, lab)) to = i + 1;
+                rt_log("menu: test skipif %s: holds, %s", cond, to >= 0 ? "skipped to its label" : "no such label ahead");
+                if (to >= 0) {
+                    // steps passed over still count, so the box stays numbered; the last one is the step now
+                    int last = -1;
+                    for (int i = g_plan.pc; i < to && last < 0; i++)
+                        if (g_plan.cmd[i].op == 's') last = i;
+                    if (last >= 0) plan_step_done();   // the step the skipif is in, under its own number
+                    last = -1;
+                    for (int i = g_plan.pc; i < to; i++)
+                        if (g_plan.cmd[i].op == 's') {
+                            if (last >= 0) g_plan.step++;
+                            last = i;
+                        }
+                    g_plan.pc = to;
+                    if (last >= 0) {   // as the step line would: the box on it first
+                        plan_step_begin(g_plan.cmd[last].text, frame, 0);
+                        return;
+                    }
+                }
+            }
+            break;
+        }
+        case '4':
+            break;
         case 'B': {   // button <NAME>[+<NAME2>] [frames]: Switch button(s) pressed on the fake pad (default 6 frames);
                       // with +, the second is held together with the first (R+UP: the camera zoom)
             char nm[32] = "", nm2[16] = "";
