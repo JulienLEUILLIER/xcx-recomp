@@ -56,8 +56,8 @@ void vk_queue_lock(void);
 void vk_queue_unlock(void);
 void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
-const char *vk_upscale_mode(void);   // vk_upscale.c: "DLAA", "Quality", ... as DLSS last ran; NULL while off
-const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss"), NULL none
+const char *vk_upscale_mode(void);   // vk_upscale.c: the mode the upscaler last ran in ("DLAA", "Native AA", "Quality", ...); NULL while off
+const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss", "fsr4"), NULL none
 int rt_day_length_state(void);
 int rt_battle_results_available(void);
 int rt_battle_music_available(void);
@@ -878,8 +878,9 @@ static void tab_graphics(float scale) {
     static const UiTextId mode[] = {UI_MENU_MODE_DOCKED, UI_MENU_MODE_HANDHELD};
     opt_choice("XCX_OPERATION_MODE", UI_MENU_OPERATION_MODE, mode, 2, UI_MENU_OPERATION_MODE_DESC);
     row_render_scale();
-    static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS};
-    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 3, UI_MENU_UPSCALER_DESC);
+    static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS,
+                                  UI_MENU_UPSCALER_FSR4};   // in the order of cfg_rows/graphics.inc's values
+    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 4, UI_MENU_UPSCALER_DESC);
     opt_slider("XCX_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
     static const UiTextId aniso[] = {UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
                                      UI_MENU_ANISO_16X};
@@ -2474,20 +2475,27 @@ static void perf_label(UiTextId label, const ImVec4 &c) {
 
 static float perf_gb(float mb) { return mb < 0 ? -1 : mb / 1024; }
 
+// The menu's name of a temporal upscaler setting value ("dlss", "fsr4"), NULL for the others (FSR 1, bilinear).
+static const char *temporal_name(const char *v) {
+    return !v ? NULL : !strcmp(v, "dlss") ? menu_text(UI_MENU_UPSCALER_DLSS)
+                     : !strcmp(v, "fsr4") ? menu_text(UI_MENU_UPSCALER_FSR4) : NULL;
+}
+
 // The temporal upscaler that ran last (vk_upscale.c vk_upscale_mode): DLAA when DLSS draws at the game resolution
-// (render scale 100), DLSS with its quality mode, or off. The Scaling line is only how the present fits the picture to
-// the window, so with DLAA running it said "none (1:1)" and nothing said DLAA ran (#222). Upscaler = dlss chosen while
-// the game runs starts after a restart (vk_upscale_started); the line says so, as XC3's overlay does.
+// (render scale 100), DLSS or FSR 4 with its quality mode ("AMD FSR 4 Native AA" at the game resolution), or off. The
+// Scaling line is only how the present fits the picture to the window, so with DLAA running it said "none (1:1)" and
+// nothing said DLAA ran (#222). A temporal upscaler chosen while the game runs starts after a restart
+// (vk_upscale_started); the line says so, as XC3's overlay does.
 static void perf_upscaler(char *b, size_t n) {
     char run[48];
-    const char *mode = vk_upscale_mode();
+    const char *mode = vk_upscale_mode(), *started = vk_upscale_started(), *name = temporal_name(started);
     if (mode && !strcmp(mode, "DLAA")) snprintf(run, sizeof run, "%s", menu_text(UI_MENU_OV_TUP_DLAA));
-    else if (mode && *mode) snprintf(run, sizeof run, "%s %s", menu_text(UI_MENU_UPSCALER_DLSS), mode);
-    else if (mode) snprintf(run, sizeof run, "%s", menu_text(UI_MENU_UPSCALER_DLSS));
+    else if (mode && *mode && name) snprintf(run, sizeof run, "%s %s", name, mode);
+    else if (mode && name) snprintf(run, sizeof run, "%s", name);
     else snprintf(run, sizeof run, "%s", menu_text(UI_MENU_OV_TUP_OFF));
-    const char *started = vk_upscale_started();
-    if (!strcmp(cfg_value("XCX_UPSCALER"), "dlss") && !(started && !strcmp(started, "dlss")))
-        snprintf(b, n, menu_text(UI_MENU_OV_FMT_TUP_PENDING), run, menu_text(UI_MENU_UPSCALER_DLSS));
+    const char *want = cfg_value("XCX_UPSCALER");
+    if (temporal_name(want) && !(started && !strcmp(started, want)))
+        snprintf(b, n, menu_text(UI_MENU_OV_FMT_TUP_PENDING), run, temporal_name(want));
     else snprintf(b, n, "%s", run);
 }
 
