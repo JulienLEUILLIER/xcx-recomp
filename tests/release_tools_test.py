@@ -12,7 +12,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -66,6 +69,44 @@ class ShippedToolsTest(unittest.TestCase):
             path = cfg_rows.write_list(Path(tmp) / 'out', Path(tmp) / 'runtime')
             text = path.read_text(encoding='utf-8')
         self.assertNotIn('#include', text)
+
+
+class FetchTest(unittest.TestCase):
+    """make_release.fetch takes a pinned file from release-dl or downloads it, and refuses one that does not match."""
+
+    def run_fetch(self, cached, served):
+        """fetch() with release-dl holding `cached` (None: no file) and the URL serving `served`; returns
+        (path's bytes afterwards, whether it downloaded, SystemExit message or None)."""
+        import hashlib
+        good = b'the pinned file'
+        with tempfile.TemporaryDirectory() as tmp:
+            dl, src = Path(tmp) / 'dl', Path(tmp) / 'src.tar.gz'
+            dl.mkdir()
+            src.write_bytes(served)
+            if cached is not None:
+                (dl / 'src.tar.gz').write_bytes(cached)
+            pins = {'x': (src.as_uri(), hashlib.sha256(good).hexdigest())}
+            out, err = StringIO(), None
+            with mock.patch.object(mr, 'PINS', pins), mock.patch.object(mr, 'DL', dl), redirect_stdout(out):
+                try:
+                    mr.fetch('x')
+                except SystemExit as e:
+                    err = str(e)
+            return (dl / 'src.tar.gz').read_bytes(), 'download ' in out.getvalue(), err
+
+    def test_downloads_when_nothing_is_cached(self):
+        self.assertEqual(self.run_fetch(None, b'the pinned file'), (b'the pinned file', True, None))
+
+    def test_keeps_a_cached_file_that_matches(self):
+        self.assertEqual(self.run_fetch(b'the pinned file', b'served bytes'), (b'the pinned file', False, None))
+
+    def test_downloads_again_over_a_stale_cached_file(self):
+        self.assertEqual(self.run_fetch(b'an older file', b'the pinned file'), (b'the pinned file', True, None))
+
+    def test_refuses_a_download_that_does_not_match(self):
+        data, downloaded, err = self.run_fetch(b'an older file', b'something else')
+        self.assertTrue(downloaded)
+        self.assertIn('pinned', err)
 
 
 if __name__ == '__main__':

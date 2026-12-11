@@ -137,11 +137,17 @@ def fetch(name):
         path = DL / f'{name}-9.0.4.tar.gz'   # upstream archives have identical basenames
     if name == 'libvpx-src':
         path = DL / 'libvpx-1.17.0.tar.gz'
-    if not path.is_file():
+    # A cached file that does not match the pin is downloaded again: a cache restored from before a pin changed
+    # (CI's restore-keys, a local release-dl) holds the old file. The new download must match the pin.
+    got = sha256_file(path) if path.is_file() else None
+    if got is not None and got != want:
+        print(f'{path.name}: the cached file does not match its pin; downloading it again')
+        got = None
+    if got is None:
         print(f'download {url}')
         with urllib.request.urlopen(url) as r, open(path, 'wb') as f:
             shutil.copyfileobj(r, f)
-    got = sha256_file(path)
+        got = sha256_file(path)
     if got != want:
         sys.exit(f'{path}: sha256 {got}, pinned {want}')
     return path

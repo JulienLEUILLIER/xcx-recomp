@@ -1372,6 +1372,18 @@ done:
     return ok;
 }
 
+int bdat_json_is_patch(const uint8_t *data, size_t size) {
+    Arena arena = {0};
+    int yes = 0;
+    if (utf8_ok(data, size)) {
+        JParse jp = {(const char *)data, (const char *)data + size, 0, 0, &arena};
+        const JNode *root = jvalue(&jp), *patch = root ? jget(root, "patch", 5) : NULL;
+        yes = patch && patch->type == J_TRUE;
+    }
+    afree(&arena);
+    return yes;
+}
+
 // A JSON table as BDAT table bytes in out (the writer's layout), or 0 with the reason in why. in: the mod, whose
 // numbers a '@kind:name' string in an integer cell stands for (resolve). A "table" string names the table instead of
 // the file name (*named; '@kind:name' in it is resolved too).

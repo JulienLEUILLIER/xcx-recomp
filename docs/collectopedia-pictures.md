@@ -32,8 +32,9 @@ A mod region's banner is one 624x136 BC7 DDS file with its mips, named after the
     mods/<id>/collectopedia/regions/<region name>.dds
 
 The game's banners have transparent side edges and a muted, mid-bright picture; a strip of an in-game screenshot
-graded that way fits in. A mod region without a file gets a plain banner (one flat dark color); only when the banner
-sheet can't be made does it show a continent's (see Limits).
+graded that way fits in (`tools/collectopedia_pictures.py` makes both kinds of picture and grades a banner;
+[regions.md](regions.md), "Collectopedia pictures"). A mod region without a file gets a plain banner (one flat dark
+color); only when the banner sheet can't be made does it show a continent's (see Limits).
 The region's name follows the same rule as a collectible's (no `/ \ : * ? " < > |`, no trailing dot or space).
 
 ## Setting

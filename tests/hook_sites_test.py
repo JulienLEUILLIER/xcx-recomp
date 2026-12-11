@@ -202,6 +202,7 @@ class HookSites(unittest.TestCase):
         for _, _, entry, caller in native_ui.HOOKS:
             self.assertIn(entry, native_ui.WORDS)
             self.assertIn(caller - 4, native_ui.WORDS)
+        self.assertIn(native_ui.SQUAD_INPUT_ONLINE - 4, native_ui.WORDS)
         self.refuses(native_ui, native_ui.WORDS)
 
     def test_render_lists(self):

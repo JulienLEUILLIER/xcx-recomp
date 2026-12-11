@@ -525,6 +525,7 @@ void rt_boot(void) {
     rt_patches_init();
     rt_dawn_dusk_init();
     sim_online_init();   // host functions on the patch page before the seal below (sim_online.c)
+    rt_native_ui_route_fixed();   // the Online mode is applied: who owns the squad screen cards is fixed (native_ui_adapter.c)
     rt_aniso_init();
     frame_step_init();
     res_init();

@@ -102,8 +102,9 @@ its discovery flag `flg`, which the game sets when the party first enters.
 ```
 
 **The name and when it shows**: `FLD_NameCondition.json` (always, naming the name row) and the text itself,
-`bdat/us/common_ms/F05B0D47.json` (the place names). The text tables are per language: `us` is English, and a mod that
-names its region in other languages ships the same file in each of those language folders of `bdat/`.
+`bdat/us/common_ms/F05B0D47.json` (the place names). The text tables are per language: `us` is English, and a mod
+ships the same file, translated, in each language folder of `bdat/` (`jp`, `fr`, `ge`, `it`, `sp`, `kr`, `cn`, `tw`). A
+language it leaves out shows the English name ([bdat-merge.md](bdat-merge.md), "Text in every language").
 
 ```json
 {
