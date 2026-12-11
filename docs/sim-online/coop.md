@@ -259,13 +259,20 @@ What it does:
    the add-on registered, and only in Co-op and Hybrid; in Simulated and Off the add-on serves nothing. The log line at
    start shows the routes, and `online: add-on <name> registered, serving friends create passcode` shows what it
    registered.
-4. **The handlers.** The squad screen's card hooks (#420) read `online_addon()` and call `create`, `join`, `friends`
-   or `leave` for a card routed to `ext`; the hooks and the Lua side are #420's. `create` writes the squad's passcode
-   into the card hook's buffer, `passcode_cap` bytes long (the buffer's size, not a player count: the party size stays
-   the add-on's own). `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
-   0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on calls `online_ext_session(1)` once its
-   squad is up, so the game sees the squad from that moment, and reports a failure through the card hooks' own report
-   call; nothing on our side waits for a second answer. Only the card hooks call the handlers, so the routing doesn't
+4. **The handlers.** The squad screen's card hooks (#420) read `online_addon()` and call `create`, `join` or `friends`
+   for a card routed to `ext`; the hooks and the Lua side are #420's. `leave` is called when a pending create or join
+   times out (below); nothing calls it when the player leaves the squad yet, which comes later. `create` is given a
+   buffer for the squad's passcode, `passcode_cap` bytes long (the buffer's size, not a player count: the party size
+   stays the add-on's own). In #420 that buffer is dropped and `join` gets an empty string: the passcode is shown and
+   typed with #421. `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
+   0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
+   `online_addon_report(wait, ok, text)` (`runtime/host.h`; `wait` is the number `online_addon_wait()` returns inside
+   `create` or `join`, and `text` is the optional words of a failure window) and shows its own toast with
+   `online_addon_toast(text)`. The report is what ends the wait, and each wait takes one answer: a report with wait 0,
+   with a wait that is closed, or a second one for the same wait, is refused. `online_ext_session(1)` is separate: it tells the game the
+   squad is up, and an add-on that only calls it gets the failure window after 20 seconds. A pending answer that does not
+   come ends after 20 seconds as a failure, and the card hooks then call `leave` once, so the add-on drops the attempt
+   and does not host a squad the game called failed. Only the card hooks call the handlers, so the routing doesn't
    change with this.
 
 ## Who works on which files
@@ -303,8 +310,8 @@ The connect entry's story check is not one of them: simulated online patches not
 them. The built-in list stays until every hook of the later pieces is in `native_ui.py`, so the sites of hooks that are
 not in the tree yet stay guarded. It fails when a `sim_online` site is a hooked entry or a checked word of either list.
 
-It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow five rows of the
-game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec` and `0x12f1`, and the notice table
+It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow four rows of the
+game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec`, and the notice table
 (`0x65CE551F`) row `0x23e`. Simulated online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a
 `sim_text.c` line lands on a borrowed row. `sim_text.c` keys rows by their id hash and the card hooks by row id, so the
 test records the id of each of our lines (in `ROW_IDS`, read once from the game's English text file); a line it has no
