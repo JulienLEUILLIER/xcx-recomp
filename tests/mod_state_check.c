@@ -337,6 +337,10 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n; i++)
                 printf("place %u %s %s %s %s\n", r[i].number, r[i].mod, r[i].name,
                        r[i].spot[0] ? (r[i].before ? "before" : "after") : "-", r[i].spot[0] ? r[i].spot : "-");
+        } else if (!strcmp(cmd, "folder") && sscanf(line, "%*s %127s", a) == 1) {   // mod_ids_folder
+            char f[65];
+            int ok = mod_ids_folder(a, f, sizeof f);
+            printf("folder %d %s\n", ok, ok ? f : "-");
         } else if (!strcmp(cmd, "boxreset")) {
             box_reset();
         } else if (!strcmp(cmd, "boxfill")) {

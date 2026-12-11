@@ -20,6 +20,8 @@
 #include "state_log.h"
 #include "dev_warp.h"
 #include "fs.h"
+#include "romfs_mods.h"
+#include "collect_sheets.h"
 #include "gfx.h"
 #include "minimap_tiles.h"
 #include "mod_state.h"
@@ -540,6 +542,7 @@ void rt_boot(void) {
     }
     voice_lang_init();
     minimap_tiles_init();   // the field minimap's grid and tiles for mods' tiles (runtime/minimap_tiles.c)
+    romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();
     dev_state_start();

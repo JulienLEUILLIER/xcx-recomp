@@ -233,6 +233,19 @@ SET_WORDS = {0x36cf40: 0xa9be7bfd, 0x36cf90: 0xa9be7bfd, 0x36cfe0: 0xa9be7bfd, 0
              SET_LOAD: 0xb94899ef, 0x36d394: 0xb94001cf, 0x37db78: 0x97ffbba2, 0x3858c0: 0x97ff9c50,
              0x386408: 0x97ff997e}
 
+# The item info window's picture (the Collectopedia's detail pane, the item box): four places read the item row's UI2
+# (a row of the picture table, common.bdat A8F92B3C) through the table getter and then that row's index; the cell shown
+# is index - 1. A mod collectible with a picture of its own in the grown sheet (runtime/collect_sheets.c) has it in cell
+# row - 1: the UI2 read hands back a marker for it and the index read answers row without calling the getter
+# (region_collect_pane_ui2 / region_collect_pane_index). They sit here, not in recomp/mod_state.py with the other
+# collectible hooks, because this module is the one with call hooks; the region_ prefix is what makes the generator
+# include runtime/regions.h, where they are declared.
+COLLECT_GETTER = 0x3ddbcc   # the table getter the eight calls go to
+PANE_UI2_CALLS = (0x549f08, 0x591764, 0x591f40, 0x5934c8)     # x0 = the item table, w2 = the item row
+PANE_INDEX_CALLS = (0x549f1c, 0x591778, 0x591f54, 0x5934dc)   # x0 = the picture table, w2 = the UI2 value
+PANE_WORDS = {0x549f08: 0x97fa4f31, 0x549f1c: 0x97fa4f2c, 0x591764: 0x97f9311a, 0x591778: 0x97f93115,
+              0x591f40: 0x97f92f23, 0x591f54: 0x97f92f1e, 0x5934c8: 0x97f929c1, 0x5934dc: 0x97f929bc}
+
 # The Enemy Index filter (runtime/regions.c "Enemy Index filter"): the screen is built from a list of records the
 # function main+0x5de3c4 picks by filter kind; the Enemy Index's list pointer is loaded at BOOK_LIST (ldr x22, [x22,
 # #0xfd0]) and runtime/regions.c hands back a copy with a "Region Found" checkbox per mod region. The matcher
@@ -264,7 +277,7 @@ WORDS = {SITE: 0x94000393,  # bl +0xe4c
          0x855f3c: 0xb94ac108,     # ldr w8, [x8, #0xac0]
          0x85686c: 0xaa1f03e8, 0x855fd0: 0xaa1f03e8,   # mov x8, xzr
          **INTEL_WORDS, **SHORTCUT_WORDS, **BP_WORDS, **SLOT_WORDS, **INIT_WORDS,
-         **LOOP_WORDS, **RW_WORDS, **MI_WORDS, **SET_WORDS, **BOOK_WORDS}
+         **LOOP_WORDS, **RW_WORDS, **MI_WORDS, **SET_WORDS, **BOOK_WORDS, **PANE_WORDS}
 
 
 def verified(mod):
@@ -413,6 +426,12 @@ def call(mod, address, target):
     if address - mod.base in SET_ROW_CALLS:
         assert target == mod.base + SET_ROW_GETTER
         return f'{{ uint64_t region_ = c->x[1]; f_{target:x}(c); region_set_found(c, region_); }}'
+    if address - mod.base in PANE_UI2_CALLS:
+        assert target == mod.base + COLLECT_GETTER
+        return f'{{ uint64_t tbl_ = c->x[0], row_ = c->x[2]; f_{target:x}(c); region_collect_pane_ui2(c, tbl_, row_); }}'
+    if address - mod.base in PANE_INDEX_CALLS:
+        assert target == mod.base + COLLECT_GETTER
+        return f'{{ if (!region_collect_pane_index(c)) f_{target:x}(c); }}'
     if address - mod.base == BOOK_LABEL:
         return f'{{ if (!region_book_label(c)) f_{target:x}(c); }}'
     if address - mod.base == RW_ALLOC_CALL:
@@ -433,7 +452,7 @@ def call(mod, address, target):
 
 
 CALL_SITES = {SITE, *SEGMAP_SITES, *BP_FILL_CALLS, BOOK_LABEL, RW_ALLOC_CALL, SHORTCUT_ALLOC_CALL, INTEL_ALLOC_CALL,
-              INTEL_FILL_CALL, *SET_CURRENT_CALLS, *SET_ROW_CALLS}
+              INTEL_FILL_CALL, *SET_CURRENT_CALLS, *SET_ROW_CALLS, *PANE_UI2_CALLS, *PANE_INDEX_CALLS}
 
 
 class _Offsets:

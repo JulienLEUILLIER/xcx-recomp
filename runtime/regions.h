@@ -151,3 +151,9 @@ uint64_t region_book_list(Cpu *c, uint64_t sp, uint64_t list);
 uint64_t region_book_match(Cpu *c, uint64_t sp, uint64_t book, uint64_t code, uint64_t matched);
 uint64_t region_book_other_zone(uint64_t code, uint64_t zone);
 int region_book_label(Cpu *c);
+
+// The item info window's picture (runtime/collect_sheets.c): ui2 after the item row's UI2 read (table = the table read,
+// row = the item row), sets c->x[0] to a marker for a mod collectible whose picture the grown sheet holds; index before
+// the picture row's index read: 1 = answered (c->x[0] = the row), skip the call.
+void region_collect_pane_ui2(Cpu *c, uint64_t table, uint64_t row);
+int region_collect_pane_index(Cpu *c);
