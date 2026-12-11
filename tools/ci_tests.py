@@ -67,6 +67,8 @@ TESTS = [
      "native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
     (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
+    (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
+     "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
 ]
 
 # (test, the OSes it is left out on, why)
