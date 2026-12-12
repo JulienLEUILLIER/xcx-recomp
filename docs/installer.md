@@ -268,12 +268,12 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
    The SDK's licence (both DLLs are under its MIT terms), downloaded first, goes to the folder's `licenses/` as
    `AMD-FidelityFX-SDK-license.md`; on Linux fsr4up-vk's `LICENSE` and `THIRD_PARTY_NOTICES.md` (its notices for the
    AMD code and data it carries) go there as `fsr4up-vk-LICENSE` and `fsr4up-vk-THIRD_PARTY_NOTICES.md`, and the build
-   does not start when the archive lacks them. The libraries are put in place last, together, so a failure leaves the
-   old ones. A library in the folder that is neither the pinned one nor what the last run installed is the player's:
-   it is kept, with a warning. A failed download or build warns: the game runs without FSR 4 (the upscaler setting
-   keeps the game's FXAA and the log says why), and the next run of the setup tries again. The step's key is the
-   option and the pins, so a release with new ones fetches again; a library deleted from the folder comes back on the
-   next run.
+   does not start when the archive lacks them. The libraries are put in place last, so a failed download or build leaves
+   the old ones. A library in the folder that is neither the pinned one nor what the last run installed is the player's:
+   it is kept, with a warning, and the other DLL is still fetched. A failed download or build warns: the game runs
+   without FSR 4 (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
+   tries again. The step's key is the option and the pins, so a release with new ones fetches again; a library
+   deleted from the folder comes back on the next run.
 8. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).

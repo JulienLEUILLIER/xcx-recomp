@@ -1351,9 +1351,10 @@ class Ffx(Step):
     """With --fsr4 and an AMD GPU (or --fsr4-any-gpu): the FidelityFX library the game loads for upscaler = fsr4,
     beside it, and its licences in licenses/. Windows: AMD's signed loader and upscaler DLLs from the FidelityFX SDK
     repository, pinned. Linux: AMD publishes no Linux library, so fsr4up-vk (installer/fsr4up.py) is built here from
-    AMD's pinned upscaler DLL and fsr4up-vk's pinned source archive with the bundled toolchain. A library in the
-    install folder that is neither the pinned one nor the one the last run installed is the player's and is kept. A
-    failure warns and is tried again on the next run; the game runs on FXAA without the library."""
+    AMD's pinned upscaler DLL and fsr4up-vk's pinned source archive with the bundled toolchain. Each file is handled
+    on its own: one that is neither the pinned one nor the one the last run installed is the player's and is kept, and
+    the other DLL is still fetched. A failure warns and is tried again on the next run; the game runs on FXAA without
+    the library."""
 
     id = 'ffx'
 
@@ -1364,63 +1365,77 @@ class Ffx(Step):
         m = fsr4up()
         return [m.FSR4UP_SO if m else 'amd_fidelityfx_upscaler_vk.so']
 
-    def key(self, ctx):
+    def key(self, ctx):   # ffx-2: the record changed ('kept' was True, now the names), so an older one runs again
         o = ctx.options
         if not getattr(o, 'fsr4', False) and not getattr(o, 'fsr4_any_gpu', False):
-            return fingerprint('ffx-1', 'off')
+            return fingerprint('ffx-2', 'off')
         pins = [FFX_VERSION, *(sha for _, _, sha in FFX_PINS.values()), FFX_LICENSE[3]]
         if not ffx_windows():
             m = fsr4up()
             pins = [FFX_PINS[FFX_UPSCALER][2], FFX_LICENSE[3],
                     *((m.FSR4UP_COMMIT, m.FSR4UP_SHA256) if m else ('no-builder',))]
         gate = 'any-gpu' if getattr(o, 'fsr4_any_gpu', False) else 'amd'
-        return fingerprint('ffx-1', 'windows' if ffx_windows() else 'linux', gate, *pins)
+        return fingerprint('ffx-2', 'windows' if ffx_windows() else 'linux', gate, *pins)
 
     def current(self, ctx, record):
         # A run skipped for want of an AMD GPU runs again: the GPU is known only once the check ran, after the plan,
         # and a player may have added one since. Without one that run is a log line.
-        if record.get('failed') or record.get('skipped'):
+        if record.get('failed') or record.get('skipped') or record.get('kept') is True:   # True: see key()
             return False
-        return not record.get('installed') or all((ctx.dest / n).is_file() for n in record.get('files', {}))
+        return all((ctx.dest / n).is_file() for n in (*record.get('files', {}), *record.get('kept', ())))
 
     def run(self, ctx):
         o, rep = ctx.options, ctx.reporter
+        # files: the hashes of our files in the folder. It goes into every record below, so whatever this run does, the
+        # next one still knows ours.
+        last = (ctx.record(self.id) or {}).get('files', {})
+        files, kept = {n: sha for n, sha in last.items() if (ctx.dest / n).is_file()}, []
         forced = getattr(o, 'fsr4_any_gpu', False)
         if not getattr(o, 'fsr4', False) and not forced:
-            return {}
+            return {'files': files}
         if not forced and not amd_gpu(getattr(ctx, 'host', None)):
             # The box is ticked by default, so most players without an AMD GPU never chose it: a log line, no warning
             rep.log('ffx: no AMD GPU among the Vulkan devices, nothing downloaded')
-            return {'skipped': 'no_amd'}
-        # A library already there stays when it is the player's: neither what the last run installed nor the pin
-        last = (ctx.record(self.id) or {}).get('files', {})
-        pinned = {n: pin[2] for n, pin in FFX_PINS.items()}
-        for name in self.files():
-            target = ctx.dest / name
-            if target.is_file() and file_sha256(target) not in (last.get(name), pinned.get(name)):
-                rep.warning('warn.ffx_kept', path=str(target))
-                return {'kept': True}
+            return {'skipped': 'no_amd', 'files': files}
+        try:   # each file in the folder is ours (the hash recorded, or the pin) or else the player's
+            found = {n: file_sha256(ctx.dest / n) for n in self.files() if (ctx.dest / n).is_file()}
+        except OSError as e:   # a file the setup may not read
+            rep.warning('warn.ffx_failed', detail=str(e)[:300])
+            return {'failed': True, 'files': files}
+        for name, sha in found.items():
+            if sha == last.get(name) or name in FFX_PINS and sha == FFX_PINS[name][2]:
+                files[name] = sha
+            else:
+                files.pop(name, None)
+                kept.append(name)
+        for name in kept:
+            rep.warning('warn.ffx_kept', path=str(ctx.dest / name))
+        wanted = [n for n in self.files() if n not in kept]
+        if not wanted:
+            return {'kept': kept, 'files': files}
         work = ctx.temp / 'ffx'
         try:
             # The licence first: a site that fails there has not cost a download of the libraries or a build
             lic = download(rep, 'ffx', *FFX_LICENSE[1:], work / (FFX_LICENSE[0] + '.part'))
-            built = self.fetch_windows(ctx, work) if ffx_windows() else self.build_linux(ctx, work)
+            built = self.fetch_windows(ctx, work, wanted, files) if ffx_windows() else self.build_linux(ctx, work)
             (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
             replace_file(lic, ctx.dest / 'licenses' / FFX_LICENSE[0])
-            for name, path in built.items():   # last, together: a failure above leaves the old library in place
+            for name, path in built.items():   # last: a failure above leaves the old ones in place
                 replace_file(path, ctx.dest / name)
+                files[name] = file_sha256(path)
         except (OSError, http.client.HTTPException) as e:   # downloads (download), the build, a DLL the game holds
             rep.warning('warn.ffx_failed', detail=str(e)[:300])
-            return {'failed': True}
+            return {'failed': True, 'files': files}
         finally:
             remove(work)
-        return {'installed': FFX_VERSION, 'files': {n: file_sha256(ctx.dest / n) for n in self.files()}}
+        return {'installed': FFX_VERSION, 'kept': kept, 'files': files}
 
-    def fetch_windows(self, ctx, work):
-        """Both DLLs into work/; {install name: path}. A DLL already in place with the pinned hash is not fetched."""
+    def fetch_windows(self, ctx, work, wanted, files):
+        """The wanted DLLs into work/; {install name: path}. Not one in place with the pinned hash."""
         out = {}
-        for name, (url, size, sha) in FFX_PINS.items():
-            if (ctx.dest / name).is_file() and file_sha256(ctx.dest / name) == sha:
+        for name in wanted:
+            url, size, sha = FFX_PINS[name]
+            if files.get(name) == sha:
                 continue
             ctx.reporter.log(f'ffx: {url}')
             out[name] = download(ctx.reporter, 'ffx', url, size, sha, work / (name + '.part'))
